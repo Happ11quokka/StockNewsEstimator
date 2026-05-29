@@ -1,0 +1,2 @@
+# 대용량 데이터는 Git LFS로 관리
+*.xlsx filter=lfs diff=lfs merge=lfs -text

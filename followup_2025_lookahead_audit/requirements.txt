@@ -1,0 +1,10 @@
+pandas
+numpy
+scipy
+openpyxl
+xlsxwriter
+matplotlib
+pykrx
+openai
+beautifulsoup4
+requests
