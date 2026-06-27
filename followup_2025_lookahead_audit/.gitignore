@@ -1,6 +1,7 @@
 # 스크립트로 생성되는 산출물 (커밋 제외)
 output/krx_all_markets_2021_2025.csv
 output/merged_sentiment_kst.xlsx
+output/segment/_strat_cache.csv
 
 # python / OS
 __pycache__/
