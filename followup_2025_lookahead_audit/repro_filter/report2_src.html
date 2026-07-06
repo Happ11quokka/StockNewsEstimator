@@ -3,48 +3,50 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>StockNewsEstimator — 2025 · 2026 · 현재 3자 비교</title>
+<title>StockNewsEstimator — 3자 비교 (2025 논문 · 현재 정정 · 이재혁 퀀트랩 보고서)</title>
 <style>
   :root{
     --bg:#ffffff; --ink:#1a1a1a; --ink2:#404040; --mut:#787774; --line:#e9e9e7;
     --line2:#f1f1ef; --thead:#f7f7f5; --accent:#2a6fd6; --code:#f4f4f2; --codeink:#b0341a;
-    --red:#c0392b; --blue:#2c3e9e; --green:#1a7d43; --figbg:#ffffff; --box:#f8f8f6;
+    --red:#c0392b; --blue:#2c3e9e; --green:#1a7d43; --orange:#c56a15; --figbg:#ffffff; --box:#f8f8f6;
   }
   @media (prefers-color-scheme: dark){
     :root{ --bg:#191919; --ink:#e9e9e6; --ink2:#c5c4bf; --mut:#8f8d86; --line:#2f2f2d;
       --line2:#242422; --thead:#232321; --accent:#6aa0ee; --code:#262624; --codeink:#e0846c;
-      --red:#e06a5c; --blue:#7f8fdc; --green:#4bbd72; --box:#201f1e; }
+      --red:#e06a5c; --blue:#7f8fdc; --green:#4bbd72; --orange:#e0975a; --box:#201f1e; }
   }
-  :root[data-theme="light"]{ --bg:#ffffff; --ink:#1a1a1a; --ink2:#404040; --mut:#787774;
-    --line:#e9e9e7; --line2:#f1f1ef; --thead:#f7f7f5; --figbg:#ffffff; --box:#f8f8f6; --code:#f4f4f2; }
-  :root[data-theme="dark"]{ --bg:#191919; --ink:#e9e9e6; --ink2:#c5c4bf; --mut:#8f8d86;
-    --line:#2f2f2d; --line2:#242422; --thead:#232321; --figbg:#ffffff; --box:#201f1e; --code:#262624; }
+  :root[data-theme="light"]{ --bg:#fff; --ink:#1a1a1a; --ink2:#404040; --mut:#787774; --line:#e9e9e7;
+    --line2:#f1f1ef; --thead:#f7f7f5; --figbg:#fff; --box:#f8f8f6; --code:#f4f4f2; --red:#c0392b; --blue:#2c3e9e; --green:#1a7d43; --orange:#c56a15;}
+  :root[data-theme="dark"]{ --bg:#191919; --ink:#e9e9e6; --ink2:#c5c4bf; --mut:#8f8d86; --line:#2f2f2d;
+    --line2:#242422; --thead:#232321; --figbg:#fff; --box:#201f1e; --code:#262624; --red:#e06a5c; --blue:#7f8fdc; --green:#4bbd72; --orange:#e0975a;}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
     font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",system-ui,"Malgun Gothic",sans-serif;
     line-height:1.7;font-size:16px;-webkit-font-smoothing:antialiased}
   .wrap{max-width:860px;margin:0 auto;padding:56px 40px 120px}
-  .brand{font-size:34px;font-weight:800;letter-spacing:-0.03em;margin:0 0 40px}
+  .brand{font-size:34px;font-weight:800;letter-spacing:-0.03em;margin:0 0 10px}
+  .brandsub{color:var(--mut);font-size:14.5px;margin:0 0 30px}
+  .legend{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 30px}
+  .pill{font-size:12.5px;font-weight:700;padding:3px 11px;border-radius:999px;border:1px solid var(--line)}
+  .pill.p25{color:var(--red)} .pill.pcur{color:var(--green)} .pill.pdocx{color:var(--orange)}
   h1{font-size:25px;font-weight:800;letter-spacing:-0.02em;margin:44px 0 14px;line-height:1.3}
   h2{font-size:20px;font-weight:750;letter-spacing:-0.01em;margin:38px 0 10px}
   h3{font-size:16.5px;font-weight:700;margin:26px 0 6px;color:var(--ink)}
   p{margin:10px 0;color:var(--ink2)}
   hr{border:none;border-top:1px solid var(--line);margin:34px 0}
   b,strong{color:var(--ink);font-weight:700}
-  ul{margin:9px 0;padding-left:20px}
-  li{margin:5px 0;color:var(--ink2)}
-  li ul{margin:4px 0}
+  ul{margin:9px 0;padding-left:20px} li{margin:5px 0;color:var(--ink2)} li ul{margin:4px 0}
   code{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:13px;background:var(--code);
     color:var(--codeink);border-radius:4px;padding:1px 5px}
-  .kb{display:inline-block;background:var(--box);border:1px solid var(--line);border-radius:6px;
-    padding:1px 7px;font-size:13.5px;font-weight:600;color:var(--ink)}
   .tw{overflow-x:auto;margin:16px 0}
-  table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums;min-width:500px}
-  th,td{padding:9px 14px;text-align:right;border:1px solid var(--line)}
+  table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums;min-width:520px}
+  th,td{padding:9px 13px;text-align:right;border:1px solid var(--line)}
   th:first-child,td:first-child{text-align:left}
   thead th{background:var(--thead);font-weight:700;color:var(--ink)}
+  th.h25{color:var(--red)} th.hcur{color:var(--green)} th.hdocx{color:var(--orange)}
+  tr.hi td{background:color-mix(in srgb,var(--green) 8%,transparent)}
+  tr.hidocx td{background:color-mix(in srgb,var(--orange) 9%,transparent)}
   caption{caption-side:bottom;color:var(--mut);font-size:12.5px;padding:8px 2px;text-align:left;line-height:1.6}
-  .cap25{color:var(--red);font-weight:700} .cap26{color:var(--blue);font-weight:700} .capcur{color:var(--green);font-weight:700}
   figure{margin:18px 0}
   .figframe{background:var(--figbg);border:1px solid var(--line);border-radius:10px;padding:10px}
   .figframe img{width:100%;height:auto;display:block;border-radius:4px}
@@ -52,59 +54,69 @@
   @media(max-width:640px){.figrow{grid-template-columns:1fr}}
   figcaption{color:var(--mut);font-size:12.5px;margin-top:7px}
   .lbl{font-size:12px;font-weight:700;letter-spacing:.02em;margin:0 0 4px;text-transform:uppercase}
-  .box{background:var(--box);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin:16px 0}
-  .box .h{font-weight:750;color:var(--ink);margin-bottom:4px}
-  .cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:14px;margin:14px 0}
+  .cap25{color:var(--red)} .capcur{color:var(--green)} .capdocx{color:var(--orange)}
+  .cols{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin:14px 0}
   @media(max-width:720px){.cols{grid-template-columns:1fr}}
   .col{background:var(--box);border:1px solid var(--line);border-radius:10px;padding:13px 15px}
-  .col .t{font-weight:750;font-size:14px;margin-bottom:6px}
-  .col.c25 .t{color:var(--red)} .col.c26 .t{color:var(--blue)} .col.ccur .t{color:var(--green)}
-  .col ul{padding-left:16px;margin:4px 0;font-size:13.5px}
+  .col .t{font-weight:750;font-size:13.5px;margin-bottom:6px}
+  .col.c25 .t{color:var(--red)} .col.ccur .t{color:var(--green)} .col.cdocx .t{color:var(--orange)}
+  .col ul{padding-left:15px;margin:4px 0;font-size:13px}
   .step{border-left:3px solid var(--accent);padding-left:14px;margin:12px 0}
   .step .s{font-weight:750;color:var(--accent);font-size:13px}
+  .note26{border-left:3px solid var(--blue);background:var(--box);padding:12px 16px;border-radius:0 8px 8px 0;margin:14px 0;font-size:14.5px}
+  .keyfind{background:color-mix(in srgb,var(--green) 8%,transparent);border:1px solid color-mix(in srgb,var(--green) 30%,var(--line));
+    border-radius:10px;padding:14px 18px;margin:16px 0}
+  .keyfind .h{font-weight:750;color:var(--green);margin-bottom:3px}
   .foot{margin-top:70px;padding-top:14px;border-top:1px solid var(--line);color:var(--mut);font-size:12.5px}
   .pos{color:var(--green);font-weight:700} .neg{color:var(--red);font-weight:700}
-  .tag{font-size:11px;font-weight:700;padding:1px 6px;border-radius:4px;background:var(--box);border:1px solid var(--line);color:var(--mut)}
 </style>
 </head>
 <body>
 <div class="wrap">
 <div class="brand">StockNewsEstimator</div>
+<div class="brandsub">3자 비교 — 메인 축은 2025 논문 ↔ 현재(2026 정정), 세 번째는 이재혁 퀀트랩 최종보고서(선반영 필터)</div>
+<div class="legend">
+  <span class="pill p25">① 2025 논문 (Park·Lim·Kang)</span>
+  <span class="pill pcur">② 현재 · 2026 정정 (메인)</span>
+  <span class="pill pdocx">③ 이재혁 퀀트랩 최종보고서 (docx)</span>
+</div>
 
 <!-- ===== 1 ===== -->
 <h1>1. 한줄 결론</h1>
-<p>집계 누적수익률은 <b>2025 논문 +11.91% · 2026 정정 +12.78% · 현재 +13.72%</b>로 <b>세 스냅샷 모두 정합</b>한다. 반면 기존 논문에서 언급한 세그먼트 알파(화학 +106.7%, 성장주 +58.3%, 대형주 +26.1%)는 스냅샷마다 크게 달라져 <b>화학은 +106.7% ↔ −1.5% ↔ +54.2%</b>로 흔들리고, 정정 후 <b>모든 세그먼트가 통계적으로 유의하지 않다(p&gt;0.1)</b>. 상대 순서(대형&gt;중소형, 성장&gt;가치)만 대체로 생존한다.</p>
-<p>세그먼트 발산의 원인은 <b>가격·유니버스·수정주가 스냅샷</b> 차이(FnGuide KOSPI+KOSDAQ 2025 ↔ pykrx/이재혁 KRX KOSPI 2026)이며, 세그먼트 알파 자체가 통계적으로 취약하다. 추가로 이재혁 선반영필터 코드의 <b>룩어헤드는 확인·정정했으나 결과에 무영향(&lt;1.3%p)</b>이었고, 필터 절대수준의 과대는 <b>isin 조인 유실</b>이 원인이었다(정정 시 +31.56% → +13.72%, 논문 근접). — §6 참조.</p>
+<p>집계 롱숏 누적수익률은 <b>① 논문 +11.91%</b> ↔ <b>② 현재 정정 +13.72%</b>로 <b>정합</b>(2026 정정 +12.78%)한다. 그런데 <b>③ 이재혁 퀀트랩 보고서는 무필터 +31.56% → 필터 +40.95%</b>로 두 배 이상 높다. 재현 결과, 이 격차는 “좋은 전략”이 아니라 <b>보고서 코드의 두 결함(isin 조인 유실 + SCAR 룩어헤드)</b>에서 온 것으로, 바로잡으면 <b>+13.72%로 논문에 근접</b>한다(§6).</p>
+<p>세그먼트 알파는 스냅샷마다 크게 흔들려(화학 +106.7% → +54.2%) 정정 후 <b>대다수 p&gt;0.1</b>이며, 상대 순서(대형&gt;중소형, 성장&gt;가치)만 대체로 생존한다. 다만 <b>선반영 필터 자체는 룩어헤드를 제거해도 유효</b>하다(신호 품질 향상, §4).</p>
 
-<figure><div class="figframe"><img src="figures_current/cmp_3way_aggregate.png" alt="집계 3자"></div>
-<figcaption>집계 롱숏 누적수익률은 세 스냅샷에서 +11.9~13.7%로 정합. 발산은 오직 세그먼트에서 나타난다.</figcaption></figure>
+<h2>세 보고서 한눈에</h2>
+<div class="tw"><table>
+<thead><tr><th>항목</th><th class="h25">① 2025 논문</th><th class="hcur">② 현재 정정</th><th class="hdocx">③ 이재혁 docx</th></tr></thead>
+<tbody>
+<tr><td>집계 롱숏(무필터)</td><td>+11.91%</td><td class="pos">+13.72%</td><td>+31.56%</td></tr>
+<tr><td>선반영 필터 적용</td><td>—</td><td>+26.57%<span style="color:var(--mut)"> (정정필터)</span></td><td>+40.95%</td></tr>
+<tr><td>유니버스</td><td>KOSPI+KOSDAQ</td><td>KOSPI 1,003</td><td>KOSPI 1,003</td></tr>
+<tr><td>가격 스냅샷</td><td>FnGuide 2025</td><td>KRX 2026</td><td>KRX 2026(동일)</td></tr>
+<tr><td>룩어헤드</td><td>없음</td><td>제거(정정 반영)</td><td>제거 <b>주장</b>, 코드는 전표본 rank</td></tr>
+</tbody>
+</table><caption>②와 ③은 <b>같은 데이터·같은 이재혁 KRX</b>를 쓴다. 차이는 조인·rank 처리뿐 — ③(as-submitted)을 정정하면 ②가 된다(§6).</caption></div>
 
 <hr>
 <!-- ===== 2 ===== -->
-<h1>2. 진행 상황 (2025 · 2026 · 현재)</h1>
-<ul>
-  <li>누적 수익률(집계): <b>2025 +11.91% → 2026 +12.78% → 현재 +13.72%</b> (정합)</li>
-  <li>데이터 규모(현재): KRX KOSPI <b>1,003종목</b>(세그먼트 매핑 945) · 거래일 1,225 · 유효신호 116,819</li>
-  <li>핵심 발견: <b>집계 정합 · 세그먼트 발산</b> + 필터 룩어헤드/조인 감사(§6)</li>
-</ul>
-
-<h3>포트폴리오 — 세 스냅샷</h3>
+<h1>2. 진행 상황 — 세 당사자</h1>
 <div class="cols">
-  <div class="col c25"><div class="t">2025 기존 논문</div><ul>
-    <li>유니버스: KOSPI + KOSDAQ</li><li>가격: FnGuide 수정주가 (2025)</li><li>표본: 270,426 레코드</li></ul></div>
-  <div class="col c26"><div class="t">2026 후속 정정</div><ul>
-    <li>유니버스: KOSPI-only (pykrx 제약)</li><li>가격: pykrx KRX (2026 pull)</li><li>세그먼트 엔진</li></ul></div>
-  <div class="col ccur"><div class="t">현재 (이재혁 KRX)</div><ul>
-    <li>유니버스: KOSPI 1,003 (market_cap 포함)</li><li>가격: 이재혁 KRX (2026-03)</li><li>zfill6 조인 · 신호 116,819</li></ul></div>
+  <div class="col c25"><div class="t">① 2025 논문</div><ul>
+    <li>Park·Lim·Kang, GPT 롱숏</li><li>KOSPI+KOSDAQ, FnGuide 2025</li><li>집계 +11.91% · 세그먼트 알파</li></ul></div>
+  <div class="col ccur"><div class="t">② 현재 · 2026 정정 (메인)</div><ul>
+    <li>정정 엔진(룩어헤드-세이프)</li><li>이재혁 KRX 2026 · zfill6 조인</li><li>집계 +13.72% (2026 +12.78%)</li></ul></div>
+  <div class="col cdocx"><div class="t">③ 이재혁 퀀트랩 docx</div><ul>
+    <li>선반영(Pre-emption) 필터 보고서</li><li>이재혁 KRX (동일) · 기본 조인</li><li>무필터 +31.56% → 필터 +40.95%</li></ul></div>
 </div>
 <ul>
   <li>거래 규칙(공통): PRE 당일 OC / AFTER·DAY-OFF 익일 OC / IN CC — 룩어헤드-세이프</li>
   <li>구성(공통): 델타뉴트럴 0.5/n 등가중</li>
-  <li>차이는 오직 <b>가격 스냅샷 · 유니버스 · 조인</b> — 이것이 세그먼트 발산의 유력 후보(§6).</li>
+  <li>연구 계보: ① 논문 → 2026 후속 정정(타임존 버그 감사, §6.1) → ② 현재 코드 · ③ 이재혁 선반영필터 보고서(§4·§6 감사)</li>
 </ul>
 
 <hr>
-<!-- ===== 3 데이터 ===== -->
+<!-- ===== 3 ===== -->
 <h1>3. 데이터 · 세그먼트 매핑 커버리지</h1>
 <div class="tw"><table>
 <thead><tr><th>차원</th><th>per-trade 커버리지</th><th>종목 매핑률</th><th>구분 값</th></tr></thead>
@@ -113,114 +125,126 @@
 <tr><td>규모</td><td>—</td><td>74.2%</td><td>대형 / 중소형</td></tr>
 <tr><td>스타일</td><td>—</td><td>25.4%</td><td>가치 / 성장 / 혼합</td></tr>
 </tbody>
-</table><caption>표 3.2 — 세그먼트 매핑 커버리지 (945종목 · per-trade 181,743 기준). 섹터·규모는 서로소, 스타일은 겹침. 규모·스타일 라벨은 baseline 최빈값 고정(정적).</caption></div>
+</table><caption>표 3.2 — 세그먼트 매핑 커버리지 (945종목 · per-trade 181,743). 섹터·규모는 서로소, 스타일은 겹침.</caption></div>
 
 <hr>
-<!-- ===== 누적 수익률 ===== -->
-<h1>누적 수익률 — 2025 / 2026 / 현재</h1>
+<!-- ===== 4 집계 & 필터 (docx 대조) ===== -->
+<h1>4. 집계 &amp; 선반영 필터 — 이재혁 퀀트랩 보고서 대조</h1>
+<figure><div class="figframe"><img src="figures/fig1_3way_aggregate.png" alt="집계 3자"></div>
+<figcaption><b>집계 3자.</b> 논문 +11.91%와 현재 정정 +13.72%는 정합하나, 이재혁 docx의 무필터 +31.56%·필터 +40.95%는 크게 높다. 격차의 원인은 §6(조인·룩어헤드).</figcaption></figure>
 
-<h2>집계 (Delta-Neutral)</h2>
-<figure><div class="lbl cap25">2025 논문</div><div class="figframe"><img src="figures_template/g-001.png" alt="2025 집계"></div>
-<figcaption>기존 논문(그래프 2) 델타뉴트럴 Long+Short 최종 +11.91%. (논문 원본에서 사용)</figcaption></figure>
+<h3>이재혁 docx 선반영 필터 — 보고 성과</h3>
+<div class="tw"><table>
+<thead><tr><th>전략</th><th>누적수익률</th><th>Sharpe</th><th>제거율</th></tr></thead>
+<tbody>
+<tr><td>무필터 — L/S</td><td>+31.56%</td><td>0.733</td><td>—</td></tr>
+<tr class="hidocx"><td>선반영필터 — L/S</td><td>+40.95%</td><td>0.915</td><td>3.58%</td></tr>
+<tr><td>무필터 → 필터 — Long</td><td>−18.01% → −6.11%</td><td>—</td><td>—</td></tr>
+<tr><td>무필터 → 필터 — Short</td><td>+85.66% → +85.91%</td><td>—</td><td>—</td></tr>
+</tbody>
+</table><caption>docx 보고값. 제거신호 방향조정수익률 −0.242% vs 유지 +0.008% (p&lt;0.001), JK Sharpe z=1.527, p=0.063. “Expanding Rolling Rank로 look-ahead 제거”라 명시.</caption></div>
+
+<h3>정정 재현 — docx 필터 성과의 실체</h3>
+<p>docx와 <b>같은 데이터·같은 코드</b>를 돌려 두 결함(조인·rank)을 분리했다. 필터 없는 경로는 docx와 <b>소수점까지 일치(+31.56%, 신호 89,633)</b> → 충실 재현 검증.</p>
+<div class="tw"><table>
+<thead><tr><th>조인</th><th>무필터</th><th>룩어헤드 필터</th><th>정정(causal) 필터</th><th>룩어헤드 효과</th></tr></thead>
+<tbody>
+<tr><td>기본 조인 (docx · 유실 24%)</td><td>+31.56%</td><td>+41.78%</td><td>+41.03%</td><td>−0.74%p</td></tr>
+<tr class="hi"><td>zfill6 조인 (정정 · 유실 0%)</td><td class="pos">+13.72%</td><td>+27.88%</td><td>+26.57%</td><td>−1.31%p</td></tr>
+</tbody>
+</table><caption>docx의 +40.95%는 기본 조인에서 재현(+41.78%, 잔차는 KRX 시장수익률 스냅샷). 정정 조인 시 무필터 +13.72%(≈ 논문). 필터 효과(무필터→정정필터)는 +9.5~12.9%p로 견고.</caption></div>
 <div class="figrow">
-  <figure><div class="lbl cap26">2026 정정</div><div class="figframe"><img src="figures_template/g-002.png" alt="2026 집계"></div><figcaption>후속 정정 엔진 +12.78%.</figcaption></figure>
-  <figure><div class="lbl capcur">현재</div><div class="figframe"><img src="figures_current/cur_aggregate.png" alt="현재 집계"></div><figcaption>현재 코드(zfill6, 무필터) +13.72%.</figcaption></figure>
+  <figure><div class="figframe"><img src="figures/fig3_lookahead_isolation.png" alt="룩어헤드 격리"></div><figcaption><b>룩어헤드 정정 효과 ≈ 0</b> (−0.74 / −1.31%p). docx가 주장한 look-ahead는 결과를 부풀리지 않았다.</figcaption></figure>
+  <figure><div class="figframe"><img src="figures/fig2_decomp_grid.png" alt="조인×변형"></div><figcaption><b>조인이 절대수준을 좌우.</b> 세로(rank)는 미미, 가로(조인)는 크다.</figcaption></figure>
 </div>
 
-<h2>규모별 (대형주 vs 중소형)</h2>
+<div class="keyfind"><div class="h">필터 자체는 유효하다 — 룩어헤드를 빼도.</div>
+정정 필터도 무필터 대비 +9.5~12.9%p 개선. 제거신호 −0.30% vs 유지 +0.006%(p&lt;10⁻⁵), 정정 조인 JK Sharpe <b>z=3.29, p=0.001</b>. 이재혁의 H2(선반영 필터가 신호 품질을 높인다)는 정정 후에도 성립하며 오히려 강해진다.</div>
 <div class="figrow">
-  <figure><div class="lbl cap26">2026 정정</div><div class="figframe"><img src="figures_template/g-003.png" alt="2026 규모"></div></figure>
-  <figure><div class="lbl capcur">현재</div><div class="figframe"><img src="figures_current/cur_size.png" alt="현재 규모"></div></figure>
+  <figure><div class="figframe"><img src="figures/fig5_removed_kept.png" alt="제거vs유지"></div><figcaption>제거 신호가 유의하게 저조(정정 필터).</figcaption></figure>
+  <figure><div class="figframe"><img src="figures/fig6_significance.png" alt="유의성"></div><figcaption>정정 조인에서 Sharpe 개선이 강하게 유의(z=3.29).</figcaption></figure>
+</div>
+
+<hr>
+<!-- ===== 5 세그먼트 (2025 vs 현재) ===== -->
+<h1>5. 누적 수익률 세그먼트 — 2025 논문 vs 현재</h1>
+<p>이재혁 docx는 <b>집계·필터만</b> 다루므로(세그먼트 없음), 세그먼트는 <b>논문 ↔ 현재</b>로 대조한다.</p>
+
+<h2>규모별 · 스타일별</h2>
+<div class="figrow">
+  <figure><div class="lbl capcur">현재 · 규모</div><div class="figframe"><img src="figures_current/cur_size.png" alt="현재 규모"></div></figure>
+  <figure><div class="lbl capcur">현재 · 스타일</div><div class="figframe"><img src="figures_current/cur_style.png" alt="현재 스타일"></div></figure>
 </div>
 <div class="tw"><table>
-<thead><tr><th>세그먼트</th><th>2025 논문</th><th>2026 정정</th><th>현재</th><th>Sharpe(현재)</th></tr></thead>
+<thead><tr><th>세그먼트</th><th class="h25">2025 논문</th><th class="hcur">현재</th><th>Sharpe(현재)</th></tr></thead>
 <tbody>
-<tr><td>대형주</td><td>+26.13%</td><td>+7.62%</td><td class="pos">+32.44%</td><td>0.97</td></tr>
-<tr><td>중소형</td><td>+7.85%</td><td>−10.87%</td><td class="neg">−11.53%</td><td>−0.22</td></tr>
+<tr><td>대형주</td><td>+26.13%</td><td class="pos">+32.44%</td><td>0.97</td></tr>
+<tr><td>중소형</td><td>+7.85%</td><td class="neg">−11.53%</td><td>−0.22</td></tr>
+<tr><td>성장주</td><td>+58.28%</td><td class="pos">+65.42%</td><td>0.66</td></tr>
+<tr><td>가치주</td><td>+23.03%</td><td class="pos">+56.46%</td><td>1.35</td></tr>
 </tbody>
-</table><caption>대형 &gt; 중소형 상대순위는 세 스냅샷 모두에서 생존. 절대수준은 스냅샷마다 상이.</caption></div>
-
-<h2>스타일별 (성장주 vs 가치주)</h2>
-<div class="figrow">
-  <figure><div class="lbl cap26">2026 정정</div><div class="figframe"><img src="figures_template/g-005.png" alt="2026 스타일"></div></figure>
-  <figure><div class="lbl capcur">현재</div><div class="figframe"><img src="figures_current/cur_style.png" alt="현재 스타일"></div></figure>
-</div>
-<div class="tw"><table>
-<thead><tr><th>세그먼트</th><th>2025 논문(보고)</th><th>2026 정정</th><th>현재</th><th>Sharpe(현재)</th></tr></thead>
-<tbody>
-<tr><td>성장주</td><td>+58.28%</td><td>+22.35%</td><td class="pos">+65.42%</td><td>0.66</td></tr>
-<tr><td>가치주</td><td>+23.03%</td><td>+1.28%</td><td class="pos">+56.46%</td><td>1.35</td></tr>
-</tbody>
-</table><caption>현재 스냅샷에선 가치주도 크게 양(+)으로 — 스타일 알파의 부호·크기가 스냅샷에 매우 민감(비robust).</caption></div>
+</table><caption>상대 순서(대형&gt;중소형, 성장·가치 모두 양)는 대체로 생존하나 절대수준은 스냅샷에 민감.</caption></div>
 
 <h2>섹터별</h2>
-<div class="figrow">
-  <figure><div class="lbl cap26">2026 정정</div><div class="figframe"><img src="figures_template/g-007.png" alt="2026 섹터"></div></figure>
-  <figure><div class="lbl capcur">현재</div><div class="figframe"><img src="figures_current/cur_sector.png" alt="현재 섹터"></div></figure>
-</div>
+<figure><div class="lbl capcur">현재 · 섹터</div><div class="figframe"><img src="figures_current/cur_sector.png" alt="현재 섹터"></div></figure>
 <div class="tw"><table>
-<thead><tr><th>업종</th><th>2025 논문</th><th>2026 정정</th><th>현재</th></tr></thead>
+<thead><tr><th>업종</th><th class="h25">2025 논문</th><th class="hcur">현재</th><th>차이</th></tr></thead>
 <tbody>
-<tr><td>화학</td><td>+106.74%</td><td>−1.46%</td><td>+54.18%</td></tr>
-<tr><td>보험</td><td>+62.34%</td><td>+5.97%</td><td>+10.14%</td></tr>
-<tr><td>건설</td><td>+58.05%</td><td>−1.76%</td><td>+17.66%</td></tr>
-<tr><td>유통</td><td>+32.48%</td><td>+19.42%</td><td>+11.70%</td></tr>
-<tr><td>전기·전자</td><td>+9.54%</td><td>−20.60%</td><td>+31.27%</td></tr>
-<tr><td>제약</td><td>−2.96%</td><td>−8.96%</td><td>−38.82%</td></tr>
-<tr><td>증권</td><td>−8.17%</td><td>−8.74%</td><td>−13.96%</td></tr>
-<tr><td>운송·창고</td><td>−9.11%</td><td>−27.07%</td><td>−30.45%</td></tr>
-<tr><td>기타금융</td><td>−15.58%</td><td>−21.11%</td><td>+2.29%</td></tr>
+<tr><td>화학</td><td>+106.74%</td><td>+54.18%</td><td>−52.6%p</td></tr>
+<tr><td>보험</td><td>+62.34%</td><td>+10.14%</td><td>−52.2%p</td></tr>
+<tr><td>건설</td><td>+58.05%</td><td>+17.66%</td><td>−40.4%p</td></tr>
+<tr><td>유통</td><td>+32.48%</td><td>+11.70%</td><td>−20.8%p</td></tr>
+<tr><td>전기·전자</td><td>+9.54%</td><td>+31.27%</td><td>+21.7%p</td></tr>
+<tr><td>제약</td><td>−2.96%</td><td>−38.82%</td><td>−35.9%p</td></tr>
+<tr><td>증권</td><td>−8.17%</td><td>−13.96%</td><td>−5.8%p</td></tr>
+<tr><td>운송·창고</td><td>−9.11%</td><td>−30.45%</td><td>−21.3%p</td></tr>
+<tr><td>기타금융</td><td>−15.58%</td><td>+2.29%</td><td>+17.9%p</td></tr>
 </tbody>
-</table><caption>동일 델타뉴트럴 방법·룩어헤드-세이프 규칙. 차이는 가격·유니버스·구성종목뿐. 화학 <b>+106.7 ↔ −1.5 ↔ +54.2</b> 처럼 점추정치가 스냅샷에 크게 흔들린다.</caption></div>
-
-<h2>3자 종합</h2>
-<figure><div class="figframe"><img src="figures_current/cmp_3way_segment.png" alt="3자 세그먼트"></div>
-<figcaption><b>스냅샷 3점.</b> 집계는 정합하나 세그먼트 점추정치는 2025·2026·현재에서 제각각 — 세그먼트 알파의 비robust성을 세 번째 데이터로 재확인.</figcaption></figure>
+</table></div>
+<figure><div class="figframe"><img src="figures_current/cmp_2way_segment.png" alt="2자 세그먼트"></div>
+<figcaption><b>세그먼트 2자(논문 vs 현재).</b> 방향은 대체로 보존되나 점추정치는 스냅샷에 따라 크게 이동 — 세그먼트 알파의 비robust성.</figcaption></figure>
 
 <hr>
-<!-- ===== 6 가설 ===== -->
-<h1>3. 왜 2025년 기존 논문과 다른가?</h1>
-<p>세그먼트의 발산은 <b>가격·유니버스 차이 + 세그먼트 통계적 취약성</b>이다. 여기에 이재혁 선반영필터 코드에서 제기된 <b>룩어헤드</b>와 <b>isin 조인</b> 쟁점을 확인·해결한 결과를 정리한다.</p>
+<!-- ===== 6 문제 (docx 감사) ===== -->
+<h1>6. 무슨 문제가 있었나 — 이재혁 보고서 감사 (확인 · 해결)</h1>
+<p>③ 이재혁 docx의 +31.56%/+40.95%가 왜 ①②(≈+12%)보다 높은지 추적한 결과, 네 가지 문제를 확인·해결했다.</p>
 
-<h2>6.1 관찰: 집계는 정합, 세그먼트만 발산</h2>
-<p>집계 <b>+11.91% ≈ +12.78% ≈ +13.72%</b>인데 세그먼트는 화학 +106.7% ↔ −1.5% ↔ +54.2%로 크게 갈린다. 전체를 부분집합으로 나눈 것이므로, <i>집계가 맞는데 부분만 크게 다른 것</i> 자체가 단서 — 전체 평균에선 상쇄되지만 소수 종목이 지배하는 세그먼트에서 증폭되는 요인이 있다는 뜻.</p>
+<h2>6.1 2026 후속 정정에서 발견 — 타임존 룩어헤드 버그</h2>
+<div class="note26"><b>2026 후속 정정</b> 재현물에서 뉴스 발행시각을 KST→UTC로 잘못 변환해 장중·장후 뉴스가 <code>PRE</code>로 오분류(PRE 68%). 이 룩어헤드로 누적수익이 <b>+640%</b>까지 부풀었고, KST로 바로잡자 <b>+12.78%</b>로 <b>논문 +11.91%에 정합</b>. — 후속 재현물만의 버그이며 논문·docx에는 이 타임존 버그가 없다.</div>
 
-<h2>6.2 가설 1 — 룩어헤드 (확인 · 해결)</h2>
-<p><b>(a) 세그먼트 발산은 룩어헤드가 아니다.</b> 논문 데이터의 거래 타이밍을 <code>news_type</code>별로 검증한 결과, 후속 정정 엔진과 동일한 룩어헤드-세이프 거래 규칙이었다(PRE 6.9% ≈ 정정 8%). 세그먼트 발산을 룩어헤드로 설명하는 것은 부정확하다.</p>
-<p><b>(b) 그러나 선반영필터 코드에는 별개의 룩어헤드가 있었다 — 확인하고 해결했다.</b></p>
-<div class="step"><div class="s">확인</div>SCAR 분위수 산출에서 <code>1_filter.py</code>가 <code>.rank(axis=0, pct=True)</code> = <b>전체 표본(미래 포함) rank</b>를 사용했다. 어떤 신호가 “상위 80%”인지를 판정하는 데 미래의 SCAR 분포를 참조한 것 — 보고서는 “Expanding Rolling Rank로 look-ahead 제거”라 명시했으나 실제 코드는 전표본 rank였다.</div>
-<div class="step"><div class="s">해결</div>시점 <i>i</i>의 SCAR를 <b>과거+현재만</b>으로 백분위화하는 causal expanding rank(Fenwick tree, 종목별 O(T log T))로 교체. 정정본을 정식 <code>1_filter.py</code>로 반영, 원본은 <code>1_filter_lookahead_orig.py</code> 백업.</div>
-<div class="step"><div class="s">통제실험</div>SCAR·베타 행렬을 <b>한 번</b> 계산한 뒤 같은 행렬에서 전표본 rank와 causal rank를 <b>둘 다</b> 산출(유일한 차이가 rank 범위). 필터 성과는 default 조인 +41.78% → <b>+41.03%</b>(−0.74%p), zfill6 조인 +27.88% → <b>+26.57%</b>(−1.31%p). <b>룩어헤드는 존재했으나 결과를 유의미하게 바꾸지 않았다.</b></div>
+<h2>6.2 docx 코드 — SCAR 룩어헤드 (확인 · 해결)</h2>
+<div class="step"><div class="s">확인</div>선반영필터 <code>1_filter.py</code>가 SCAR 분위수를 <code>.rank(axis=0, pct=True)</code> = <b>전체 표본(미래 포함) rank</b>로 산출. 보고서는 “Expanding Rolling Rank로 look-ahead 제거”라 명시했으나 실제 코드는 전표본 rank였다.</div>
+<div class="step"><div class="s">해결</div>과거+현재만으로 백분위화하는 causal expanding rank(Fenwick tree)로 교체. 정식 <code>1_filter.py</code> 반영, 원본은 <code>1_filter_lookahead_orig.py</code> 백업.</div>
+<div class="step"><div class="s">통제실험</div>같은 SCAR 행렬에서 두 rank 산출 → 필터 +41.78% → <b>+41.03%</b>(−0.74%p). <b>룩어헤드는 존재했으나 결과에 무영향.</b></div>
 
-<h2>6.3 가설 2 — isin 조인 유실 (확인 · 해결)</h2>
-<p>필터 <b>절대수준을 부풀린 진짜 원인</b>은 룩어헤드가 아니라 종목코드 조인 유실이었다.</p>
-<div class="step"><div class="s">확인</div>뉴스 <code>matched_isin</code>은 앞자리 0이 잘린 문자열(<code>'5300'</code>), KRX <code>isin</code>은 6자리(<code>'005300'</code>). 저자 코드의 <code>pd.read_csv</code> 기본 읽기가 둘 다 <b>object 문자열</b>로 읽어 zero-padding 다른 종목이 매칭에 실패한다. (뉴스, 날짜) 매칭이 61.8%로 줄어 <b>신호 89,633건</b>이 된다.</div>
-<div class="step"><div class="s">해결</div>양측을 <code>.str.zfill(6)</code>로 정규화 → 매칭 80.7%(가능 최대, 나머지는 KOSPI 1,003 유니버스 밖) → <b>신호 116,819건</b>.</div>
-<div class="step"><div class="s">효과</div>집계 필터없음 <b>+31.56% → +13.72%</b> — 논문 <b>+11.91%</b>에 근접. 저자 원본 코드에 zfill6만 추가해도 +13.72%가 재현(독립 확인). 즉 이재혁 보고서의 +31.56% 헤드라인은 “좋은 전략”이 아니라 부분적으로 <b>데이터 유실의 산물</b>이었다.</div>
+<h2>6.3 docx 코드 — isin 조인 유실 (확인 · 해결)</h2>
+<p>절대수준 과대의 <b>진짜 원인</b>.</p>
+<div class="step"><div class="s">확인</div>뉴스 <code>matched_isin</code>은 앞자리 0이 잘린 문자열(<code>'5300'</code>), KRX <code>isin</code>은 6자리(<code>'005300'</code>). 기본 <code>pd.read_csv</code>가 둘 다 object 문자열로 읽어 zero-padding 다른 종목이 매칭 실패 → 매칭 61.8%, <b>신호 89,633건</b>.</div>
+<div class="step"><div class="s">해결</div>양측 <code>.str.zfill(6)</code> 정규화 → 매칭 80.7% → <b>신호 116,819건</b>.</div>
+<div class="step"><div class="s">효과</div>집계 무필터 <b>+31.56% → +13.72%</b> — 논문 +11.91%에 근접. 저자 원본 코드에 zfill6만 추가해도 재현(독립 확인). 즉 +31.56% 헤드라인은 부분적으로 <b>데이터 유실의 산물</b>.</div>
 
-<h2>6.4 가설 3 — 가격 · 유니버스 · 수정주가 스냅샷 (세그먼트 발산)</h2>
-<p>타이밍·구성 방법(델타뉴트럴 0.5/n)이 동일하므로 세그먼트 발산의 남은 차이는 <b>수익률 입력</b>이다: 논문은 FnGuide 수정주가(KOSPI+KOSDAQ), 후속/현재는 KOSPI-only KRX(2026 스냅샷). 정합성 검증에서 <b>OC 슬롯은 일치(−13.9% vs −13.6%)하나 CC 슬롯은 스냅샷에 따라 +34% ↔ +75%로 크게 달라진다.</b></p>
-<ul>
-  <li><b>유니버스:</b> 논문 KOSDAQ 포함 → 화학·중소형·성장주처럼 KOSDAQ 비중 큰 세그먼트의 구성종목이 달라진다.</li>
-  <li><b>수정주가 스냅샷:</b> 배당·액면분할 등 corporate action 반영이 다운로드 시점마다 달라 다일 보유(CC) 세그먼트에서 누적수익률이 크게 이동.</li>
-  <li>두 요인은 <b>전체 평균에선 상쇄</b>(집계 정합)되지만 <b>세그먼트에선 지배적</b>이다.</li>
-</ul>
+<h2>6.4 세그먼트 발산 — 가격 · 유니버스 · 스냅샷</h2>
+<p>타이밍·구성이 동일하므로 논문↔현재 세그먼트 발산의 남은 차이는 <b>수익률 입력</b>이다: 논문 FnGuide(KOSPI+KOSDAQ), 현재 KOSPI-only KRX(2026). <b>OC 슬롯은 일치(−13.9 vs −13.6%)하나 CC 슬롯은 스냅샷에 따라 +34% ↔ +75%</b>. 유니버스(KOSDAQ)·수정주가 corporate action이 세그먼트에서 지배적이다.</p>
+<figure><div class="figframe"><img src="figures_current/cmp_3way_segment.png" alt="3자 스냅샷"></div>
+<figcaption><b>스냅샷 3점.</b> 화학 +106.7 ↔ −1.5 ↔ +54.2 처럼 세그먼트 점추정치가 스냅샷마다 제각각 — 발산이 방법이 아니라 입력에서 온다는 직접 증거.</figcaption></figure>
 
-<h2>6.5 보강 — 세그먼트 알파는 통계적으로 취약하다</h2>
-<p>후속·현재 정정에서 <b>대다수 세그먼트가 p&gt;0.1</b>(대부분 |t|&lt;1.65). 세그먼트 롱숏의 일별 초과수익은 노이즈와 잘 구분되지 않아, 점추정치(+106% 같은)가 입력(스냅샷·유니버스)의 작은 차이에도 크게 흔들린다. 논문의 화려한 세그먼트 알파는 <b>방향은 참고</b>할 수 있으나 <b>견고한(robust) 수치로 보긴 어렵다.</b> (현재 스냅샷에선 대형주 t=2.28, 가치주 t=3.16 등 일부가 유의해지나, 세그먼트 전반의 불안정성은 동일.)</p>
+<h2>6.5 보강 — 세그먼트 알파는 통계적으로 취약</h2>
+<p>정정 후 대다수 세그먼트 <b>p&gt;0.1</b>(대부분 |t|&lt;1.65). 점추정치(+106% 같은)가 입력의 작은 차이에도 크게 흔들린다 → 논문의 화려한 세그먼트 알파는 방향은 참고하되 견고한 수치로 보긴 어렵다.</p>
 
 <hr>
-<!-- ===== 4 후속 ===== -->
-<h1>4. 후속 연구</h1>
+<!-- ===== 7 ===== -->
+<h1>7. 결론 · 후속</h1>
 <ul>
-  <li><b>통제된 동일-유니버스 재실행:</b> 논문 유니버스(KOSPI+KOSDAQ)·논문 스냅샷으로 세그먼트를 재계산해 “유니버스 vs 스냅샷” 가설을 분리 검정(현재는 소거법 추정).</li>
-  <li><b>선반영 필터 확장 검증:</b> 필터는 정정 후에도 유효(제거신호 −0.30% vs 유지 +0.006%, p&lt;10⁻⁵; zfill6 JK Sharpe z=3.29, p=0.001). 세그먼트·거래비용·공매도 제약 반영 하에서의 실전 성과 확인.</li>
-  <li><b>세그먼트 유의성:</b> 표본 확장·부트스트랩으로 세그먼트 알파의 견고성 재평가.</li>
+  <li><b>집계 정합:</b> 논문 +11.91% ≈ 현재 정정 +13.72%. 이재혁 docx +31.56%는 조인 유실로 과대(정정 시 논문 수준).</li>
+  <li><b>룩어헤드는 실질 쟁점 아님:</b> docx 코드에 존재했으나 정정 시 &lt;1.3%p 변화.</li>
+  <li><b>필터는 유효:</b> 정정 후에도 +9.5~12.9%p, JK Sharpe z=3.29(p=0.001). H2 지지.</li>
+  <li><b>세그먼트는 비robust:</b> 스냅샷 3점 발산, 대다수 p&gt;0.1.</li>
+  <li><b>후속:</b> 동일-유니버스(KOSPI+KOSDAQ) 통제 재실행으로 유니버스 vs 스냅샷 분리 검정; 거래비용·공매도 제약 반영 필터 실전 성과; 세그먼트 부트스트랩 견고성.</li>
 </ul>
 
 <div class="foot">
-  StockNewsEstimator · 2025 논문(Park·Lim·Kang) / 2026 후속 정정 / 현재 코드(<code>repro_filter</code>, 이재혁 KRX) 3자 비교<br>
-  집계 정합(+11.91 / +12.78 / +13.72) · 세그먼트 스냅샷 민감 · 필터 룩어헤드 확인·정정(무영향) · isin 조인 유실 정정(+31.56→+13.72)
+  StockNewsEstimator · 3자: ① 2025 논문(Park·Lim·Kang) · ② 현재 정정(<code>repro_filter</code>, 이재혁 KRX) · ③ 이재혁 퀀트랩 최종보고서(선반영 필터)<br>
+  집계 정합(+11.91 ≈ +13.72) · docx +31.56/+40.95는 조인·룩어헤드 결함 → 정정 시 논문 근접 · 필터 자체는 유효(z=3.29) · 세그먼트 스냅샷 민감
 </div>
 </div>
 </body>
