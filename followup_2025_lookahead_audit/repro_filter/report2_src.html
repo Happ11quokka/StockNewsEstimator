@@ -130,8 +130,16 @@
 <hr>
 <!-- ===== 4 집계 & 필터 (docx 대조) ===== -->
 <h1>4. 집계 &amp; 선반영 필터 — 이재혁 퀀트랩 보고서 대조</h1>
-<figure><div class="figframe"><img src="figures/fig1_3way_aggregate.png" alt="집계 3자"></div>
-<figcaption><b>집계 3자.</b> 논문 +11.91%와 현재 정정 +13.72%는 정합하나, 이재혁 docx의 무필터 +31.56%·필터 +40.95%는 크게 높다. 격차의 원인은 §6(조인·룩어헤드).</figcaption></figure>
+<p><b>집계 누적수익 곡선(델타뉴트럴).</b> 논문 그래프를 그대로 쓰고, docx는 자체 곡선이 없어 <b>동일 설정으로 재현한 2개</b>(기본 조인=docx 수준 / 정정 조인=현재)를 같은 스타일로 그렸다.</p>
+<figure><div class="lbl cap25">① 2025 논문</div><div class="figframe"><img src="figures_paper/paper_aggregate.png" alt="2025 논문 집계 곡선"></div>
+<figcaption>기존 논문 델타뉴트럴 누적수익 (Long 50% / Short 50% / L+S). L+S 최종 <b>+11.91%</b> · 표본 2022–2025.</figcaption></figure>
+<div class="figrow">
+  <figure><div class="lbl capdocx">③ 재현 · 기본 조인 (docx 수준)</div><div class="figframe"><img src="figures_current/repro_default_curve.png" alt="재현 기본조인 곡선"></div>
+  <figcaption>이재혁 docx와 동일 설정 재현. L+S 최종 <b>+31.56%</b> — docx 무필터와 소수점까지 일치. (수익 대부분이 숏에서 발생 — KOSPI-only 스냅샷 특성. 표본 2021–2025)</figcaption></figure>
+  <figure><div class="lbl capcur">② 재현 · 정정 조인 (현재)</div><div class="figframe"><img src="figures_current/repro_zfill6_curve.png" alt="재현 정정조인 곡선"></div>
+  <figcaption>zfill6 조인 정정 후. L+S 최종 <b>+13.72%</b> — 논문 +11.91%에 근접. (표본 2021–2025)</figcaption></figure>
+</div>
+<p style="color:var(--mut);font-size:14px">→ 같은 데이터·같은 코드인데 <b>조인 처리만</b> 바꿔도 집계가 +31.56% ↔ +13.72%로 갈린다. docx의 +31.56%는 조인 유실의 산물임을 곡선으로 확인(§6.3).</p>
 
 <h3>이재혁 docx 선반영 필터 — 보고 성과</h3>
 <div class="tw"><table>
