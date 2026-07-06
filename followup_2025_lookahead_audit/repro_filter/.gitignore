@@ -1,0 +1,5 @@
+# 대용량 중간 산출물 (엔진 재실행으로 재생성 가능)
+out/*/signals_all.csv
+out/*/removed_kept_*.csv
+engine.log
+__pycache__/

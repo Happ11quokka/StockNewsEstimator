@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>진행보고 2026 · 선반영 필터 룩어헤드 정정 — 3자 비교</title>
+<style>
+  :root{
+    --bg:#f4f4f1; --card:#ffffff; --ink:#0b0b0b; --ink2:#3f3e3b; --mut:#77756f;
+    --line:#e4e3dc; --line2:#ececE6; --accent:#2a78d6; --violet:#4a3aa7;
+    --orange:#e05a2b; --aqua:#128a63; --red:#cf3b3a; --good:#0a7d31;
+    --chip:#f0efeb; --banner:#fbf7ee; --bannerline:#e9dfc6;
+    --figbg:#fcfcfb;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0e0e0d; --card:#191918; --ink:#f5f5f2; --ink2:#cfcec6; --mut:#9a988f;
+      --line:#2b2b28; --line2:#242422; --accent:#5a9bf0; --violet:#9085e9;
+      --orange:#ef7f52; --aqua:#2bbd8c; --red:#e66767; --good:#37c25a;
+      --chip:#222220; --banner:#1d1b16; --bannerline:#3a3527;
+    }
+  }
+  :root[data-theme="light"]{
+    --bg:#f4f4f1; --card:#ffffff; --ink:#0b0b0b; --ink2:#3f3e3b; --mut:#77756f;
+    --line:#e4e3dc; --line2:#ececE6; --accent:#2a78d6; --violet:#4a3aa7;
+    --orange:#e05a2b; --aqua:#128a63; --red:#cf3b3a; --good:#0a7d31;
+    --chip:#f0efeb; --banner:#fbf7ee; --bannerline:#e9dfc6;
+  }
+  :root[data-theme="dark"]{
+    --bg:#0e0e0d; --card:#191918; --ink:#f5f5f2; --ink2:#cfcec6; --mut:#9a988f;
+    --line:#2b2b28; --line2:#242422; --accent:#5a9bf0; --violet:#9085e9;
+    --orange:#ef7f52; --aqua:#2bbd8c; --red:#e66767; --good:#37c25a;
+    --chip:#222220; --banner:#1d1b16; --bannerline:#3a3527;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",system-ui,"Malgun Gothic",sans-serif;
+    line-height:1.72;font-size:16px;letter-spacing:-0.01em}
+  .wrap{max-width:960px;margin:0 auto;padding:38px 22px 90px}
+  header.top{border-bottom:2px solid var(--ink);padding-bottom:20px;margin-bottom:6px}
+  .kicker{font-size:12.5px;font-weight:700;letter-spacing:.06em;color:var(--accent);text-transform:uppercase}
+  h1{font-size:30px;line-height:1.25;margin:.35em 0 .15em;font-weight:800;letter-spacing:-0.02em}
+  .sub{color:var(--ink2);font-size:16.5px;margin:0}
+  .chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:16px}
+  .chip{background:var(--chip);border:1px solid var(--line);border-radius:999px;
+    padding:4px 11px;font-size:12.5px;color:var(--ink2);font-weight:600}
+  h2{font-size:22px;margin:52px 0 4px;font-weight:800;letter-spacing:-0.02em;
+    display:flex;align-items:baseline;gap:12px;scroll-margin-top:20px}
+  h2 .n{font-size:14px;color:var(--card);background:var(--ink);border-radius:7px;
+    padding:3px 9px;font-weight:800;flex:none}
+  h3{font-size:17px;margin:30px 0 6px;font-weight:750;color:var(--ink)}
+  p{margin:11px 0}
+  .lead{color:var(--ink2);font-size:16px;border-left:3px solid var(--line);padding-left:14px;margin:12px 0 6px}
+  section{border-top:1px solid var(--line2);padding-top:8px}
+  b,strong{font-weight:750}
+  .hl{background:linear-gradient(transparent 62%, color-mix(in srgb,var(--accent) 26%,transparent) 62%);padding:0 1px}
+  .pos{color:var(--good);font-weight:750;font-variant-numeric:tabular-nums}
+  .neg{color:var(--red);font-weight:750;font-variant-numeric:tabular-nums}
+  code{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-size:13px;
+    background:var(--chip);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  /* banner */
+  .banner{background:var(--banner);border:1px solid var(--bannerline);border-radius:16px;
+    padding:22px 24px;margin:26px 0 8px}
+  .banner h3{margin:0 0 8px;font-size:15px;color:var(--orange);letter-spacing:.02em;text-transform:uppercase;font-weight:800}
+  .banner p{margin:9px 0;font-size:15.5px;color:var(--ink2)}
+  .banner .big{font-size:17px;color:var(--ink);font-weight:700}
+  /* stat cards */
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:20px 0}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:15px 16px}
+  .stat .lab{font-size:12px;color:var(--mut);font-weight:650;letter-spacing:.01em}
+  .stat .val{font-size:27px;font-weight:800;margin:5px 0 2px;letter-spacing:-0.03em;font-variant-numeric:tabular-nums}
+  .stat .note{font-size:12.5px;color:var(--ink2)}
+  /* tables */
+  .tw{overflow-x:auto;margin:18px 0;border:1px solid var(--line);border-radius:12px}
+  table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums;min-width:520px}
+  th,td{padding:9px 13px;text-align:right;border-bottom:1px solid var(--line2);white-space:nowrap}
+  th:first-child,td:first-child{text-align:left;white-space:normal}
+  thead th{background:var(--chip);color:var(--ink2);font-weight:700;font-size:12.5px;border-bottom:1px solid var(--line)}
+  tbody tr:last-child td{border-bottom:none}
+  tr.hi td{background:color-mix(in srgb,var(--accent) 9%,transparent)}
+  tr.hlred td{background:color-mix(in srgb,var(--orange) 10%,transparent)}
+  caption{caption-side:bottom;color:var(--mut);font-size:12px;padding:8px 4px;text-align:left}
+  /* figure */
+  figure{margin:24px 0}
+  .figframe{background:var(--figbg);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .figframe img{width:100%;height:auto;display:block;border-radius:6px}
+  figcaption{color:var(--mut);font-size:12.5px;margin-top:9px;padding-left:2px}
+  figcaption b{color:var(--ink2)}
+  ul,ol{margin:11px 0;padding-left:22px}
+  li{margin:5px 0}
+  .callout{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--accent);
+    border-radius:10px;padding:14px 18px;margin:18px 0}
+  .callout.warn{border-left-color:var(--orange)}
+  .callout.good{border-left-color:var(--good)}
+  .callout .t{font-weight:750;margin-bottom:3px}
+  .foot{margin-top:60px;border-top:2px solid var(--ink);padding-top:16px;color:var(--mut);font-size:13px}
+  .tag{display:inline-block;font-size:11px;font-weight:700;padding:2px 7px;border-radius:5px;vertical-align:middle}
+  .tag.v{background:color-mix(in srgb,var(--violet) 16%,transparent);color:var(--violet)}
+  .tag.o{background:color-mix(in srgb,var(--orange) 16%,transparent);color:var(--orange)}
+  .tag.b{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+  <div class="kicker">진행보고 2026 · 재현·정정 감사</div>
+  <h1>GPT 감성 롱숏 “선반영 필터” — 룩어헤드 정정 재현과 3자 비교</h1>
+  <p class="sub">이재혁 선반영필터 최종보고서를 <b>실제 코드·실제 데이터</b>로 재현하고, 룩어헤드 정정이 성과를 얼마나 바꾸는지 통제실험으로 규명한다.</p>
+  <div class="chips">
+    <span class="chip">① 논문 Park·Lim·Kang 2025</span>
+    <span class="chip">② 이재혁 docx 선반영필터</span>
+    <span class="chip">③ 본 재현·정정</span>
+    <span class="chip">KRX KOSPI 1,003종목 · 2021–2025</span>
+    <span class="chip">엔진 재현 검증 ✓</span>
+  </div>
+</header>
+
+<div class="banner">
+  <h3>핵심 결론</h3>
+  <p class="big">재현은 성공했고, 보고서가 지목한 “룩어헤드”는 실제로는 결과를 거의 바꾸지 않았다. 절대수준을 부풀린 진짜 원인은 <b>isin 조인 유실</b>이었고, 필터 자체의 효과는 정정 후에도 견고하다.</p>
+  <p>① <b>충실 재현</b> — 저자 코드×실제 데이터로 필터없음 <b>+31.56%</b>(Sharpe 0.733)·신호 <b>89,633건</b>을 정확히 재현. 룩어헤드 필터 <b>+41.78%</b>(저자 보고 +40.95%, 잔차는 KRX 시장수익률 스냅샷 차이).</p>
+  <p>② <b>룩어헤드는 쟁점이 아니었다</b> — SCAR 분위수의 전표본 rank(룩어헤드)를 <code>causal expanding rank</code>로 정정해도 필터 성과는 +41.78%→<b>+41.03%</b>(−0.74%p)로 사실상 불변.</p>
+  <p>③ <b>진짜 인공물은 조인</b> — 저자 코드의 기본 dtype 읽기가 종목코드 zero-padding 불일치로 뉴스의 <b>~24%를 조용히 유실</b>. 유실을 없애면(zfill6) 필터없음 헤드라인은 +31.56%→<b>+13.72%</b>로 내려가 논문 <b>+11.91%</b>에 근접한다.</p>
+  <p>④ <b>필터는 유효</b> — 룩어헤드를 제거해도 필터는 <b>+9.5~12.9%p</b> 개선, 제거신호 −0.27% vs 유지 +0.01%(p&lt;10⁻⁴), 정정 조인에서 Sharpe 개선이 <b>z=3.29, p=0.001</b>로 강하게 유의. 이재혁의 핵심 주장(선반영 필터가 신호 품질을 높인다)은 정정 후에도 성립하며 오히려 강해진다.</p>
+  <p>⑤ <b>세그먼트는 불안정</b> — 정정 엔진에서도 대다수 세그먼트는 p&gt;0.1이고, 섹터 알파는 논문(화학 +107%)과 재현(+62%)이 크게 갈린다 → 기존 「논문대조」 보고서의 “세그먼트는 스냅샷·유니버스에 불안정” 결론을 재확인.</p>
+</div>
+
+<div class="cards">
+  <div class="stat"><div class="lab">필터없음 (재현·저자조인)</div><div class="val">+31.56%</div><div class="note">보고서 +31.56% · Sharpe 0.733 <span class="tag b">정확 재현</span></div></div>
+  <div class="stat"><div class="lab">룩어헤드 → 정정 rank 효과</div><div class="val" style="color:var(--good)">−0.74%p</div><div class="note">+41.78% → +41.03% · 사실상 불변</div></div>
+  <div class="stat"><div class="lab">조인 유실 효과 (필터없음)</div><div class="val" style="color:var(--orange)">−17.8%p</div><div class="note">+31.56% → +13.72% (≈ 논문 +11.91%)</div></div>
+  <div class="stat"><div class="lab">필터 효과 유의성 (정정조인)</div><div class="val" style="color:var(--accent)">p=0.001</div><div class="note">JK·Memmel Sharpe z=3.29</div></div>
+</div>
+
+<!-- ============ 01 ============ -->
+<section>
+<h2><span class="n">01</span> 배경 — 무엇을, 왜 다시 실험했나</h2>
+<p class="lead">이재혁의 선반영필터 최종보고서는 “SCAR 분위수에 Expanding Rolling Rank를 적용해 look-ahead bias를 완전히 제거했다”고 명시한다. 그러나 실제 배포 코드는 전표본 rank를 썼다. 사용자가 이 부분을 인과적(causal) rank로 정정했고, 본 보고서는 그 정정본으로 전 과정을 재현한다.</p>
+
+<h3>선반영(Pre-emption) 필터란</h3>
+<p>뉴스 공식 발표 이전에 소문·정보유출·기관 선매매로 정보가 이미 가격에 반영되면(Kyle 1985), 발표 후 감성 신호로 진입해도 수익이 소진돼 있다. 이재혁 보고서는 두 채널을 <b>AND</b>로 결합해 이런 신호를 걸러낸다 — ① 가격채널: 뉴스조정 SCAR(MacKinlay 1997·Boehmer 1991) 상위 80분위, ② 거래량채널: 로그거래량 z-score(Campbell·Wasley 1996) 상위 80분위. 둘 다 이상일 때만 “선반영”으로 제거한다.</p>
+
+<h3>룩어헤드 쟁점 — 코드 한 줄</h3>
+<p>SCAR 값을 분위수로 바꿀 때, 원본 <code>1_filter.py</code>는 <code>.rank(axis=0, pct=True)</code> — 즉 <b>전체 표본(미래 포함)</b> 순위를 썼다. 어떤 신호가 “상위 80%”인지를 판정하는 데 미래의 SCAR 분포를 참조한 것이다. 정정본은 시점 i의 값을 <b>과거+현재만</b>으로 백분위화하는 Fenwick tree 기반 인과 rank로 교체했다(코드는 리포지토리 <code>codes_latest_이재혁/1_filter.py</code>에 반영, 원본은 <code>1_filter_lookahead_orig.py</code> 백업).</p>
+
+<h3>세 주체(3자)</h3>
+<div class="tw"><table>
+<thead><tr><th>주체</th><th>집계 롱숏</th><th>성격</th></tr></thead>
+<tbody>
+<tr><td><span class="tag v">①</span> 논문 Park·Lim·Kang 2025</td><td>+11.91%</td><td style="text-align:left">룩어헤드-세이프. FnGuide KOSPI+KOSDAQ, 2022.01–2025.03</td></tr>
+<tr><td><span class="tag o">②</span> 이재혁 docx 선반영필터</td><td>+31.56% → +40.95%</td><td style="text-align:left">룩어헤드 “제거” <b>주장</b>, 실제 코드는 전표본 rank</td></tr>
+<tr class="hi"><td><span class="tag b">③</span> 본 재현·정정</td><td>재현 후 통제실험</td><td style="text-align:left">실제 코드×실제 데이터, 조인·rank 두 축 분리</td></tr>
+</tbody>
+</table></div>
+</section>
+
+<!-- ============ 02 ============ -->
+<section>
+<h2><span class="n">02</span> 기존 연구 — 논문 Baseline</h2>
+<p class="lead">Park·Lim·Kang(2025) “Can ChatGPT Forecast Returns in the Korean Stock Market?” — GPT-4.1-Nano 감성으로 델타뉴트럴(롱·숏 각 0.5, 0.5/n) 롱숏. 진입·청산은 뉴스 시점(PRE/IN/AFTER/DAY-OFF)별로 분화되며, 후속 필터 엔진과 <b>동일한 룩어헤드-세이프</b> 규칙이다.</p>
+<div class="tw"><table>
+<thead><tr><th>구분</th><th>누적수익률</th><th>연율화</th><th>Sharpe</th></tr></thead>
+<tbody>
+<tr class="hi"><td>GPT 롱숏 (집계)</td><td>+11.91%</td><td>+4.14%</td><td>0.38</td></tr>
+<tr><td>규모 · 대형주</td><td>+26.13%</td><td>—</td><td>0.75</td></tr>
+<tr><td>규모 · 중형 / 소형</td><td>+41.99% / −28.73%</td><td>—</td><td>—</td></tr>
+<tr><td>스타일 · 성장 / 가치 / 혼합</td><td>+54.36% / −8.49% / +59.88%</td><td>—</td><td>—</td></tr>
+<tr><td>섹터 · 화학 / 보험 / 건설</td><td>+106.74% / +62.34% / +58.05%</td><td>—</td><td>—</td></tr>
+</tbody>
+</table><caption>출처: KR_Business_Lab_Final_Report.pdf (p.8, 13, 15–18). 표본 270,426건(롱 88,850 / 숏 46,006).</caption></div>
+<p>주의: 논문 집계 <b>+11.91%</b>는 KOSPI+KOSDAQ 전종목·FnGuide 수정주가 기준이다. 이재혁 필터 연구(②)는 KOSPI 1,003종목·별도 KRX 스냅샷을 쓰므로, 집계·세그먼트 절대수준은 데이터 스냅샷에 따라 달라진다(§07의 원인분석과 동일한 축).</p>
+</section>
+
+<!-- ============ 03 ============ -->
+<section>
+<h2><span class="n">03</span> 데이터·엔진 재현 검증</h2>
+<p class="lead">재현이 “같은 것을 돌린” 것임을 먼저 못박는다. 저자의 실제 입력(<code>krx_all_markets_2021_2025.csv</code> 1,003종목·market_cap 포함, <code>merged_sentiment_kst.csv</code> 316,853건)으로, 저자 코드 공식을 그대로 옮긴 엔진과 저자 원본 스크립트를 함께 돌렸다.</p>
+
+<h3>체크포인트 — 필터없음이 정확히 일치</h3>
+<div class="tw"><table>
+<thead><tr><th>지표</th><th>보고서 (docx)</th><th>본 재현 (저자 조인)</th><th>일치</th></tr></thead>
+<tbody>
+<tr class="hi"><td>필터없음 L/S 누적</td><td>+31.56%</td><td>+31.56%</td><td>✓ 정확</td></tr>
+<tr class="hi"><td>필터없음 Sharpe</td><td>0.733</td><td>0.733</td><td>✓ 정확</td></tr>
+<tr class="hi"><td>재집계 신호 수</td><td>89,633</td><td>89,633</td><td>✓ 정확</td></tr>
+<tr><td>필터없음 Long / Short</td><td>−18.01% / +85.66%</td><td>−18.01% / +85.66%</td><td>✓ 정확</td></tr>
+<tr><td>룩어헤드 필터 L/S</td><td>+40.95%</td><td>+41.78%</td><td>≈ (Δ0.83%p)</td></tr>
+<tr><td>제거 비율</td><td>3.58% (3,213)</td><td>3.79% (3,400)</td><td>≈</td></tr>
+</tbody>
+</table><caption>필터를 쓰지 않는 경로는 소수점까지 일치 → 데이터·전처리·포트폴리오 구성·조인이 동일함을 증명. 저자 원본 스크립트(<code>1_filter_lookahead_orig.py</code>)를 그대로 돌려도 동일하게 +31.56% / +41.78%가 나온다.</caption></div>
+<p>필터 경로의 잔차(+41.78% vs 보고서 +40.95%)는 <b>코드 차이가 아니다</b>. 필터 없는 경로가 완전 일치하므로 데이터·엔진은 동일하며, 필터에만 관여하는 요소는 시장수익률 프록시(<code>일별 전종목 종가 평균</code>)뿐이다. 보고서의 KRX 파일은 1,259,886행, 본 파일은 1,159,886행 — 이 스냅샷 차이가 시장수익률→베타→SCAR 필터링을 미세하게 바꾼다. 기존 「논문대조」 보고서의 “OC 슬롯은 일치, CC/스냅샷만 발산” 관찰과 같은 뿌리다.</p>
+
+<h3>발견: 절대수준을 부풀린 것은 “조인 유실”</h3>
+<p>뉴스 <code>matched_isin</code>은 <code>'5300'</code>처럼 앞자리 0이 잘린 문자열, KRX <code>isin</code>은 <code>'005300'</code>처럼 6자리로 저장돼 있다. 저자 코드의 <code>pd.read_csv</code> 기본 읽기는 두 컬럼을 모두 <b>문자열(object)</b>로 읽어, zero-padding이 다른 종목들이 <b>매칭에 실패</b>한다. 그 결과 매칭되는 뉴스쌍이 61.8%로 줄어 신호가 89,633건이 된다. 양측을 <code>zfill(6)</code>로 정규화하면 매칭이 80.7%(가능 최대, 나머지는 KOSPI 1,003 유니버스 밖)로 올라가 신호가 116,819건이 되고, 절대수준이 크게 낮아진다.</p>
+<div class="callout warn"><div class="t">즉, 보고서의 +31.56%는 “좋은 전략”이 아니라 부분적으로 데이터 유실의 산물이다.</div>유실을 없앤 정직한 필터없음은 +13.72%로, 논문 집계 +11.91%에 근접한다. 이는 룩어헤드와 무관한, 별개의 재현 함정이다.</div>
+</section>
+
+<!-- ============ 04 ============ -->
+<section>
+<h2><span class="n">04</span> 필터: 룩어헤드 vs 정정 — 통제실험</h2>
+<p class="lead">SCAR·베타·거래량 행렬을 <b>한 번</b> 계산한 뒤, 같은 행렬에서 전표본 rank(룩어헤드)와 인과 rank(정정)를 <b>둘 다</b> 산출했다. 따라서 두 변형의 유일한 차이는 rank 범위뿐 — 룩어헤드 효과만 순수하게 격리된다.</p>
+
+<figure><div class="figframe"><img src="figures/fig3_lookahead_isolation.png" alt="룩어헤드 격리"></div>
+<figcaption><b>룩어헤드 정정 효과는 거의 0.</b> 전표본 rank→인과 rank로 바꿔도 필터 성과는 default 조인에서 −0.74%p, zfill6 조인에서 −1.31%p 변할 뿐이다. 보고서가 우려한 룩어헤드는 결과를 유의미하게 부풀리지 않았다.</figcaption></figure>
+
+<figure><div class="figframe"><img src="figures/fig2_decomp_grid.png" alt="조인×변형 통제 그리드"></div>
+<figcaption><b>두 축 분리.</b> 세로 방향(룩어헤드→정정)의 변화는 미미하지만, 가로 방향(default→zfill6 조인)의 변화는 크다. 절대수준을 좌우하는 것은 rank가 아니라 조인이다.</figcaption></figure>
+
+<div class="tw"><table>
+<thead><tr><th>조인</th><th>필터없음</th><th>룩어헤드 필터</th><th>정정(causal) 필터</th><th>룩어헤드 효과</th><th>필터 효과(정정)</th></tr></thead>
+<tbody>
+<tr class="hlred"><td>default (저자 · 유실 24%)</td><td>+31.56%</td><td>+41.78%</td><td>+41.03%</td><td>−0.74%p</td><td class="pos">+9.47%p</td></tr>
+<tr class="hi"><td>zfill6 (정정 · 유실 0%)</td><td>+13.72%</td><td>+27.88%</td><td>+26.57%</td><td>−1.31%p</td><td class="pos">+12.85%p</td></tr>
+<tr><td>논문 집계 (참고)</td><td colspan="5" style="text-align:left;color:var(--mut)">+11.91% — 정정 조인의 필터없음(+13.72%)과 근접</td></tr>
+</tbody>
+</table><caption>모든 셀은 동일 데이터·동일 엔진에서 조인·rank만 바꿔 산출. 필터 효과 = 정정필터 − 필터없음.</caption></div>
+<div class="callout good"><div class="t">필터는 룩어헤드 없이도 작동한다.</div>정정 rank로도 필터는 default에서 +9.5%p, zfill6에서 +12.9%p 개선한다. 룩어헤드는 이 개선의 원천이 아니었다.</div>
+</section>
+
+<!-- ============ 05 ============ -->
+<section>
+<h2><span class="n">05</span> 3자 나란히 + 세그먼트</h2>
+<figure><div class="figframe"><img src="figures/fig1_3way_aggregate.png" alt="3자 집계"></div>
+<figcaption><b>집계 롱숏 3자 비교.</b> 이재혁 docx의 +31.56%/+40.95%는 조인 유실로 부풀려진 값이며, 유실을 정정하면(파랑) 필터 성과 +26.6%, 필터없음 +13.7%로 논문 +11.91%(보라 점선) 근방으로 수렴한다.</figcaption></figure>
+
+<h3>규모·스타일 — 필터 효과와 유의성</h3>
+<figure><div class="figframe"><img src="figures/fig7_segment_size_style.png" alt="규모·스타일 세그먼트"></div>
+<figcaption><b>정정 엔진(zfill6) 세그먼트.</b> ★ p&lt;.05, † p&lt;.10. 대형주(+35%, t=2.28)와 가치주(+63%, t=3.16)는 유의하나, 중소형·혼합형 등 대다수는 여전히 비유의. 필터는 대체로 세그먼트도 개선한다.</figcaption></figure>
+
+<h3>섹터 — 논문과 크게 갈린다</h3>
+<figure><div class="figframe"><img src="figures/fig8_segment_sector.png" alt="섹터 발산"></div>
+<figcaption><b>섹터 알파는 스냅샷·유니버스에 불안정.</b> 화학 +107%(논문)↔+62%(재현), 섬유·의류 +70%↔−7%, 유통 +32%↔+4%. 방향은 일부 보존되나 점추정치는 데이터에 따라 크게 흔들린다.</figcaption></figure>
+
+<p>이 발산은 <b>룩어헤드가 아니라</b> 가격·유니버스·수정주가 스냅샷의 차이에서 온다(논문 FnGuide KOSPI+KOSDAQ 2025 vs 재현 이재혁 KRX KOSPI 2026). 기존 「논문대조」 보고서가 별도 세그먼트 엔진(pykrx 2026 pull)으로 도달한 결론 — “집계는 정합, 세그먼트만 발산, 전 세그먼트 p&gt;0.1” — 과 정합한다. 세 번째 스냅샷(이재혁 필터 엔진)을 더해도 같은 그림이 반복된다는 점이 오히려 그 결론을 강화한다.</p>
+</section>
+
+<!-- ============ 06 ============ -->
+<section>
+<h2><span class="n">06</span> 통계적 유의성 — 정정 후 재검정</h2>
+<p class="lead">보고서의 두 핵심 증거(제거신호 수익률 t검정, JK Sharpe 차이 검정)를 <b>정정 필터</b>로 다시 돌렸다. 결과는 정성적으로 동일하거나 더 강하다.</p>
+
+<figure><div class="figframe"><img src="figures/fig5_removed_kept.png" alt="제거 vs 유지"></div>
+<figcaption><b>필터가 제거한 신호는 실제로 나쁜 신호.</b> 정정 필터가 제거한 신호의 방향조정 수익률은 −0.30%, 유지 신호는 +0.006% (t=−4.59, p≈4.5×10⁻⁶). 보고서(−0.242% vs +0.008%, p&lt;0.001)와 정성적으로 동일.</figcaption></figure>
+
+<figure><div class="figframe"><img src="figures/fig6_significance.png" alt="JK Sharpe 유의성"></div>
+<figcaption><b>Sharpe 개선 유의성(JK·Memmel, 단측).</b> 저자 조인에서는 z≈1.55, p≈0.06(보고서 z=1.527, p=0.063 재현). 정정 조인에서는 표본이 커져 z=3.29, p=0.001로 <b>강하게 유의</b>해진다.</figcaption></figure>
+
+<figure><div class="figframe"><img src="figures/fig4_cumulative.png" alt="누적곡선"></div>
+<figcaption><b>누적수익 곡선(정정 조인).</b> 필터(파랑)는 전 구간에서 필터없음(회색)을 상회하며, 룩어헤드(주황)와 정정(파랑)은 거의 겹친다.</figcaption></figure>
+
+<figure><div class="figframe"><img src="figures/fig9_year_by_year.png" alt="연도별"></div>
+<figcaption><b>연도별(저자 조인).</b> 2022·2024 변동성 국면에서 필터 효과가 집중 — 보고서의 연도별 관찰과 일치.</figcaption></figure>
+
+<div class="tw"><table>
+<thead><tr><th>검정</th><th>보고서 (docx)</th><th>재현 · 저자조인</th><th>재현 · 정정조인</th></tr></thead>
+<tbody>
+<tr><td>제거신호 방향조정수익률</td><td>−0.242%</td><td>−0.270%</td><td>−0.300%</td></tr>
+<tr><td>유지신호 방향조정수익률</td><td>+0.008%</td><td>+0.009%</td><td>+0.006%</td></tr>
+<tr><td>t · p</td><td>p&lt;0.001</td><td>t=−3.86, p=1.1e−4</td><td>t=−4.59, p=4.5e−6</td></tr>
+<tr class="hi"><td>JK Sharpe z · p (단측)</td><td>z=1.527, p=0.063</td><td>z=1.547, p=0.061</td><td>z=3.29, p=0.001</td></tr>
+</tbody>
+</table><caption>정정 필터(causal rank) 기준. 저자 조인은 보고서를 재현, 정정 조인은 유실 없는 정직한 표본.</caption></div>
+</section>
+
+<!-- ============ 07 ============ -->
+<section>
+<h2><span class="n">07</span> 결론 · 한계 · 재현방법</h2>
+<h3>결론</h3>
+<ol>
+<li><b>재현 검증:</b> 저자 코드×실제 데이터로 필터없음 +31.56%·Sharpe 0.733·신호 89,633을 정확히 재현. 필터 경로 잔차는 KRX 시장수익률 스냅샷.</li>
+<li><b>룩어헤드는 실질 쟁점이 아니다:</b> 전표본 rank→인과 rank 정정은 필터 성과를 &lt;1.3%p 바꿀 뿐. 보고서의 “look-ahead 완전 제거” 주장은 코드상 사실이 아니었으나, <b>그 결함이 결과를 부풀리지도 않았다.</b></li>
+<li><b>절대수준 과대의 진짜 원인은 조인 유실:</b> zero-padding dtype 불일치로 뉴스 24% 유실 → +31.56% 헤드라인. 정정 시 +13.72%로 논문 수준 근접.</li>
+<li><b>필터 효과는 견고:</b> 정정 후에도 +9.5~12.9%p 개선, 제거신호 유의하게 저조, 정정 조인에서 Sharpe 개선 p=0.001. 이재혁의 H2(필터가 신호 품질 향상)는 지지되며 강해진다.</li>
+<li><b>세그먼트는 견고하지 않다:</b> 대다수 p&gt;0.1, 섹터 알파는 스냅샷에 크게 흔들림 — 기존 「논문대조」 결론 재확인.</li>
+</ol>
+
+<h3>한계</h3>
+<ul>
+<li><b>스냅샷 의존:</b> 절대수준은 KRX 수정주가 스냅샷에 민감(집계 OC 슬롯은 일치, CC만 발산). 필터 경로 잔차·섹터 발산은 이 축에서 온다.</li>
+<li><b>유니버스:</b> 이재혁 데이터는 KOSPI 1,003종목 전용(KOSDAQ 미포함). 논문은 KOSPI+KOSDAQ. 통제된 동일-유니버스 재실행은 수행하지 못했다.</li>
+<li><b>거래비용·공매도 제약 미반영:</b> 슬리피지·수수료·대차이자 포함 시 실질 수익 감소 가능.</li>
+<li><b>정적 세그먼트 라벨:</b> 규모/스타일/섹터는 baseline 맵(945종목) 고정 라벨. 규모는 market_cap 직접 분류도 가능하나 본 표는 정적 맵 기준.</li>
+</ul>
+
+<h3>재현 방법</h3>
+<ul>
+<li>엔진: <code>followup_2025_lookahead_audit/repro_filter/repro_engine.py {default|zfill6}</code> — SCAR·베타·거래량 1회 계산 후 두 rank 산출, 3변형 배출.</li>
+<li>분석: <code>analyze.py</code>(집계·연도별·t검정·JK Sharpe·세그먼트), <code>make_figures.py</code>(차트).</li>
+<li>정정 코드: <code>codes_latest_이재혁/1_filter.py</code>(causal rank), 원본 백업 <code>1_filter_lookahead_orig.py</code>.</li>
+<li>충실성 확인: 저자 원본을 경로만 바꿔 실행 → 본 엔진과 소수점 일치(+31.56% / +41.78%). 저자 원본에 <code>zfill(6)</code> 조인만 추가하면 필터없음 <b>+13.72%</b>·필터 +27.88%로 정정 수준을 그대로 재현 → 정정 결과가 본 엔진의 산물이 아님을 독립 확인.</li>
+</ul>
+</section>
+
+<div class="foot">
+  진행보고 2026 · 선반영 필터 룩어헤드 정정 재현 · 브랜치 <code>filter-lookahead-3way-repro</code><br>
+  데이터: 이재혁 <code>krx_all_markets_2021_2025.csv</code>(KOSPI 1,003) · <code>merged_sentiment_kst.csv</code>(316,853) · 세그먼트 맵 945종목<br>
+  ① 논문 KR_Business_Lab_Final_Report.pdf · ② 최종보고서_선반영필터_이재혁_2022020237.docx · 관련 「진행보고_2026_논문대조.html」
+</div>
+</div>
+
+<script>
+// 뷰어 테마 토글이 data-theme를 root에 찍으면 그것이 우선한다(위 CSS 참조).
+</script>
+</body>
+</html>
