@@ -9,6 +9,7 @@ GPT 뉴스 감성 기반 롱-숏 전략 v2
 import pandas as pd
 import numpy as np
 import warnings
+from isin_utils import normalize_krx_code
 warnings.filterwarnings('ignore')
 
 # ─────────────────────────────────────────
@@ -18,6 +19,8 @@ print("데이터 로딩 중...")
 news  = pd.read_csv('/Users/tigon2/Downloads/비즈랩/data/final_data/merged_sentiment_kst.csv')
 price = pd.read_csv('/Users/tigon2/Downloads/비즈랩/data/final_data/krx_all_markets_2021_2025.csv')
 
+news['matched_isin'] = normalize_krx_code(news['matched_isin'])
+price['isin']        = normalize_krx_code(price['isin'])
 news['published_date'] = pd.to_datetime(news['published_date'])
 price['date']          = pd.to_datetime(price['date'])
 price = price.sort_values(['isin', 'date']).reset_index(drop=True)

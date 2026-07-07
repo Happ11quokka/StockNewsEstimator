@@ -16,8 +16,8 @@
 1. **입력 경로가 이재혁 머신 고정**: `/Users/tigon2/Downloads/비즈랩/data/final_data/{merged_sentiment_kst.csv, krx_all_markets_2021_2025.csv}`. 로컬 실행 시 경로 수정 필요.
 2. **데이터 미포함**: zip엔 코드만 있음. 보고서 숫자는 그의 **KRX 파일(1,003종목·`market_cap` 포함, 1,259,886행)** 에 의존. 우리 커밋 KRX(947종목·market_cap 없음)로는 재현 불가.
    - `1_filter.py`는 `market_cap` 컬럼을 요구 → 우리 KRX(`open,high,low,close,volume`)로는 그대로 실행 불가.
-3. **엔진은 정상·룩어헤드-세이프**: `0_nofilter.py`를 우리 데이터로 실행 시 L/S **+7.95%**(보고서 +31.56% 아님). 엔진은 같고, 차이는 **KRX 스냅샷/유니버스 + dedup 방식**(market_time 축약). 절대수익률이 스냅샷에 극도로 민감함을 재확인.
-4. **보고서 주장과 코드 불일치 (미해결)**: 보고서는 *"SCAR 분위수에 Expanding Rolling Rank 적용 → look-ahead 완전 제거"* 라고 명시하나, `1_filter.py` **252번째 줄**은 `.rank(axis=0, pct=True)` = **전체표본(미래 포함) rank** = look-ahead. 필터 성과 개선(+7~9%p)이 부분적으로 미래참조 산물일 수 있음 → **이재혁 확인 필요**(최종 버전이 맞는지, expanding 버전이 따로 있는지).
+3. **ISIN 조인 정정 완료**: 최종 백테스트 `0_nofilter.py`, `1_filter.py`, `nofilter.py`는 뉴스 `matched_isin`과 주가 `isin`을 모두 6자리 KRX 코드로 정규화한다. CSV dtype 추론으로 `005930`/`5930`이 불일치하던 조인 누락을 방지한다.
+4. **look-ahead 정정 완료**: `1_filter.py`는 전표본 `.rank(axis=0, pct=True)`를 causal expanding rolling rank(과거+현재만 사용)로 교체했다. 비교·재현용 원본은 `1_filter_lookahead_orig.py`로 보존한다.
 5. `1_filter.py`는 단일거래 수익률을 **≤100%로 캡**(122줄), `0_nofilter.py`는 캡 없음 → 두 스크립트의 "필터없음" 기준선이 서로 다름.
 
 ## 완전 재현에 필요한 것

@@ -12,6 +12,7 @@ import pandas as pd
 import numpy as np
 from scipy import stats
 import warnings
+from isin_utils import normalize_krx_code
 warnings.filterwarnings('ignore')
 
 MIN_POSITIONS = 2
@@ -35,6 +36,7 @@ SEP = "=" * 60
 print("데이터 로딩 중...")
 
 px = pd.read_csv(args.px_file, parse_dates=['date'])
+px['isin'] = normalize_krx_code(px['isin'])
 px = px.sort_values(['isin', 'date']).reset_index(drop=True)
 
 senti_path = args.senti_file
@@ -53,7 +55,7 @@ else:
     senti = pd.read_csv(senti_path)
 
 senti['published_date'] = pd.to_datetime(senti['published_date']).dt.normalize()
-senti['isin'] = senti['matched_isin'].astype(str).str.zfill(6)
+senti['isin'] = normalize_krx_code(senti['matched_isin'])
 senti = senti[senti['gpt_sentiment'].isin([1, -1])].copy()
 
 # ─────────────────────────────────────────
