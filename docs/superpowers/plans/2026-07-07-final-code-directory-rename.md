@@ -13,7 +13,7 @@
 ### Task 1: Rename the final-code directory
 
 **Files:**
-- Move: `followup_2025_lookahead_audit/codes_latest_이재혁/`
+- Move: existing person-named final-code directory
 - To: `followup_2025_lookahead_audit/codes_latest_최종본/`
 
 - [ ] Move the directory with Git.
@@ -31,7 +31,7 @@
 
 ### Task 3: Verify and publish
 
-- [ ] Search for stale `codes_latest_이재혁` references.
+- [ ] Search for references to the previous directory name.
 - [ ] Run final-code tests and Python compilation.
 - [ ] Check the Git diff and commit the implementation.
 - [ ] Push `main` and verify the remote commit.

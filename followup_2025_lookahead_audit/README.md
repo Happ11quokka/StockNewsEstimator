@@ -45,7 +45,7 @@ followup_2025_lookahead_audit/
     └── merged_sentiment.xlsx      # 뉴스+감성 데이터 (Git LFS)
 ```
 
-## 재현 방법
+## 기본 정정 파이프라인 재현 방법
 
 ```bash
 pip install -r requirements.txt
@@ -61,6 +61,57 @@ python codes/visualize.py             # → output/figures/*.png
 
 검증 포인트: 재계산 후 `market_time` 분포가 **PRE≈8% / IN≈30% / AFTER≈48% / DAY-OFF≈14%**,
 Raw 누적수익률 ≈ **+12.8%**.
+
+## 최종 선반영 필터 코드 실행
+
+`codes_latest_최종본/` 은 ISIN 6자리 정규화와 causal expanding rank 방식의
+look-ahead 정정이 반영된 최종 백테스트 코드다.
+
+### 1. 환경 준비
+
+저장소 루트에서 다음을 실행한다.
+
+```bash
+cd followup_2025_lookahead_audit
+python3 -m venv .venv
+source .venv/bin/activate       # Windows: .venv\Scripts\activate
+python -m pip install -r requirements.txt
+```
+
+### 2. 입력 데이터 준비
+
+`codes_latest_최종본/1_filter.py`의 `NEWS_PATH`, `PRICE_PATH`를 실제 파일 경로로 바꾼다.
+
+- `merged_sentiment_kst.csv`: `published_date`, `matched_isin`, `gpt_sentiment`, `market_time`
+- `krx_all_markets_2021_2025.csv`: `date`, `isin`, `open`, `close`, `volume`, `market_cap`
+
+결과 저장 경로도 `1_filter.py` 하단의 네 개 `to_csv()` 경로에서 실행 환경에 맞게
+변경한다. 저장 디렉터리는 실행 전에 생성해야 한다.
+
+### 3. 최종 필터 백테스트
+
+```bash
+python codes_latest_최종본/1_filter.py
+```
+
+산출물은 필터 전·후 포트폴리오와 신호 CSV 네 개다.
+
+- `filter_raw_portfolio.csv`
+- `filter_applied_portfolio.csv`
+- `filter_raw_signals.csv`
+- `filter_applied_signals.csv`
+
+`1_filter_lookahead_orig.py`는 룩어헤드 비교용 원본이므로 최종 결과 산출에 사용하지 않는다.
+
+### 4. 정정 상태 검증
+
+```bash
+pytest -q codes_latest_최종본/tests codes/tests
+python -m compileall -q codes_latest_최종본
+```
+
+개별 스크립트 설명과 재현 주의사항은
+[`codes_latest_최종본/README_안내.md`](codes_latest_최종본/README_안내.md)를 참고한다.
 
 ## ⚠️ 보안
 

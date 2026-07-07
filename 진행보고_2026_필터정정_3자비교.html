@@ -142,7 +142,7 @@
 <p>뉴스 공식 발표 이전에 소문·정보유출·기관 선매매로 정보가 이미 가격에 반영되면(Kyle 1985), 발표 후 감성 신호로 진입해도 수익이 소진돼 있다. 이재혁 보고서는 두 채널을 <b>AND</b>로 결합해 이런 신호를 걸러낸다 — ① 가격채널: 뉴스조정 SCAR(MacKinlay 1997·Boehmer 1991) 상위 80분위, ② 거래량채널: 로그거래량 z-score(Campbell·Wasley 1996) 상위 80분위. 둘 다 이상일 때만 “선반영”으로 제거한다.</p>
 
 <h3>룩어헤드 쟁점 — 코드 한 줄</h3>
-<p>SCAR 값을 분위수로 바꿀 때, 원본 <code>1_filter.py</code>는 <code>.rank(axis=0, pct=True)</code> — 즉 <b>전체 표본(미래 포함)</b> 순위를 썼다. 어떤 신호가 “상위 80%”인지를 판정하는 데 미래의 SCAR 분포를 참조한 것이다. 정정본은 시점 i의 값을 <b>과거+현재만</b>으로 백분위화하는 Fenwick tree 기반 인과 rank로 교체했다(코드는 리포지토리 <code>codes_latest_이재혁/1_filter.py</code>에 반영, 원본은 <code>1_filter_lookahead_orig.py</code> 백업).</p>
+<p>SCAR 값을 분위수로 바꿀 때, 원본 <code>1_filter.py</code>는 <code>.rank(axis=0, pct=True)</code> — 즉 <b>전체 표본(미래 포함)</b> 순위를 썼다. 어떤 신호가 “상위 80%”인지를 판정하는 데 미래의 SCAR 분포를 참조한 것이다. 정정본은 시점 i의 값을 <b>과거+현재만</b>으로 백분위화하는 Fenwick tree 기반 인과 rank로 교체했다(코드는 리포지토리 <code>codes_latest_최종본/1_filter.py</code>에 반영, 원본은 <code>1_filter_lookahead_orig.py</code> 백업).</p>
 
 <h3>세 주체(3자)</h3>
 <div class="tw"><table>
@@ -287,7 +287,7 @@
 <ul>
 <li>엔진: <code>followup_2025_lookahead_audit/repro_filter/repro_engine.py {default|zfill6}</code> — SCAR·베타·거래량 1회 계산 후 두 rank 산출, 3변형 배출.</li>
 <li>분석: <code>analyze.py</code>(집계·연도별·t검정·JK Sharpe·세그먼트), <code>make_figures.py</code>(차트).</li>
-<li>정정 코드: <code>codes_latest_이재혁/1_filter.py</code>(causal rank), 원본 백업 <code>1_filter_lookahead_orig.py</code>.</li>
+<li>정정 코드: <code>codes_latest_최종본/1_filter.py</code>(causal rank), 원본 백업 <code>1_filter_lookahead_orig.py</code>.</li>
 <li>충실성 확인: 저자 원본을 경로만 바꿔 실행 → 본 엔진과 소수점 일치(+31.56% / +41.78%). 저자 원본에 <code>zfill(6)</code> 조인만 추가하면 필터없음 <b>+13.72%</b>·필터 +27.88%로 정정 수준을 그대로 재현 → 정정 결과가 본 엔진의 산물이 아님을 독립 확인.</li>
 </ul>
 </section>

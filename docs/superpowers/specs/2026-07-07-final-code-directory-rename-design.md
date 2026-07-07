@@ -2,7 +2,7 @@
 
 ## 목표
 
-`followup_2025_lookahead_audit/codes_latest_이재혁`을
+기존 인명 기반 최종 코드 디렉터리를
 `followup_2025_lookahead_audit/codes_latest_최종본`으로 이름 변경하고, 후속 연구 README에
 최종 ISIN 정규화·causal lookahead 정정 코드의 실행 방법을 명확히 문서화한다.
 

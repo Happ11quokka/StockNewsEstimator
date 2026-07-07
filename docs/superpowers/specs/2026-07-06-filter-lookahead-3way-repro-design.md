@@ -9,7 +9,7 @@
 필터없음 **+31.56%**(Sharpe 0.733) → 필터 **+40.95%**(Sharpe 0.915)로 개선되었다고 주장한다.
 
 보고서는 *"SCAR 분위수에 Expanding Rolling Rank를 적용해 look-ahead bias를 완전히 제거했다"*
-고 명시하지만, 실제 배포 코드(`codes_latest_이재혁/1_filter.py` 252줄)는
+고 명시하지만, 실제 배포 코드(`codes_latest_최종본/1_filter.py` 252줄)는
 `.rank(axis=0, pct=True)` = **전표본(미래 포함) rank** = look-ahead 를 사용했다.
 사용자는 이 부분을 **causal expanding rolling rank**(Fenwick tree, 과거+현재만)로 정정한
 `1_filter_수정.py`를 가져왔고, 이를 정식 코드로 반영했다(원본은 `1_filter_lookahead_orig.py`로 백업).
@@ -68,7 +68,7 @@
 
 ## 산출물
 
-1. `codes_latest_이재혁/1_filter.py` ← 정정본(교체 완료), `1_filter_lookahead_orig.py` 백업
+1. `codes_latest_최종본/1_filter.py` ← 정정본(교체 완료), `1_filter_lookahead_orig.py` 백업
 2. `진행보고_2026_필터정정_3자비교.html` — 자체완결 한국어 보고서
    (핵심결론 배너 · 01 배경/룩어헤드 쟁점 · 02 기존연구 baseline · 03 데이터·엔진 재현검증 ·
     04 필터 룩어헤드 vs 정정 · 05 3자+세그먼트 나란히 · 06 통계 재검정 · 07 결론·한계)
