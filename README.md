@@ -197,7 +197,6 @@ pytest -q codes_latest_최종본/tests codes/tests   # 12 passing
 
 - Profile: [@Happ11quokka](https://github.com/Happ11quokka)
 - KAFE 2025 Reference: [kafe2023.org](https://www.kafe2023.org/bbs/reference/254)
-- Full project portfolio: [limdonghyun_cv.pdf](https://raw.githubusercontent.com/Happ11quokka/Happ11quokka/main/limdonghyun_cv.pdf)
 
 ---
 
