@@ -120,12 +120,13 @@ def _preflight(split, *, dart_db, news_db, manifest_path, few_shot_events, guard
     few_shot = _few_shot_dict(few_shot_events)
     check_few_shot(few_shot, manifest_path)
     manifest_sha = json.loads(Path(manifest_path).read_text(encoding="utf-8"))["manifest_sha256"]
+    ticket = None
     if split == "test":
         if guard is None:
             raise TestSplitLocked("테스트 분할은 접근 관문(최대 2회, 시각·커밋·목적 기록) 없이 평가할 수 없다(티켓 07).")
-        guard(split, {"manifest_sha256": manifest_sha, "commit": explog.git_commit(), "purpose": purpose,
-                      "events": len(events)})
-    return events, few_shot, manifest_sha
+        ticket = guard(split, {"manifest_sha256": manifest_sha, "commit": explog.git_commit(), "purpose": purpose,
+                               "events": len(events)})
+    return events, few_shot, manifest_sha, ticket
 
 
 def _llm_usage(log_path: Optional[Path], start: int) -> dict:
@@ -167,15 +168,18 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
              labels_dir: Optional[Path] = None, label_run: int = 1, verify: Optional[Callable] = None,
              llm=None, few_shot_events: Optional[Iterable[str] | dict] = None, guard: Optional[Guard] = None,
              purpose: str = "", note: str = "", log_path: Optional[Path] = None,
-             out_dir: Optional[Path] = None) -> dict:
+             out_dir: Optional[Path] = None, thresholds_path: Optional[Path] = None) -> dict:
     """분할 하나를 평가하고 보고서를 돌려준다. 실험 로그에 한 줄, out_dir 에 주장별 상세 파일을 쓴다.
 
     실행 전 검사에서 하나라도 걸리면 verify 를 한 번도 부르지 않고 EvalRefused(ManifestError) 를 낸다.
     - few_shot_events: None 이면 engine_few_shot_events()(엔진 프롬프트 + judge 가이드). 모두 train 이어야 한다.
-    - guard(split, info): 테스트 분할 접근 관문(티켓 07). 테스트 분할은 guard 없이 거부. guard 가 예외를 내면 거부.
+    - guard(split, info): 테스트 분할 접근 관문(티켓 07, 보통 TestAccess). 테스트 분할은 guard 없이 거부.
+      guard 가 예외를 내면 거부. guard 가 돌려준 값에 start() 가 있으면 verify 를 처음 부르기 직전에,
+      done(report) 가 있으면 끝까지 갔을 때 부른다(접근 1회 소모 시점 = start).
     - verify(article, as_of, store=, llm=): 기본은 xcheck.verify.verify.
+    - thresholds_path: 통과 기준 설정(기본 runs/gate.json). 보고서 gate 에 기준별 통과/실패와 값(xcheck.evaluate.gate).
     """
-    events, few_shot, manifest_sha = _preflight(split, dart_db=dart_db, news_db=news_db,
+    events, few_shot, manifest_sha, ticket = _preflight(split, dart_db=dart_db, news_db=news_db,
                                                 manifest_path=manifest_path, few_shot_events=few_shot_events,
                                                 guard=guard, purpose=purpose)
     labels_dir = Path(labels_dir or default_labels_dir())
@@ -197,6 +201,8 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
     latencies: list[float] = []
     start = _size(log)
     rows = []
+    if hasattr(ticket, "start"):
+        ticket.start()
     for it in items:
         t0 = time.monotonic()
         preds = verify(it.article, date.fromisoformat(it.as_of), store=store, llm=llm)
@@ -229,13 +235,17 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
     label_file = labels_dir / f"{split}.run{label_run}.jsonl"
     cfg = {"models": models(), "label_file": {"run": label_run, "sha256": _sha256(label_file)},
            "manifest_sha256": manifest_sha, "few_shot": few_shot, "purpose": purpose, "note": note}
-    line = explog.append(log_path or explog.default_log_path(), run_id=run_id, split=split, config=cfg,
-                         metrics=metrics)
+    log_path = Path(log_path or explog.default_log_path())
+    line = explog.append(log_path, run_id=run_id, split=split, config=cfg, metrics=metrics)
     out_dir = Path(out_dir or explog.default_out_dir())
     out_dir.mkdir(parents=True, exist_ok=True)
     detail = out_dir / f"{run_id}.json"
     detail.write_text(json.dumps({**line, "pairs": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
-    return {**line, "detail_path": str(detail)}
+    from . import gate
+    report = {**line, "detail_path": str(detail), "gate": gate.judge(line, log_path, thresholds_path)}
+    if hasattr(ticket, "done"):
+        ticket.done(report)
+    return report
 
 
 def _by_sector(rows: list[dict]) -> dict:

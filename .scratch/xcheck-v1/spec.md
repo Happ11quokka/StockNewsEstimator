@@ -157,3 +157,4 @@ Status: ready-for-agent
 - 2026-11-13 (Q16): 엔진 few-shot과 judge 라벨 가이드 예시는 **train 분할에서만**(dev 제외). 삼바 사건은 dev에 있으므로 평가·데모 사례로만 사용.
 - 2026-11-13 (Q17): NAVER 검색 결과는 약관(AI 입력·저장·가공 금지)상 엔진·judge·평가셋에 쓰지 않고 표시 전용. 실시간 검증 뉴스는 BigKinds 우선(이용 조건 확인 후), 안 되면 Google 뉴스 RSS.
 - 2026-11-13: DART DB의 거래소공시는 2026-03-31까지. 2026 공급계약 = DB 1~3월 93 + OpenDART 4~6월 94 + 6~11월 182.
+- 2026-11-13 (07): 테스트 접근 1회 = verify 시작 시점(dry-run·실행 전 거부는 미소모, verify 시작 뒤 죽은 실행은 1회). 기준 숫자 조정은 dev 기준선 뒤·테스트 접근 전 1회, as-of 0 은 조정 불가. 기록: runs/test_access.jsonl, runs/gate.json(둘 다 커밋).

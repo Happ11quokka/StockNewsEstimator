@@ -409,9 +409,4 @@ def test_cli_eval_is_a_dry_run_unless_send_is_given(frozen, capsys, monkeypatch)
     assert main(args + ["--dry-run", "--send"]) == 0  # --dry-run 이 이긴다
     assert not frozen["log_path"].exists()
 
-
-def test_cli_eval_offers_only_dev_and_train(frozen):
-    from xcheck.cli import main
-
-    with pytest.raises(SystemExit):
-        main(["eval", "--split", "test"])
+# 테스트 분할 CLI(접근 관문·통과 기준)는 tests/test_test_lock.py

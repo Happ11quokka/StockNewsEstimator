@@ -1,0 +1,9 @@
+{
+ "thresholds": {
+  "max_dev_drop_pp": 5.0,
+  "min_macro_f1": 0.8,
+  "min_citation_precision": 0.95,
+  "max_as_of_violations": 0
+ },
+ "adjustments": []
+}

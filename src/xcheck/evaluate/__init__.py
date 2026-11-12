@@ -10,9 +10,14 @@ manifest 검증 → few-shot 학습 분할 검사 → (테스트 분할이면 �
 
 짝짓기 규칙과 지표 정의는 xcheck.evaluate.metrics, 인용 검사는 xcheck.evaluate.citations,
 실험 로그 형식은 xcheck.evaluate.log 에 있다.
+- TestAccess(path)          테스트 분할 관문(최대 2회, runs/test_access.jsonl). run_eval(guard=TestAccess())
+                            접근 소모 규칙은 xcheck.evaluate.access, 통과 기준 판정·1회 조정은 xcheck.evaluate.gate.
 """
 from .run import (EvalRefused, FewShotLeak, LabelsMissing, TestSplitLocked, engine_few_shot_events, estimate,
                   run_eval)
+from .access import TestAccess, TestAccessDenied, TestAccessTampered
+from .gate import ThresholdAdjustRefused, ThresholdsLocked
 
-__all__ = ["EvalRefused", "FewShotLeak", "LabelsMissing", "TestSplitLocked", "engine_few_shot_events",
-           "estimate", "run_eval"]
+__all__ = ["EvalRefused", "FewShotLeak", "LabelsMissing", "TestAccess", "TestAccessDenied", "TestAccessTampered",
+           "TestSplitLocked", "ThresholdAdjustRefused", "ThresholdsLocked", "engine_few_shot_events", "estimate",
+           "run_eval"]
