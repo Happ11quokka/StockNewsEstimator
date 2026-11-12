@@ -54,7 +54,8 @@ def summarize(labels: list[LabeledArticle]) -> dict:
         "events": len({la.event_id for la in labels}), "articles": len(labels),
         "articles_with_claims": sum(1 for la in labels if la.verdicts),
         "claims": sum(counts.values()), "labels": {k: counts.get(k, 0) for k in LABELS},
-        "fields": dict(by_field), "corrected_after": sum(v.corrected_after for la in labels for v in la.verdicts),
+        "fields": dict(by_field), "kinds": dict(Counter(v.claim.kind for la in labels for v in la.verdicts)),
+        "corrected_after": sum(v.corrected_after for la in labels for v in la.verdicts),
         "dropped": dict(dropped),
     }
 

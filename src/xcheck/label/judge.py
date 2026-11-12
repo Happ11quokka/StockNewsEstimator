@@ -21,6 +21,7 @@ from xcheck.verify.schema import FIELDS, Article, Claim, Evidence, Verdict
 
 GUIDE_PATH = ROOT / ".scratch/xcheck-v1/notes/05-label-guide.md"
 LABELS = ("일치", "불일치", "정정 후 일치", "판단불가")
+KINDS = ("사실", "전망·추정", "누적·합계")  # verify.schema.Kind 와 같은 값
 MAX_ARTICLES_PER_CALL = 6
 DETAIL_DAYS = 7  # 기준일 7일 안 공시는 원문 필드 전부, 그 전 공시는 핵심 필드만
 MAX_VALUE_CHARS = 500
@@ -45,6 +46,7 @@ SCHEMA = {
                                 "field": {"type": "string", "enum": list(FIELDS)},
                                 "span": {"type": "string"},
                                 "value": {"type": "string"},
+                                "kind": {"type": "string", "enum": list(KINDS)},
                                 "label": {"type": "string", "enum": list(LABELS)},
                                 "evidence": {
                                     "type": "array",
@@ -61,7 +63,7 @@ SCHEMA = {
                                 },
                                 "reason": {"type": "string"},
                             },
-                            "required": ["field", "span", "value", "label", "evidence", "reason"],
+                            "required": ["field", "span", "kind", "value", "label", "evidence", "reason"],
                             "additionalProperties": False,
                         },
                     },
@@ -257,7 +259,8 @@ def _value(field_: str, span: str, raw: str):
 def parse_output(call: JudgeCall, out: dict) -> list[LabeledArticle]:
     by_id = {a.get("article_id"): a.get("claims", []) for a in out.get("articles", [])}
     shown = {f.rcept_no: f for f in call.filings}
-    later_correction = any(d.status == "정정" and _iso(d.rcept_dt) > call.as_of for d in call.event.disclosures)
+    # 사후 정정: 같은 사건(= 같은 계약 묶음) 안에 기준일 이후 접수된 정정공시. judge 는 보지 못한다
+    later = [d.rcept_no for d in call.event.disclosures if d.status == "정정" and _iso(d.rcept_dt) > call.as_of]
     result = []
     for news, art in zip(call.news, call.articles):
         dropped = {"span_not_in_article": 0, "evidence_not_shown": 0, "duplicate": 0}
@@ -282,10 +285,13 @@ def parse_output(call: JudgeCall, out: dict) -> list[LabeledArticle]:
                 evidence.append(Evidence(rcept_no=f.rcept_no, field=e.get("field", ""),
                                          value=e.get("value"), rcept_dt=f.rcept_dt))
             value, unit = _value(c["field"], span, c.get("value", ""))
+            kind = c.get("kind", "사실")
             claim = Claim(id=f"{art.id}#c{len(verdicts) + 1}", article_id=art.id, field=c["field"],
-                          value=value, unit=unit, span=span)
-            verdicts.append(Verdict(claim=claim, label=c["label"], evidence=evidence,
-                                    reason=c.get("reason", ""), corrected_after=later_correction))
+                          value=value, unit=unit, span=span, kind=kind)
+            # 엔진(04)과 같은 규칙: 사실이 아닌 주장(전망·추정, 누적·합계)은 판정하지 않는다
+            label = c["label"] if kind == "사실" else "판단불가"
+            verdicts.append(Verdict(claim=claim, label=label, evidence=evidence, reason=c.get("reason", ""),
+                                    corrected_after=bool(later), later_corrections=later))
         result.append(LabeledArticle(event_id=call.event.event_id, split=call.event.split, url=news.url,
                                      as_of=call.as_of, article=art, verdicts=verdicts,
                                      dropped={k: v for k, v in dropped.items() if v}))

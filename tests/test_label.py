@@ -66,8 +66,8 @@ class FakeJudge:
         return "\n".join(c["system"] + "\n" + c["user"] for c in self.calls)
 
 
-def amount_claim(label="정정 후 일치", evidence=(ORIGINAL_0704, CORRECTION_0704), span="1조2000억원"):
-    return {"field": "계약금액", "span": span, "value": span, "label": label,
+def amount_claim(label="정정 후 일치", evidence=(ORIGINAL_0704, CORRECTION_0704), span="1조2000억원", kind="사실"):
+    return {"field": "계약금액", "span": span, "value": span, "label": label, "kind": kind,
             "evidence": [{"rcept_no": r, "field": "계약금액", "value": "x"} for r in evidence],
             "reason": "원공시 9,227억 + 같은 날 정정 증액 2,543억 ≈ 1.18조, 1조2000억 반올림 범위"}
 
@@ -158,6 +158,7 @@ def test_later_correction_in_the_event_sets_the_post_correction_flag(samsung_db)
     [labeled] = label_events([_event([_news("http://www.mk.co.kr/article/6", "2023-07-04T11:25:00+09:00")],
                                      extra=[later])], dart_db=samsung_db, llm=judge)
     assert labeled.verdicts[0].corrected_after is True
+    assert labeled.verdicts[0].later_corrections == ["20230925999999"]
     assert "20230925999999" not in judge.prompt
 
 
@@ -168,6 +169,15 @@ def test_articles_of_one_event_and_day_share_one_judge_call(samsung_db):
     out = label_events([ev], dart_db=samsung_db, llm=judge)
     assert len(judge.calls) == 2 and len(out) == 4
     assert sorted({o.as_of for o in out}) == ["2023-07-04", "2023-07-05"]
+
+
+def test_cumulative_or_forecast_claims_are_kept_but_always_unknown(samsung_db):
+    """엔진(04)과 같은 범위: 누적·합계, 전망·추정 주장도 뽑되 라벨은 판단불가."""
+    judge = FakeJudge(lambda aid: [amount_claim(span="3조원", kind="누적·합계", label="일치")])
+    [labeled] = label_events([_event([_news("http://www.mk.co.kr/article/8", "2023-07-04T11:25:00+09:00")])],
+                             dart_db=samsung_db, llm=judge)
+    [v] = labeled.verdicts
+    assert v.claim.kind == "누적·합계" and v.label == "판단불가"
 
 
 # ---------- 라벨 가이드: 예시는 train 분할에서만 ----------
