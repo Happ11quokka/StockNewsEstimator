@@ -1,0 +1,91 @@
+{
+ "purpose": "extract_claims",
+ "request": {
+  "model": "claude-sonnet-5-5",
+  "max_tokens": 4096,
+  "system": "너는 한국 경제 기사에서 공급계약 공시와 대조할 수 있는 주장을 뽑는 추출기다.\n\n뽑을 필드: 계약금액, 매출액 대비 비율, 계약기간, 계약상대방, 계약 내용.\n규칙\n- 기사의 주어 기업이 맺은 특정 공급·판매·수주 계약에 대한 사실 주장만 뽑는다.\n- 전망, 추정, 누적·연간 합계(예: \"올해 누적 수주 3조\"), 다른 회사의 계약은 뽑지 않는다.\n- span 은 기사 원문을 한 글자도 바꾸지 않은 부분 문자열이다. 계약금액이면 숫자와 단위가 들어간 최소 표현\n  (예: \"1조2000억원\", \"9200억\")을 그대로 쓴다.\n- 같은 표현이 여러 번 나오면 한 번만 뽑는다. 서로 다른 금액(예: 합계와 구성 금액)은 각각 뽑는다.\n- company 에는 기사 속 주어 기업의 이름을 공식 상호에 가깝게 적는다(약칭이면 풀어서).",
+  "messages": [
+   {
+    "role": "user",
+    "content": "기사:\n삼성바이오, 연간 최대 수주액 달성하나...화이자와 1조2000억원 규모 CMO 계약\n9200억 규모 계약에 기존 계약 2500억 추가 사진 확대 (삼성바이오로직스 제공) 바이오의약품 위탁생산개발(CDMO) 기업 삼성바이오로직스가 다국적 제약사 화이자와 1조2000억원 규모의 의약품 위탁생산(CMO) 계약을 체결했다. 현재 삼성바이오로직스의 총 생산능력은 60.4만ℓ로 전 세계 1위에 해당한다."
+   }
+  ],
+  "output_config": {
+   "effort": "low",
+   "format": {
+    "type": "json_schema",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "company": {
+       "type": "string"
+      },
+      "claims": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "field": {
+          "type": "string",
+          "enum": [
+           "계약금액",
+           "매출액 대비 비율",
+           "계약기간",
+           "계약상대방",
+           "계약 내용"
+          ]
+         },
+         "span": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "field",
+         "span"
+        ],
+        "additionalProperties": false
+       }
+      }
+     },
+     "required": [
+      "company",
+      "claims"
+     ],
+     "additionalProperties": false
+    }
+   }
+  }
+ },
+ "served_by": "claude-sonnet-5-5",
+ "usage": {
+  "input_tokens": 1090,
+  "output_tokens": 132,
+  "cache_read_input_tokens": 0,
+  "cache_creation_input_tokens": 0
+ },
+ "output": {
+  "company": "삼성바이오로직스",
+  "claims": [
+   {
+    "field": "계약금액",
+    "span": "1조2000억원"
+   },
+   {
+    "field": "계약금액",
+    "span": "9200억"
+   },
+   {
+    "field": "계약금액",
+    "span": "2500억"
+   },
+   {
+    "field": "계약상대방",
+    "span": "화이자"
+   },
+   {
+    "field": "계약 내용",
+    "span": "의약품 위탁생산(CMO) 계약"
+   }
+  ]
+ }
+}
