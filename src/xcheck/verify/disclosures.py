@@ -26,6 +26,20 @@ class Filing:
     amount_krw: Optional[float]  # 정정이면 정정 후 계약금액
     orig_rcept_no: Optional[str] = None  # 정정 대상 원공시(알 때만)
     amount_before: Optional[float] = None  # 정정 전 계약금액(계약금액이 정정 항목일 때만)
+    sales_ratio: Optional[float] = None  # 매출액 대비(%)
+    recent_sales: Optional[float] = None  # 비율의 분모인 최근 매출액(원)
+    start_date: Optional[date] = None  # 계약기간 시작일
+    end_date: Optional[date] = None  # 계약기간 종료일
+    changed: frozenset[str] = frozenset()  # 정정이면 바뀐 필드(스키마 필드 이름)
+
+    @property
+    def contract_keys(self) -> set[tuple]:
+        """같은 계약을 가리키는 열쇠: 원공시 번호, 그리고 (상대방, 계약명, 시작일).
+        정정의 약 절반은 원공시 번호가 비어 있어 두 번째 열쇠로 잇는다."""
+        keys: set[tuple] = {("no", self.orig_rcept_no or self.rcept_no)}
+        if self.counterparty and self.contract_name:
+            keys.add(("desc", self.counterparty, self.contract_name, self.start_date))
+        return keys
 
     @property
     def amount_delta(self) -> Optional[float]:
@@ -54,6 +68,24 @@ def _num(s: Optional[str]) -> Optional[float]:
 
 def _d(yyyymmdd: str) -> date:
     return date(int(yyyymmdd[:4]), int(yyyymmdd[4:6]), int(yyyymmdd[6:8]))
+
+
+def _iso(s: Optional[str]) -> Optional[date]:
+    """'2029-12-31' → date. '-' 나 빈 값은 None."""
+    m = re.fullmatch(r"\s*(\d{4})[-.](\d{1,2})[-.](\d{1,2})\.?\s*", s or "")
+    return date(int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+# 정정 항목 이름 → 스키마 필드 이름
+CHANGED_ITEM = (
+    ("계약금액", "계약금액"), ("매출액대비", "매출액 대비 비율"), ("시작일", "계약기간"), ("종료일", "계약기간"),
+    ("계약기간", "계약기간"), ("계약상대", "계약상대방"), ("계약명", "계약 내용"), ("계약내용", "계약 내용"),
+)
+
+
+def _changed_field(item: str) -> Optional[str]:
+    key = re.sub(r"\s", "", item)
+    return next((f for k, f in CHANGED_ITEM if k in key), None)
 
 
 @dataclass
@@ -97,22 +129,37 @@ class DartStore:
         with closing(self.connect()) as con:
             rows = con.execute(
                 """select ce.rcept_no, ce.rcept_dt, ce.contract_status, ce.contract_name, ce.counterparty,
-                          ce.amount_krw, c.orig_rcept_no
+                          ce.amount_krw, c.orig_rcept_no, ce.sales_ratio, ce.start_date, ce.end_date, ce.recent_sales
                    from contract_events ce left join corrections c on c.rcept_no = ce.rcept_no
                    where ce.corp_code = ? and ce.rcept_dt between ? and ?
                    order by ce.rcept_dt, ce.rcept_no""",
                 (corp_code, since.strftime("%Y%m%d"), until.strftime("%Y%m%d")),
             ).fetchall()
-            before = dict(con.execute(
-                f"""select rcept_no, before_val from correction_items
-                    where item like '%계약금액%' and rcept_no in ({','.join('?' * len(rows))})""",
+            items = con.execute(
+                f"""select rcept_no, item, before_val from correction_items
+                    where rcept_no in ({','.join('?' * len(rows))})""",
                 [r[0] for r in rows],
-            ).fetchall()) if rows else {}
+            ).fetchall() if rows else []
+        before: dict[str, str] = {}
+        changed: dict[str, set[str]] = {}
+        for rno, item, before_val in items:
+            f = _changed_field(item or "")
+            if f:
+                changed.setdefault(rno, set()).add(f)
+            if f == "계약금액":
+                before[rno] = before_val
         return [
             Filing(rcept_no=r[0], rcept_dt=_d(r[1]), status=r[2], contract_name=r[3], counterparty=r[4],
-                   amount_krw=r[5], orig_rcept_no=r[6], amount_before=_num(before.get(r[0])))
+                   amount_krw=r[5], orig_rcept_no=r[6], amount_before=_num(before.get(r[0])),
+                   sales_ratio=r[7], start_date=_iso(r[8]), end_date=_iso(r[9]), recent_sales=r[10],
+                   changed=frozenset(changed.get(r[0], ())))
             for r in rows
         ]
+
+    def corrections_after(self, corp_code: str, as_of: date) -> list[Filing]:
+        """기준일 다음 날부터 접수된 정정공시. 사후 정정 플래그에만 쓰고 판정 근거로는 쓰지 않는다."""
+        return [f for f in self.contract_filings(corp_code, as_of + timedelta(days=1), date.max)
+                if f.status == "정정"]
 
 
 def window(as_of: date, lookback_days: int) -> tuple[date, date]:

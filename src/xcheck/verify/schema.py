@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, model_validator
 Field_ = Literal["계약금액", "매출액 대비 비율", "계약기간", "계약상대방", "계약 내용"]
 FIELDS: tuple[str, ...] = ("계약금액", "매출액 대비 비율", "계약기간", "계약상대방", "계약 내용")
 Label = Literal["일치", "불일치", "정정 후 일치", "판단불가"]
+Kind = Literal["사실", "전망·추정", "누적·합계"]
 
 
 class Article(BaseModel):
@@ -39,6 +40,7 @@ class Claim(BaseModel):
     value: Union[float, str, None] = None  # 계약금액은 원 단위 숫자
     unit: Optional[str] = None
     span: str
+    kind: Kind = "사실"  # 전망·추정, 여러 계약·기간 누적·합계는 판정하지 않는다(판단불가)
 
 
 class Evidence(BaseModel):
@@ -54,7 +56,8 @@ class Verdict(BaseModel):
     label: Label
     evidence: list[Evidence] = Field(default_factory=list)
     reason: str
-    corrected_after: bool = False  # 사후 정정 플래그: 기준일 이후 정정공시가 있음
+    corrected_after: bool = False  # 사후 정정 플래그: 근거 공시의 계약에 기준일 이후 정정공시가 있음
+    later_corrections: list[str] = Field(default_factory=list)  # 그 정정공시 접수번호(근거로는 쓰지 않음)
 
     @property
     def claim_id(self) -> str:
