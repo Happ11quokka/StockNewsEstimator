@@ -17,8 +17,8 @@ def news_db(tmp_path, news_xlsx):
 
 
 @pytest.fixture
-def ds(dart_db, news_db):
-    return build_dataset(dart_db=dart_db, news_db=news_db)
+def ds(contract_db, news_db):
+    return build_dataset(dart_db=contract_db, news_db=news_db)
 
 
 def event_with(ds, rcept_no):
@@ -134,19 +134,19 @@ def test_dev_is_20_percent_of_train_half_stratified_by_year_and_sector_and_repro
     assert len(ds1.split("test")) == 4
 
 
-def test_frozen_manifest_lets_run_load_each_split(ds, dart_db, news_db, tmp_path):
+def test_frozen_manifest_lets_run_load_each_split(ds, contract_db, news_db, tmp_path):
     from xcheck.dataset import freeze_manifest, load_split
 
     manifest = freeze_manifest(ds, tmp_path / "manifest.json")
     for name in ("train", "dev", "test"):
-        got = load_split(name, dart_db=dart_db, news_db=news_db, manifest_path=manifest)
+        got = load_split(name, dart_db=contract_db, news_db=news_db, manifest_path=manifest)
         assert [e.event_id for e in got] == [e.event_id for e in ds.split(name)]
-    test_ids = [e.event_id for e in load_split("test", dart_db=dart_db, news_db=news_db,
+    test_ids = [e.event_id for e in load_split("test", dart_db=contract_db, news_db=news_db,
                                                manifest_path=manifest)]
     assert test_ids == ["EV20240701900001", "EV20240801900001"]
 
 
-def test_edited_manifest_is_refused(ds, dart_db, news_db, tmp_path):
+def test_edited_manifest_is_refused(ds, contract_db, news_db, tmp_path):
     import json
 
     from xcheck.dataset import ManifestError, freeze_manifest, load_split
@@ -157,10 +157,10 @@ def test_edited_manifest_is_refused(ds, dart_db, news_db, tmp_path):
     m["splits"]["train"]["events"].append(moved)
     manifest.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
     with pytest.raises(ManifestError):
-        load_split("train", dart_db=dart_db, news_db=news_db, manifest_path=manifest)
+        load_split("train", dart_db=contract_db, news_db=news_db, manifest_path=manifest)
 
 
-def test_run_is_refused_when_rebuilt_split_differs_from_frozen_manifest(ds, dart_db, news_db, tmp_path):
+def test_run_is_refused_when_rebuilt_split_differs_from_frozen_manifest(ds, contract_db, news_db, tmp_path):
     import sqlite3
 
     from xcheck.dataset import ManifestError, freeze_manifest, load_split
@@ -171,10 +171,10 @@ def test_run_is_refused_when_rebuilt_split_differs_from_frozen_manifest(ds, dart
     con.commit()
     con.close()
     with pytest.raises(ManifestError):
-        load_split("test", dart_db=dart_db, news_db=news_db, manifest_path=manifest)
+        load_split("test", dart_db=contract_db, news_db=news_db, manifest_path=manifest)
 
 
-def test_frozen_manifest_is_not_overwritten_with_a_different_split(ds, dart_db, tmp_path):
+def test_frozen_manifest_is_not_overwritten_with_a_different_split(ds, contract_db, tmp_path):
     from xcheck.dataset import ManifestError, freeze_manifest
 
     manifest = freeze_manifest(ds, tmp_path / "manifest.json")
@@ -203,13 +203,13 @@ def test_audit_reports_counts_gaps_rule_links_and_sector_mix(ds):
     assert "무소식바이오" in md and "same_day" in md
 
 
-def test_cli_loads_news_builds_freezes_and_checks(dart_db, news_xlsx, tmp_path, capsys):
+def test_cli_loads_news_builds_freezes_and_checks(contract_db, news_xlsx, tmp_path, capsys):
     import json
 
     from xcheck.cli import main
 
     news, manifest, audit = tmp_path / "cli_news.sqlite", tmp_path / "m.json", tmp_path / "audit.md"
-    paths = ["--dart-db", str(dart_db), "--news-db", str(news), "--manifest", str(manifest)]
+    paths = ["--dart-db", str(contract_db), "--news-db", str(news), "--manifest", str(manifest)]
     assert main(["dataset", "load-news", "--xlsx", str(news_xlsx), "--news-db", str(news)]) == 0
     assert main(["dataset", "build", *paths, "--freeze", "--audit-out", str(audit)]) == 0
     assert "무소식바이오" in audit.read_text(encoding="utf-8")
