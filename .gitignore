@@ -1,0 +1,20 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+.venv/
+.pytest_cache/
+*.sqlite
+# 중첩 레포·산출물 (별도 관리)
+deck_agent/
+mirae_ai_hackathon/
+StockNewsEstimator/
+발표자료/
+발표자료-새판/
+diagrams/
+# 대용량 데이터·파생물
+*.xlsx
+*.pkl
+labels/
+runs/*.jsonl
+.DS_Store
