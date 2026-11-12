@@ -1,0 +1,29 @@
+{
+  "lastBuildDate": "Fri, 13 Nov 2026 00:45:51 +0900",
+  "total": 3,
+  "start": 1,
+  "display": 3,
+  "items": [
+    {
+      "title": "<b>두산퓨얼셀</b>, <b>한국종합기술</b>과 304억 연료전지 공급계약 &quot;체결&quot;",
+      "originallink": "https://news.example.com/a/1001",
+      "link": "https://n.news.naver.example/article/1001",
+      "description": "<b>두산퓨얼셀</b>은 19일 <b>한국종합기술</b>과 304억원 규모 연료전지 시스템 공급계약을 체결했다고 공시했다.",
+      "pubDate": "Thu, 19 Mar 2026 16:20:00 +0900"
+    },
+    {
+      "title": "<b>한국종합기술</b>, 연료전지 발전소 EPC 수주",
+      "originallink": "https://news.example.com/a/1003",
+      "link": "https://news.example.com/a/1003",
+      "description": "<b>한국종합기술</b>이 발전소 공사를 수주했다.",
+      "pubDate": "Wed, 18 Mar 2026 10:00:00 +0900"
+    },
+    {
+      "title": "<b>두산퓨얼셀</b>-<b>한국종합기술</b>, 선급금 지급",
+      "originallink": "https://news.example.com/a/1004",
+      "link": "https://news.example.com/a/1004",
+      "description": "공급계약 관련 선급금.",
+      "pubDate": "Tue, 28 Apr 2026 09:00:00 +0900"
+    }
+  ]
+}
