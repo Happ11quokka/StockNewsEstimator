@@ -30,12 +30,14 @@ DEFAULT_MODELS = {
     "judge": "claude-opus-5-5",  # 정답 라벨러
 }
 
-# USD / 1M tokens (input, output, cache read)
+# USD / 1M tokens (input, output, cache read). 캐시 쓰기(5분 TTL)는 입력 단가의 1.25배
 PRICES = {
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
 }
+
+CACHE_WRITE_MULT = 1.25
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -60,7 +62,8 @@ def cost_usd(model: str, usage: dict[str, int]) -> float:
     p_in, p_out, p_cache = PRICES.get(model, (0.0, 0.0, 0.0))
     return round((usage.get("input_tokens", 0) * p_in
                   + usage.get("output_tokens", 0) * p_out
-                  + usage.get("cache_read_input_tokens", 0) * p_cache) / 1e6, 6)
+                  + usage.get("cache_read_input_tokens", 0) * p_cache
+                  + usage.get("cache_creation_input_tokens", 0) * p_in * CACHE_WRITE_MULT) / 1e6, 6)
 
 
 @dataclass
@@ -79,11 +82,16 @@ class LLM:
         )
 
     def json(self, *, role: str, system: str, user: str, schema: dict, purpose: str,
-             max_tokens: int = 4096, effort: str = "low") -> dict:
-        """구조화 출력(JSON 스키마) 한 번 호출. 캐시 적중이면 저장된 결과를 돌려준다."""
+             max_tokens: int = 4096, effort: str = "low", cache_system: bool = False) -> dict:
+        """구조화 출력(JSON 스키마) 한 번 호출. 캐시 적중이면 저장된 결과를 돌려준다.
+
+        cache_system=True 면 시스템 프롬프트 끝에 프롬프트 캐시 경계를 둔다(같은 가이드로 대량 호출할 때).
+        """
         model = model_for(role)
+        sys_block = ([{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+                     if cache_system else system)
         request = {
-            "model": model, "max_tokens": max_tokens, "system": system,
+            "model": model, "max_tokens": max_tokens, "system": sys_block,
             "messages": [{"role": "user", "content": user}],
             "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         }

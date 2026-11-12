@@ -61,6 +61,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     _add_news_search(sub)
 
+    from xcheck.label import cli as label_cli
+    label_cli.add_parser(sub)
+
     from xcheck.dart_api import command as dart_command
     dart_command.register(sub)
     return parser
