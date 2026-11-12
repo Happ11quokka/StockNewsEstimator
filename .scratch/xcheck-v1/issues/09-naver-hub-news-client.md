@@ -4,7 +4,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 경로·파라미터·응답 형식·일일 한도 확인(공식 문서 기준)
 - [x] 약관 해당 조항 원문 요약 문서
