@@ -18,3 +18,5 @@ diagrams/
 labels/
 runs/*.jsonl
 .DS_Store
+data/
+.venv/
