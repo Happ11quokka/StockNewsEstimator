@@ -1,0 +1,73 @@
+"""OpenDART HTTP 클라이언트 (list.json, document.xml).
+
+가이드: https://opendart.fss.or.kr/guide/ — DS001 공시검색(list.json), 공시서류원본파일(document.xml).
+일일 한도(약 20,000회)가 있어 호출 사이에 delay 초만큼 쉰다.
+"""
+from __future__ import annotations
+
+import io
+import re
+import time
+import zipfile
+
+import httpx
+
+BASE_URL = "https://opendart.fss.or.kr/api/"
+NO_DATA = "013"
+
+
+class DartApiError(RuntimeError):
+    def __init__(self, status: str, message: str):
+        super().__init__(f"OpenDART {status}: {message}")
+        self.status = status
+
+
+class DartClient:
+    def __init__(self, api_key: str, *, http: httpx.Client | None = None,
+                 delay: float = 0.3, page_count: int = 100):
+        self._key = api_key
+        self._http = http or httpx.Client(base_url=BASE_URL, timeout=30)
+        self._delay = delay
+        self._page_count = page_count
+        self._called = False
+        self.calls = 0
+
+    def _get(self, endpoint: str, **params) -> httpx.Response:
+        if self._called and self._delay:
+            time.sleep(self._delay)
+        self._called = True
+        self.calls += 1
+        r = self._http.get(endpoint, params={"crtfc_key": self._key, **params})
+        r.raise_for_status()
+        return r
+
+    def list_filings(self, corp_code: str, bgn_de: str, end_de: str,
+                     pblntf_ty: str = "I") -> list[dict]:
+        """기업 하나의 공시 목록(모든 쪽). pblntf_ty I = 거래소공시."""
+        out: list[dict] = []
+        page = 1
+        while True:
+            d = self._get("list.json", corp_code=corp_code, bgn_de=bgn_de, end_de=end_de,
+                          pblntf_ty=pblntf_ty, page_no=page,
+                          page_count=self._page_count).json()
+            status = d.get("status")
+            if status == NO_DATA:
+                return out
+            if status != "000":
+                raise DartApiError(status, d.get("message", ""))
+            out.extend(d.get("list", []))
+            if page >= int(d.get("total_page", 1)):
+                return out
+            page += 1
+
+    def document(self, rcept_no: str) -> bytes:
+        """공시 원문(zip 안의 첫 파일) 바이트. 거래소공시는 확장자만 .xml 인 KRX HTML."""
+        content = self._get("document.xml", rcept_no=rcept_no).content
+        if not content.startswith(b"PK"):
+            text = content.decode("utf-8", errors="replace")
+            st = re.search(r"<status>(\w+)</status>", text)
+            msg = re.search(r"<message>(.*?)</message>", text, re.S)
+            raise DartApiError(st.group(1) if st else "?", msg.group(1) if msg else text[:200])
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            names = sorted(z.namelist(), key=lambda n: (n != f"{rcept_no}.xml", n))
+            return z.read(names[0])

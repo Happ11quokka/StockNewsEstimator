@@ -60,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
     v.set_defaults(func=cmd_verify)
 
     _add_news_search(sub)
+
+    from xcheck.dart_api import command as dart_command
+    dart_command.register(sub)
     return parser
 
 

@@ -1,7 +1,8 @@
-"""공용 픽스처: 작은 DART DB 조각 + 뉴스 조각 + 녹화된 LLM 응답.
+"""공용 픽스처: 작은 DART DB 조각 + 뉴스 조각 + 녹화된 LLM 응답 + 녹화된 OpenDART 응답.
 
 테스트는 네트워크와 3.2GB 원본 DB, 143MB 뉴스 xlsx 없이 돈다. LLM 응답을 다시 녹화하려면
 `XCHECK_RECORD=1 uv run pytest` (루트 .env 의 ANTHROPIC_API_KEY 사용).
+OpenDART 응답은 `uv run python tests/fixtures/dart/record.py` 로 다시 녹화한다.
 """
 from __future__ import annotations
 
@@ -10,10 +11,59 @@ import os
 import sqlite3
 from pathlib import Path
 
+import httpx
 import openpyxl
 import pytest
 
 FIXTURES = Path(__file__).parent / "fixtures"
+DART_FIXTURES = FIXTURES / "dart"
+FAKE_DART_KEY = "test-key-not-real"
+
+
+# --- OpenDART(xcheck.dart_api) 용: 녹화 응답 재생 ---
+
+def fixture_name(request: httpx.Request) -> str:
+    """요청 → 녹화 파일 이름. 키(crtfc_key)는 이름에 넣지 않는다."""
+    p = request.url.params
+    endpoint = request.url.path.rsplit("/", 1)[-1]
+    if endpoint == "list.json":
+        return "list_{}_{}_{}_{}_p{}_n{}.json".format(
+            p["corp_code"], p["bgn_de"], p["end_de"], p.get("pblntf_ty", ""),
+            p.get("page_no", "1"), p.get("page_count", "10"))
+    if endpoint == "document.xml":
+        return "document_{}.zip".format(p["rcept_no"])
+    raise ValueError(f"녹화하지 않은 엔드포인트: {endpoint}")
+
+
+class DartReplay:
+    """녹화 응답을 돌려주는 httpx 전송층. 받은 요청을 기록해 둔다."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path = DART_FIXTURES / fixture_name(request)
+        if not path.exists():
+            return httpx.Response(599, text=f"녹화 없음: {path.name}")
+        return httpx.Response(200, content=path.read_bytes())
+
+    def count(self, endpoint: str) -> int:
+        return sum(1 for r in self.requests if r.url.path.endswith(endpoint))
+
+
+@pytest.fixture
+def dart_replay() -> DartReplay:
+    return DartReplay()
+
+
+@pytest.fixture
+def dart_client(dart_replay):
+    from xcheck.dart_api import DartClient
+
+    http = httpx.Client(transport=httpx.MockTransport(dart_replay),
+                        base_url="https://opendart.fss.or.kr/api/")
+    return DartClient(FAKE_DART_KEY, http=http, delay=0, page_count=10)
 
 
 def build_dart_db(path: Path, drop_rcept_nos: tuple[str, ...] = ()) -> Path:
