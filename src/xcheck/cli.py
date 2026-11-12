@@ -64,6 +64,9 @@ def build_parser() -> argparse.ArgumentParser:
     from xcheck.label import cli as label_cli
     label_cli.add_parser(sub)
 
+    from xcheck.audit import cli as audit_cli
+    audit_cli.add_parser(sub)
+
     from xcheck.dart_api import command as dart_command
     dart_command.register(sub)
     return parser

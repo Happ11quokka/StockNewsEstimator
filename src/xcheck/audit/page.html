@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>judge 검수</title>
+<style>
+:root {
+  --bg: #f6f6f4; --panel: #ffffff; --ink: #1c1c1a; --muted: #6b6b66; --line: #e2e1dc;
+  --accent: #2d5bd7; --ok: #1f8a4c; --fix: #c25e00; --mark: #ffe58a; --rel: #eef3ff;
+  --badge-일치: #1f8a4c; --badge-불일치: #c0392b; --badge-정정: #7a4cc2; --badge-판단불가: #6b6b66;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161615; --panel: #1f1f1d; --ink: #ecebe6; --muted: #a09f98; --line: #34332f;
+    --accent: #7c9cff; --ok: #4cc27f; --fix: #ff9a3d; --mark: #6b5a12; --rel: #232b40;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+header { position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--line);
+  padding: 10px 16px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+header h1 { font-size: 16px; margin: 0; }
+#count { font-variant-numeric: tabular-nums; color: var(--muted); }
+#save { font-size: 13px; color: var(--muted); }
+#save.warn { color: var(--fix); }
+#dots { display: flex; flex-wrap: wrap; gap: 3px; flex: 1 1 360px; }
+#dots button { width: 14px; height: 14px; border-radius: 3px; border: 0; padding: 0; cursor: pointer;
+  background: var(--line); }
+#dots button.agree { background: var(--ok); }
+#dots button.fix { background: var(--fix); }
+#dots button.cur { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.small { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 14px;
+  padding: 14px 16px 150px; max-width: 1400px; margin: 0 auto; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; letter-spacing: .02em; }
+.title { font-weight: 650; font-size: 16px; margin-bottom: 4px; }
+.meta { color: var(--muted); font-size: 13px; word-break: break-all; }
+.claim { margin: 12px 0; padding: 10px 12px; border-left: 4px solid var(--accent); background: var(--rel); border-radius: 6px; }
+.claim .span { font-size: 17px; font-weight: 650; }
+.text { white-space: pre-wrap; max-height: 46vh; overflow: auto; font-size: 14px; border-top: 1px solid var(--line); padding-top: 8px; }
+mark { background: var(--mark); color: inherit; padding: 0 2px; border-radius: 3px; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 999px; color: #fff; font-size: 13px; font-weight: 600; }
+.reason { margin: 8px 0; font-size: 15px; }
+.ev { font-size: 13px; color: var(--muted); }
+.filing { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-top: 10px; }
+.filing.cited { border-color: var(--accent); }
+.filing .head { font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.rno { font-family: ui-monospace, Menlo, monospace; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; table-layout: fixed; }
+td { border-top: 1px solid var(--line); padding: 3px 6px; vertical-align: top; word-break: break-word; }
+td:first-child { width: 34%; color: var(--muted); }
+tr.rel td { background: var(--rel); font-weight: 600; }
+tr.extra { display: none; }
+body.all tr.extra { display: table-row; }
+.flag { color: var(--fix); font-size: 13px; font-weight: 600; }
+footer { position: fixed; bottom: 0; left: 0; right: 0; background: var(--panel); border-top: 1px solid var(--line);
+  padding: 10px 16px; display: flex; flex-direction: column; gap: 8px; z-index: 2; }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.choice { font: inherit; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--ink); cursor: pointer; }
+.choice kbd { font-size: 11px; color: var(--muted); margin-right: 4px; }
+.choice.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.choice.agree.on { border-color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok); }
+.choice.judge { text-decoration: underline dotted; }
+#tags .choice { font-size: 13px; padding: 4px 9px; }
+#tags.hidden, #note.hidden { display: none; }
+#note { flex: 1 1 260px; font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); }
+.help { font-size: 12px; color: var(--muted); }
+#done { display: none; background: var(--ok); color: #fff; padding: 8px 16px; font-weight: 600; }
+#done.show { display: block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>judge 검수</h1>
+  <span id="count"></span>
+  <div id="dots"></div>
+  <span id="save"></span>
+  <button class="small" id="export" type="button">결과 내보내기</button>
+</header>
+<div id="done">전부 검수했습니다. 터미널에서 <code>uv run xcheck audit report</code> 로 정확도를 계산하세요.</div>
+<main>
+  <section>
+    <h2>기사 · 검수할 주장</h2>
+    <div id="article"></div>
+  </section>
+  <section>
+    <h2>judge 판정</h2>
+    <div id="judge"></div>
+    <h2 style="margin-top:14px">judge 가 본 공시 (기준일까지, 같은 사건)</h2>
+    <div id="filings"></div>
+  </section>
+</main>
+<footer>
+  <div class="row" id="choices"></div>
+  <div class="row"><span id="tags" class="row hidden"></span>
+    <input id="note" class="hidden" type="text" placeholder="오류 메모 (선택, Enter 로 다음)"></div>
+  <div class="help">A 동의 · 1~4 정답 라벨(judge 와 다르면 수정) · 수정이면 Q~I 오류 유형 · N 메모 · Enter/→ 다음 · ← 이전 · F 공시 전체 필드 · U 미검수로 이동</div>
+</footer>
+<script type="application/json" id="data">/*__DATA__*/</script>
+<script>
+(function () {
+  const D = JSON.parse(document.getElementById('data').textContent);
+  const items = D.items, LABELS = D.labels, TAGS = D.tags;
+  const TAG_KEYS = 'qwertyui';
+  const KEY = 'xcheck-audit-' + D.sample_id;
+  const served = location.protocol === 'http:' || location.protocol === 'https:';
+  let review = { sample_id: D.sample_id, decisions: Object.assign({}, (D.review || {}).decisions || {}) };
+  if (!served) {
+    try {
+      const local = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (local && local.decisions) Object.assign(review.decisions, local.decisions);
+    } catch (e) { /* 저장소를 못 쓰면 내보내기만 */ }
+  }
+  let cur = Math.max(0, items.findIndex(it => !review.decisions[it.id]));
+  if (cur < 0 || !items.length) cur = 0;
+
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const badge = lb => '<span class="badge" style="background:var(--badge-' + (lb === '정정 후 일치' ? '정정' : lb) + ')">' + esc(lb) + '</span>';
+  const fmt = v => typeof v === 'number' ? v.toLocaleString('ko-KR') : esc(v);
+
+  function setSave(msg, warn) { const el = $('save'); el.textContent = msg; el.className = warn ? 'warn' : ''; }
+
+  function persist() {
+    review.updated_at = new Date().toISOString();
+    try { localStorage.setItem(KEY, JSON.stringify(review)); } catch (e) {}
+    if (!served) { setSave('브라우저에만 저장됨 — 끝나면 「결과 내보내기」', true); return; }
+    fetch('save', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(review) })
+      .then(r => { if (!r.ok) throw new Error(r.status); setSave('자동 저장됨 · ' + new Date().toLocaleTimeString('ko-KR')); })
+      .catch(() => setSave('서버 저장 실패 — 「결과 내보내기」로 받아 두세요', true));
+  }
+
+  function highlight(text, span) {
+    const t = esc(text), s = esc(span);
+    const i = s ? t.indexOf(s) : -1;
+    return i < 0 ? t : t.slice(0, i) + '<mark id="hit">' + s + '</mark>' + t.slice(i + s.length);
+  }
+
+  function renderArticle(it) {
+    const c = it.claim;
+    const val = c.value == null ? '' : ' · 값 ' + fmt(c.value) + (c.unit ? ' ' + esc(c.unit) : '');
+    $('article').innerHTML =
+      '<div class="title">' + highlight(it.article.title, c.span) + '</div>' +
+      '<div class="meta">기준일 ' + esc(it.as_of) + ' · ' + esc(it.article.id) + ' · 사건 ' + esc(it.event_id) + '</div>' +
+      '<div class="claim"><div class="meta">필드 <b>' + esc(c.field) + '</b>' + val +
+      (c.kind && c.kind !== '사실' ? ' · <span class="flag">' + esc(c.kind) + ' (판단불가 고정)</span>' : '') + '</div>' +
+      '<div class="span">「' + esc(c.span) + '」</div></div>' +
+      '<div class="text">' + highlight(it.article.text, it.article.title.indexOf(c.span) >= 0 ? '' : c.span) + '</div>' +
+      '<div class="meta" style="margin-top:6px">' + esc(it.url) + '</div>';
+    const hit = document.querySelector('.text #hit');
+    if (hit) hit.scrollIntoView({ block: 'center' });
+  }
+
+  function renderJudge(it) {
+    const j = it.judge;
+    const ev = (j.evidence || []).map(e => '<div class="ev">근거 <span class="rno">' + esc(e.rcept_no) + '</span> ' +
+      esc(e.rcept_dt) + ' · ' + esc(e.field) + ' = ' + fmt(e.value) + '</div>').join('') || '<div class="ev">근거 공시 없음</div>';
+    $('judge').innerHTML = badge(j.label) + '<div class="reason">' + esc(j.reason) + '</div>' + ev +
+      (j.corrected_after ? '<div class="flag">사후 정정 있음: ' + esc((j.later_corrections || []).join(', ')) + ' (judge 는 못 봄)</div>' : '');
+  }
+
+  function renderFilings(it) {
+    const fs = it.filings || [];
+    if (!fs.length) { $('filings').innerHTML = '<div class="meta">공시 필드를 붙이지 않은 표본입니다(근거 공시만 위에 표시).</div>'; return; }
+    $('filings').innerHTML = fs.map(f => {
+      const rows = f.fields.map(x => '<tr class="' + (x.relevant ? 'rel' : x.core ? '' : 'extra') + '"><td>' + esc(x.label) +
+        '</td><td>' + esc(x.value) + '</td></tr>').join('');
+      const corr = f.corrections.map(x => '<tr class="' + (x.relevant ? 'rel' : '') + '"><td>정정 ' + esc(x.item) +
+        '</td><td>' + esc(x.before) + ' → <b>' + esc(x.after) + '</b></td></tr>').join('');
+      return '<div class="filing' + (f.cited ? ' cited' : '') + '"><div class="head"><span class="rno">' + esc(f.rcept_no) +
+        '</span><span>' + esc(f.rcept_dt) + '</span><span>' + esc(f.status) + '</span><span class="meta">' + esc(f.report_nm) +
+        '</span>' + (f.cited ? '<span class="flag" style="color:var(--accent)">judge 근거</span>' : '') +
+        '</div><table>' + corr + rows + '</table></div>';
+    }).join('');
+  }
+
+  function renderControls(it) {
+    const d = review.decisions[it.id];
+    const truth = d ? (d.agree ? it.judge.label : d.label) : null;
+    $('choices').innerHTML =
+      '<button type="button" class="choice agree' + (d && d.agree ? ' on' : '') + '" data-agree="1"><kbd>A</kbd>동의 (' + esc(it.judge.label) + ')</button>' +
+      '<span class="help" style="margin:0 4px">수정 →</span>' +
+      LABELS.map((lb, i) => '<button type="button" class="choice' + (d && !d.agree && truth === lb ? ' on' : '') +
+        (lb === it.judge.label ? ' judge' : '') + '" data-label="' + esc(lb) + '"><kbd>' + (i + 1) + '</kbd>' + esc(lb) + '</button>').join('');
+    const fix = d && !d.agree;
+    $('tags').className = 'row' + (fix ? '' : ' hidden');
+    $('note').className = fix ? '' : 'hidden';
+    $('tags').innerHTML = '<span class="help">오류 유형</span>' + TAGS.map((t, i) => '<button type="button" class="choice' +
+      (fix && d.tag === t ? ' on' : '') + '" data-tag="' + esc(t) + '"><kbd>' + TAG_KEYS[i].toUpperCase() + '</kbd>' + esc(t) + '</button>').join('');
+    $('note').value = fix ? (d.note || '') : '';
+  }
+
+  function renderDots() {
+    $('dots').innerHTML = items.map((it, i) => {
+      const d = review.decisions[it.id];
+      return '<button type="button" title="' + (i + 1) + '" data-go="' + i + '" class="' +
+        (d ? (d.agree ? 'agree' : 'fix') : '') + (i === cur ? ' cur' : '') + '"></button>';
+    }).join('');
+    const n = Object.keys(review.decisions).filter(k => items.some(it => it.id === k)).length;
+    $('count').textContent = (cur + 1) + ' / ' + items.length + ' · 검수 ' + n;
+    $('done').className = n === items.length && items.length ? 'show' : '';
+  }
+
+  function render() {
+    if (!items.length) { $('article').textContent = '표본이 비어 있습니다.'; return; }
+    const it = items[cur];
+    renderArticle(it); renderJudge(it); renderFilings(it); renderControls(it); renderDots();
+  }
+
+  function go(i) { cur = Math.max(0, Math.min(items.length - 1, i)); render(); window.scrollTo(0, 0); }
+  function next() { go(cur + 1); }
+  function nextOpen() {
+    const i = items.findIndex((it, k) => k > cur && !review.decisions[it.id]);
+    const j = i >= 0 ? i : items.findIndex(it => !review.decisions[it.id]);
+    if (j >= 0) go(j);
+  }
+
+  function agree() { review.decisions[items[cur].id] = { agree: true }; persist(); nextOpen(); }
+  function pick(lb) {
+    const it = items[cur];
+    if (lb === it.judge.label) { agree(); return; }
+    const old = review.decisions[it.id] || {};
+    review.decisions[it.id] = { agree: false, label: lb, tag: old.tag || '', note: old.note || '' };
+    persist(); render();
+  }
+  function tag(t) {
+    const d = review.decisions[items[cur].id];
+    if (!d || d.agree) return;
+    d.tag = d.tag === t ? '' : t; persist(); renderControls(items[cur]);
+  }
+
+  document.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.agree) agree();
+    else if (b.dataset.label) pick(b.dataset.label);
+    else if (b.dataset.tag) tag(b.dataset.tag);
+    else if (b.dataset.go) go(+b.dataset.go);
+  });
+  $('note').addEventListener('input', e => {
+    const d = review.decisions[items[cur].id];
+    if (d && !d.agree) { d.note = e.target.value; }
+  });
+  $('note').addEventListener('change', persist);
+  $('note').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); persist(); e.target.blur(); nextOpen(); }
+    if (e.key === 'Escape') { e.target.blur(); }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT' || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'a') agree();
+    else if ('1234'.includes(k) && k.length === 1) pick(LABELS[+k - 1]);
+    else if (TAG_KEYS.includes(k) && k.length === 1) tag(TAGS[TAG_KEYS.indexOf(k)]);
+    else if (k === 'n') { const d = review.decisions[items[cur].id]; if (d && !d.agree) { e.preventDefault(); $('note').focus(); } }
+    else if (k === 'enter' || k === 'arrowright' || k === 'j') next();
+    else if (k === 'arrowleft' || k === 'k') go(cur - 1);
+    else if (k === 'u') nextOpen();
+    else if (k === 'f') document.body.classList.toggle('all');
+    else return;
+    e.preventDefault();
+  });
+  $('export').addEventListener('click', () => {
+    review.updated_at = new Date().toISOString();
+    const blob = new Blob([JSON.stringify(review, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'review.json';
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+  setSave(served ? '자동 저장(로컬 서버)' : '파일로 열림 — 브라우저에 저장, 끝나면 내보내기', !served);
+  render();
+})();
+</script>
+</body>
+</html>
