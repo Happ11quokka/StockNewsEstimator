@@ -6,10 +6,13 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from xcheck.dataset import cli as dataset_cli
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="xcheck", description="공시·뉴스 교차검증")
     sub = parser.add_subparsers(dest="command")
+    dataset_cli.add_parser(sub)
 
     v = sub.add_parser("verify", help="기사 주장을 기준일까지의 공시와 대조해 판정")
     v.add_argument("--as-of", required=True, type=date.fromisoformat, help="기준일 YYYY-MM-DD (기사 발행일, KST)")
