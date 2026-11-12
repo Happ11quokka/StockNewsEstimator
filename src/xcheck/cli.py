@@ -5,11 +5,17 @@ import argparse
 
 
 def build_parser() -> argparse.ArgumentParser:
-    return argparse.ArgumentParser(prog="xcheck", description="공시·뉴스 교차검증")
+    parser = argparse.ArgumentParser(prog="xcheck", description="공시·뉴스 교차검증")
+    sub = parser.add_subparsers()
+    from xcheck.dart_api import command as dart_command
+    dart_command.register(sub)
+    return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if hasattr(args, "func"):
+        return args.func(args)
     parser.print_help()
     return 0
