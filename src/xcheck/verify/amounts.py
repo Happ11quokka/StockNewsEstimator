@@ -3,6 +3,8 @@
 "1조2000억원", "1조 2천억", "9,227억", "1.2조", "12,345백만원", "922,746,708,000원" → (원 단위 값, 정밀도).
 정밀도 = 값을 나누어떨어지게 하는 가장 큰 10의 거듭제곱(= 표기된 마지막 유효 자릿값).
 기사 값 v, 정밀도 p 이면 공시 값 x 가 |x - v| ≤ p/2 일 때 같다고 본다(반올림 범위).
+끝자리를 버린 표기("1조1천억" 으로 1조1,770억)는 반올림 범위 밖이라 같지 않다.
+다만 "대"가 붙으면 버림 표기로 보고 v ≤ x < v + p("1조1천억원대"), "이상·넘는·돌파·초과"는 x ≥ v 로 본다.
 """
 from __future__ import annotations
 
@@ -16,22 +18,40 @@ FOREIGN = re.compile(r"달러|USD|\$|유로|EUR|엔화|위안|JPY|CNY", re.I)
 NUM = r"\d+(?:\.\d+)?"
 
 
+FLOOR = re.compile(r"대$")
+AT_LEAST = re.compile(r"(이상|넘는|넘게|넘어|돌파|초과)$")
+
+
 @dataclass(frozen=True)
 class Amount:
     krw: Decimal
     precision: Decimal
     text: str
+    mode: str = "round"  # round: 반올림 / floor: '…대' 버림 / at_least: '…이상'
 
     @property
     def low(self) -> Decimal:
-        return self.krw - self.precision / 2
+        return self.krw - self.precision / 2 if self.mode == "round" else self.krw
 
     @property
-    def high(self) -> Decimal:
-        return self.krw + self.precision / 2
+    def high(self) -> Decimal | None:
+        """위쪽 경계(이 값 포함). at_least 는 없음, floor 는 v + p 바로 아래."""
+        if self.mode == "at_least":
+            return None
+        return self.krw + (self.precision / 2 if self.mode == "round" else self.precision)
 
     def matches(self, disclosed: float | Decimal) -> bool:
-        return self.low <= Decimal(str(disclosed)) <= self.high
+        x = Decimal(str(disclosed))
+        if x < self.low or (self.high is not None and x > self.high):
+            return False
+        return not (self.mode == "floor" and x == self.high)
+
+    def describe(self) -> str:
+        if self.mode == "at_least":
+            return f"{fmt_krw(self.low)} 이상"
+        if self.mode == "floor":
+            return f"버림 표기 {fmt_krw(self.low)} 이상 {fmt_krw(self.high)} 미만"
+        return f"표기 정밀도 기준 {fmt_krw(self.low)}~{fmt_krw(self.high)}"
 
 
 def _small_group(s: str) -> Decimal | None:
@@ -58,6 +78,11 @@ def parse_amount(text: str) -> Amount | None:
     if FOREIGN.search(text):
         return None
     s = re.sub(r"[\s,]|약|규모|가량|정도|원$", "", text.strip())
+    mode = "round"
+    for pattern, m in ((AT_LEAST, "at_least"), (FLOOR, "floor")):
+        if pattern.search(s):
+            s, mode = pattern.sub("", s), m
+            break
     s = s.removesuffix("원")
     mult = Decimal(1)
     for suffix, m in (("백만", 10 ** 6), ("천만", 10 ** 7)):
@@ -79,7 +104,7 @@ def parse_amount(text: str) -> Amount | None:
     total *= mult
     if total <= 0:
         return None
-    return Amount(krw=total, precision=_precision(total), text=text)
+    return Amount(krw=total, precision=_precision(total), text=text, mode=mode)
 
 
 def _precision(v: Decimal) -> Decimal:
@@ -87,6 +112,33 @@ def _precision(v: Decimal) -> Decimal:
     while v % (p * 10) == 0:
         p *= 10
     return p
+
+
+@dataclass(frozen=True)
+class Written:
+    """쓴 자릿수에서 반올림한 소수 표기: '30.7' → 30.65 ~ 30.75, '40' → 39.5 ~ 40.5."""
+    value: Decimal
+    precision: Decimal
+
+    @property
+    def low(self) -> Decimal:
+        return self.value - self.precision / 2
+
+    @property
+    def high(self) -> Decimal:
+        return self.value + self.precision / 2
+
+    def matches(self, actual: float | Decimal) -> bool:
+        return self.low <= Decimal(str(actual)) <= self.high
+
+
+def parse_decimal(text: str, unit: str) -> Written | None:
+    """text 안에서 unit 바로 앞의 숫자 하나를 읽는다. 없거나 여러 개면 None."""
+    found = re.findall(rf"({NUM})\s*{re.escape(unit)}", text)
+    if len(found) != 1:
+        return None
+    v = Decimal(found[0])
+    return Written(value=v, precision=Decimal(1).scaleb(v.as_tuple().exponent))
 
 
 def fmt_krw(v: float | Decimal) -> str:
