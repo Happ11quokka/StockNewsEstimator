@@ -1,0 +1,112 @@
+"""서술 필드(계약상대방, 계약 내용) LLM 판정. 기사 한 건의 서술 주장을 한 번에 묻는다.
+
+LLM 은 주장마다 라벨, 근거 공시 접수번호, 공시 필드 값에서 그대로 옮긴 근거 span 을 낸다.
+근거 span 이 인용한 공시의 해당 필드에 실제로 없으면 판정을 버리고 판단불가로 둔다.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+
+from xcheck.llm import LLM
+from xcheck.verify.disclosures import Filing
+from xcheck.verify.schema import Article, Claim, Evidence, Verdict
+
+NARRATIVE_FIELDS = ("계약상대방", "계약 내용")
+
+SYSTEM = """너는 기사 속 주장을 DART 단일판매·공급계약 공시와 대조하는 판정기다.
+입력은 기사, 판정할 주장 목록(id, 필드, span), 후보 공시 목록(접수번호, 접수일, 구분, 계약상대방, 계약명)이다.
+
+주장마다 판정한다.
+- 계약상대방: 기사 속 상대방과 같은 회사인 공시를 모두 rcept_nos 에 넣고 "일치"로 한다. 국문·영문 표기, 약칭,
+  같은 회사의 현지 법인·자회사는 같은 회사다. 같은 회사의 공시가 하나도 없거나 공시 상대방이 익명
+  (예: "유럽 소재 제약사")이라 알 수 없으면 "판단불가", rcept_nos 는 빈 배열로 한다.
+  other_rcept_nos 에는 상대방이 기사 상대방과 분명히 다른 회사인 공시만 넣는다(예: 기사 "화이자", 공시 "Roche").
+  같은 회사인지 확신할 수 없는 공시는 어느 쪽에도 넣지 않는다.
+- 계약 내용: 기사 상대방과 같은 상대방의 공시 가운데 계약명이 기사의 계약 내용과 같은 종류면 "일치",
+  분명히 다른 종류(예: 기사 "배터리 공급", 공시 "의약품 위탁생산계약")면 "불일치",
+  공시만으로 알 수 없으면 "판단불가"로 한다. 근거 공시를 rcept_nos 에 넣는다. other_rcept_nos 는 빈 배열.
+- disclosure_span: 근거가 된 공시 필드 값(계약상대방이면 계약상대방, 계약 내용이면 계약명)에서
+  한 글자도 바꾸지 않고 옮긴 부분 문자열. 판단불가면 빈 문자열.
+- reason: 판정 이유 한 문장.
+공시에 없는 사실을 지어내지 않는다."""
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "judgments": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "claim_id": {"type": "string"},
+                    "label": {"type": "string", "enum": ["일치", "불일치", "판단불가"]},
+                    "rcept_nos": {"type": "array", "items": {"type": "string"}},
+                    "other_rcept_nos": {"type": "array", "items": {"type": "string"}},
+                    "disclosure_span": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["claim_id", "label", "rcept_nos", "other_rcept_nos", "disclosure_span", "reason"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["judgments"],
+    "additionalProperties": False,
+}
+
+FIELD_LABEL = {"계약상대방": "계약상대방", "계약 내용": "계약명"}
+
+
+def _flat(s: str | None) -> str:
+    return re.sub(r"\s+", " ", s or "").strip()
+
+
+def _field_value(f: Filing, field: str) -> str:
+    return _flat(f.counterparty if field == "계약상대방" else f.contract_name)
+
+
+@dataclass
+class NarrativeResult:
+    verdicts: dict[str, Verdict] = field(default_factory=dict)  # 주장 ID → 판정
+    other_counterparty: set[str] = field(default_factory=set)  # 상대방이 기사와 분명히 다른 공시
+
+
+def judge_narrative(article: Article, claims: list[Claim], filings: list[Filing], llm: LLM) -> NarrativeResult:
+    """서술 주장 → 판정. filings 가 비어 있으면 부르지 않는다(호출한 쪽이 공시 없음으로 처리)."""
+    if not claims or not filings:
+        return NarrativeResult()
+    candidates = [{"rcept_no": f.rcept_no, "rcept_dt": f.rcept_dt.isoformat(), "구분": f.status,
+                   "계약상대방": _flat(f.counterparty), "계약명": _flat(f.contract_name)} for f in filings]
+    items = [{"id": c.id, "field": c.field, "span": c.span} for c in claims]
+    out = llm.json(role="extract", system=SYSTEM, schema=SCHEMA, purpose="judge_narrative",
+                   user=(f"기사:\n{article.full_text}\n\n"
+                         f"주장:\n{json.dumps(items, ensure_ascii=False)}\n\n"
+                         f"후보 공시:\n{json.dumps(candidates, ensure_ascii=False)}"))
+    by_no = {f.rcept_no: f for f in filings}
+    by_id = {c.id: c for c in claims}
+    result = NarrativeResult()
+    for j in out["judgments"]:
+        claim = by_id.get(j["claim_id"])
+        if claim is None or claim.id in result.verdicts:
+            continue
+        result.verdicts[claim.id] = _checked(claim, j, by_no)
+        if claim.field == "계약상대방":
+            result.other_counterparty |= {n for n in j["other_rcept_nos"] if n in by_no}
+    return result
+
+
+def _checked(claim: Claim, j: dict, by_no: dict[str, Filing]) -> Verdict:
+    """LLM 판정을 근거 span 으로 검사한다."""
+    if j["label"] == "판단불가":
+        return Verdict(claim=claim, label="판단불가", evidence=[], reason=j["reason"])
+    span = _flat(j["disclosure_span"])
+    cited = [by_no[n] for n in dict.fromkeys(j["rcept_nos"]) if n in by_no]
+    if not span or not any(span in _field_value(f, claim.field) for f in cited):
+        return Verdict(claim=claim, label="판단불가", evidence=[],
+                       reason=f"근거 span 없음: 판정이 인용한 공시 {FIELD_LABEL[claim.field]}에 "
+                              f"'{span}'이(가) 없음")
+    evidence = [Evidence(rcept_no=f.rcept_no, field=FIELD_LABEL[claim.field], value=_field_value(f, claim.field),
+                         rcept_dt=f.rcept_dt.isoformat(), note=f"근거 span '{span}'") for f in cited]
+    return Verdict(claim=claim, label=j["label"], evidence=evidence, reason=j["reason"])
