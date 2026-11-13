@@ -88,6 +88,23 @@ def test_engine_mode_is_undetermined_when_a_part_cannot_be_checked_and_none_is_c
     assert parse_engine(_item(0), {"checks": []}).engine_label == "판단불가"
 
 
+def test_engine_skips_unverifiable_interpretation_parts_like_the_engine_skips_forecasts():
+    """엔진은 전망·추정 주장을 판정하지 않는다. 같은 규칙: 해석·전망 조각은 근거가 없으면 합칠 때 빼고 사실 조각으로 정한다."""
+    from xcheck.findver.modes import parse_engine
+
+    out = {"checks": [check("revenue of $120.5 million", "supported", [1], "Revenue for fiscal 2023 was $ 120.5"),
+                      {**check("which could strengthen its position", "not_determinable", [], ""),
+                       "kind": "interpretation"}]}
+    assert parse_engine(_item(0), out).engine_label == "일치"
+    # 해석 조각이라도 문단이 분명히 반박하면(span 확인) 불일치로 센다
+    out["checks"][1] = {**check("driven by price increases", "contradicted", [1], "compared to $ 100.0 million"),
+                        "kind": "interpretation"}
+    assert parse_engine(_item(0), out).engine_label == "불일치"
+    # 사실 조각 없이 해석 조각만 있으면 판단불가
+    only = {"checks": [{**check("could strengthen", "not_determinable", [], ""), "kind": "interpretation"}]}
+    assert parse_engine(_item(0), only).engine_label == "판단불가"
+
+
 def test_engine_request_uses_the_engine_model_and_the_official_paragraph_rendering():
     from xcheck.findver.modes import request
 

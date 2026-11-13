@@ -6,6 +6,8 @@ engine — 엔진 판정 코어(xcheck.verify.narrative)의 방식을 영어 10-
   - 코드가 근거 span 을 인용 문단에서 찾는다. 없으면 그 조각 판정을 버리고 판단불가로 둔다(엔진 _checked 와 같은 규칙).
     10-K 문단은 "$ 120.5", 표 "| 5,000 |" 처럼 공백·세로줄이 섞여 있어 비교할 때 공백과 '|' 는 무시한다.
   - 조각 판정을 코드가 합친다: 불일치가 하나라도 있으면 불일치, 모두 일치면 일치, 그 밖은 판단불가.
+    조각마다 kind(fact | interpretation)를 받고, 근거로 판정되지 않은 해석 조각(판단불가)은 합칠 때 뺀다 —
+    엔진이 전망·추정 주장을 판정하지 않는 규칙(verify.engine NOT_A_FACT)과 같다. 사실 조각이 없으면 일치를 내지 않는다.
   - 숫자는 엔진 라벨 가이드 v2 의 표기 정밀도 규칙(반올림 또는 절사 범위)으로 비교하라고 지시한다.
   엔진의 기사 → 주장 추출, as-of 공시 조회, 정정 연결, 결정론 금액 비교(한국어 단위)는 FinDVer 에 맞지 않아 쓰지 않는다.
 control — 같은 모델(role "extract", effort low)에 FinDVer 논문의 CoT 시스템 프롬프트 그대로, 엔진 규칙·span 검사 없이.
@@ -47,8 +49,17 @@ use the same range. Convert units first (thousands, millions, billions, %). Chec
 as-of date) and the line item carefully: the same number for a different period or line item is a contradiction
 only if the statement's own period/item has a different value in the paragraphs.
 
+Give every part a kind:
+- "fact": a value, date, entity, event, relationship, cause or attribution the filing could state.
+- "interpretation": an opinion, assessment, forecast or possibility the statement adds on top of the facts
+  ("could", "may", "potentially", "robust", "significant risk", "emphasizing ...", "reflecting ...").
+  Judge an interpretation part only when the paragraphs clearly support or clearly contradict it; otherwise mark it
+  not_determinable. Like forecasts in news claims, an interpretation the paragraphs neither support nor contradict is
+  not a fact to check.
+
 For every part output:
 - claim_part: the part, copied verbatim from the statement.
+- kind: fact | interpretation.
 - label: supported | contradicted | not_determinable.
 - paragraph_ids: the paragraph ids your judgment relies on (empty if not_determinable).
 - evidence_span: a substring copied character for character from one of those paragraphs that holds the value or fact
@@ -65,12 +76,13 @@ ENGINE_SCHEMA = {
                 "type": "object",
                 "properties": {
                     "claim_part": {"type": "string"},
+                    "kind": {"type": "string", "enum": ["fact", "interpretation"]},
                     "label": {"type": "string", "enum": list(CHECK_LABEL)},
                     "paragraph_ids": {"type": "array", "items": {"type": "integer"}},
                     "evidence_span": {"type": "string"},
                     "reason": {"type": "string"},
                 },
-                "required": ["claim_part", "label", "paragraph_ids", "evidence_span", "reason"],
+                "required": ["claim_part", "kind", "label", "paragraph_ids", "evidence_span", "reason"],
                 "additionalProperties": False,
             },
         },
@@ -192,7 +204,11 @@ def parse_engine(item: Item, out: dict) -> Prediction:
                         f"'{c.get('evidence_span', '')}'이(가) 없음")
                 label = "판단불가"
         checks.append({**c, "engine_label": label, "note": note})
-    labels = [c["engine_label"] for c in checks]
+    # 엔진이 전망·추정 주장을 판정하지 않듯, 근거로 판정되지 않은 해석 조각은 합칠 때 뺀다
+    labels = [c["engine_label"] for c in checks
+              if not (c.get("kind") == "interpretation" and c["engine_label"] == "판단불가")]
+    if not any(c.get("kind", "fact") == "fact" for c in checks):
+        labels = [lb for lb in labels if lb != "일치"] or ["판단불가"]
     if "불일치" in labels:
         final = "불일치"
     elif labels and all(lb == "일치" for lb in labels):

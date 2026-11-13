@@ -21,7 +21,7 @@ from .modes import SETTINGS, parse, request
 from .score import score
 
 CHARS_PER_TOKEN = 2.6  # 영어 공시 문단(숫자·표 많음). count_tokens 실측(testmini 30건) 2.63~2.67
-EST_OUTPUT_TOKENS = {"engine": 600, "control": 700, "judge": 1200}  # engine 은 testmini 20건 실측 평균 463
+EST_OUTPUT_TOKENS = {"engine": 500, "control": 300, "judge": 500}  # testmini 표본 실측 평균 413·233·404 + 여유
 
 
 class TestSplitUsed(RuntimeError):
