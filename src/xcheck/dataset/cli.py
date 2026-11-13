@@ -45,6 +45,14 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     lb.add_argument("--main-manifest", type=Path, default=MANIFEST_PATH, help="겹침 검사용 학습·dev·테스트 manifest")
     lb.add_argument("--delay", type=float, default=0.12, help="NAVER 호출 사이 간격(초)")
     lb.set_defaults(func=run_live)
+    lp = dsub.add_parser("live-pin", help="선별 목록이 없는 예전 live manifest 에 동결 당시 기사 목록(라벨 파일의 사건·url)을 "
+                                          "고정한다. 동결본 해시와 같을 때만 쓴다(ticket 19)")
+    lp.add_argument("--from-labels", type=Path, default=None,
+                    help="(event_id, url) 을 읽을 라벨 파일(기본 DATA_DIR/labels/live.run1.jsonl)")
+    lp.add_argument("--live-dart-db", type=Path, default=None, help="합친 DART DB(기본 DATA_DIR/live/dart_2026.sqlite)")
+    lp.add_argument("--news-db", type=Path, default=None, help="NAVER 기사 DB(기본 DATA_DIR/live/naver_news.sqlite)")
+    lp.add_argument("--manifest", type=Path, default=None, help="live manifest(기본 splits/live_manifest.json)")
+    lp.set_defaults(func=run_live_pin)
     p.set_defaults(func=run)
 
 
@@ -70,7 +78,12 @@ def run_live(args: argparse.Namespace) -> int:
         print(f"[dry-run] 보내지 않음. 실제 호출은 --send (하루 한도 25,000회 안, 간격 {args.delay}s)")
         return 0
     n = index_responses(events, news_db)
-    ds = build_live(dart_db=dart_db, news_db=news_db)
+    manifest = Path(args.manifest or d["manifest_path"])
+    pinned = json.loads(manifest.read_text(encoding="utf-8"))["splits"][LIVE].get("selection") \
+        if manifest.exists() else None
+    if pinned is not None:
+        print(f"동결된 선별 목록 {len(pinned)}건을 따른다({manifest})")
+    ds = build_live(dart_db=dart_db, news_db=news_db, selection=pinned)
     write_live_articles(ds, news_db)
     summary = summarize_live(ds)
     print(f"기업 이름이 나온 검색 결과 {n}건 → news 표, live 기사 → live_articles 표 ({news_db})")
@@ -85,6 +98,26 @@ def run_live(args: argparse.Namespace) -> int:
             print(f"거부: {e}", file=sys.stderr)
             return 2
         print(f"{LIVE} manifest 동결 → {path}")
+    return 0
+
+
+def run_live_pin(args: argparse.Namespace) -> int:
+    import json
+
+    from . import ManifestError
+    from .live import default_paths, pin_live_selection
+
+    d = default_paths()
+    labels = Path(args.from_labels or config.DATA_DIR / "labels" / "live.run1.jsonl")
+    rows = [json.loads(l) for l in labels.read_text(encoding="utf-8").splitlines() if l.strip()]
+    selection = sorted({(r["event_id"], r["url"]) for r in rows})
+    try:
+        path = pin_live_selection(selection, dart_db=args.live_dart_db or d["dart_db"],
+                                  news_db=args.news_db or d["news_db"], manifest_path=args.manifest or d["manifest_path"])
+    except ManifestError as e:
+        print(f"거부: {e}", file=sys.stderr)
+        return 2
+    print(f"live 선별 목록 {len(selection)}건(사건 {len({e for e, _ in selection})}) 고정 → {path} (커밋할 것)")
     return 0
 
 
