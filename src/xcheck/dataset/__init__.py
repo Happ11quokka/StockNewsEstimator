@@ -6,6 +6,8 @@
 - freeze_manifest(ds, path)           분할 결과(사건 ID + SHA-256) 동결
 - load_split(split, dart_db=, news_db=, manifest_path=)
                                       run_eval 이 부르는 입구. manifest 와 다르면 ManifestError
+                                      split="live" 는 실시간 검증 사건(xcheck.dataset.live, 티켓 13)
+- split_paths(split)                  분할별 기본 경로(live 는 경로가 다르다)
 """
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ RULES = {
 }
 
 __all__ = ["Article", "Dataset", "Disclosure", "Event", "ManifestError", "build_dataset",
-           "freeze_manifest", "load_news", "load_split"]
+           "freeze_manifest", "load_news", "load_split", "split_paths"]
 
 
 @dataclass
@@ -86,9 +88,27 @@ def freeze_manifest(ds: Dataset, path: Path = MANIFEST_PATH) -> Path:
     return write_frozen(build_manifest(ds, RULES), path)
 
 
+def split_paths(split: str) -> dict:
+    """분할별 기본 (dart_db, news_db, manifest_path). live 는 합친 2026 DART DB·NAVER 뉴스 DB·live manifest."""
+    from xcheck import config
+
+    if split == "live":
+        from .live import default_paths
+        d = default_paths()
+        return {"dart_db": d["dart_db"], "news_db": d["news_db"], "manifest_path": d["manifest_path"]}
+    return {"dart_db": config.DART_DB, "news_db": config.DATA_DIR / "news.sqlite", "manifest_path": MANIFEST_PATH}
+
+
 def load_split(split: str, *, dart_db: Path, news_db: Path,
                manifest_path: Path = MANIFEST_PATH) -> list[Event]:
-    """run_eval 의 데이터 입구. 원본에서 다시 만든 분할이 동결 manifest 와 같을 때만 사건을 돌려준다."""
+    """run_eval 의 데이터 입구. 원본에서 다시 만든 분할이 동결 manifest 와 같을 때만 사건을 돌려준다.
+
+    split="live"(티켓 13 실시간 검증)는 합친 2026 DART DB + NAVER 뉴스 DB + live manifest 를 받는다
+    (기본 경로는 split_paths("live")). 학습·dev·테스트와 겹치면 ManifestError.
+    """
+    if split == "live":
+        from .live import load_live
+        return load_live(dart_db=dart_db, news_db=news_db, manifest_path=manifest_path)
     if split not in ("train", "dev", "test"):
         raise ValueError(f"알 수 없는 분할: {split}")
     frozen = read_verified(manifest_path)

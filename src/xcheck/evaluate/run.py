@@ -65,6 +65,11 @@ def check_few_shot(few_shot: dict[str, list[str]], manifest_path: Path, allowed=
                           f"few-shot 은 학습(train) 분할에서만 뽑는다(스펙 Q16).")
 
 
+def train_manifest(split: str, manifest_path: Path) -> Path:
+    """few-shot 검사에 쓸 학습(train) 분할 manifest. live 분할은 manifest 가 따로라 학습·dev·테스트 manifest 를 본다."""
+    return MANIFEST_PATH if split == "live" else manifest_path
+
+
 def default_labels_dir() -> Path:
     return config.DATA_DIR / "labels"
 
@@ -118,7 +123,7 @@ def _preflight(split, *, dart_db, news_db, manifest_path, few_shot_events, guard
     """실행 전 검사(순서 고정): manifest 검증 → few-shot 학습 분할 검사 → 테스트 분할 관문."""
     events = load_split(split, dart_db=dart_db, news_db=news_db, manifest_path=manifest_path)
     few_shot = _few_shot_dict(few_shot_events)
-    check_few_shot(few_shot, manifest_path)
+    check_few_shot(few_shot, train_manifest(split, manifest_path))
     manifest_sha = json.loads(Path(manifest_path).read_text(encoding="utf-8"))["manifest_sha256"]
     ticket = None
     if split == "test":
@@ -308,7 +313,7 @@ def estimate(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
 
     events = load_split(split, dart_db=dart_db, news_db=news_db, manifest_path=manifest_path)
     try:
-        check_few_shot(_few_shot_dict(few_shot_events), manifest_path)
+        check_few_shot(_few_shot_dict(few_shot_events), train_manifest(split, manifest_path))
         leak = None
     except FewShotLeak as e:
         leak = str(e)

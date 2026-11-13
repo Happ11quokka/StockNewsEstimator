@@ -1,8 +1,9 @@
 """실시간 뉴스 검색 클라이언트(NAVER API HUB, Google 뉴스 RSS)와 공시 → 관련 기사 후보 찾기.
 
-약관 메모: .scratch/xcheck-v1/notes/09-news-source.md
-- NAVER 검색 API 결과는 AI 입력·평가 용도와 장기 저장이 약관상 금지(개발자센터 2026-10-07 개정판 2.3).
-  그래서 이 모듈은 결과를 디스크에 쓰지 않는다.
+데이터 이용: 스펙 Q18(2026-11-13, Q17 대체) — 사용자가 허락을 받아 NAVER API HUB 검색 결과를
+저장하고 엔진·judge 입력과 평가셋에 쓸 수 있다. 저장·캐시는 실시간 검증 사건 구성(xcheck.dataset.live)이 하고,
+이 모듈은 검색과 응답 해석만 한다. 쓰는 텍스트는 제목 + description 까지이고, 매체 페이지나 네이버 뉴스 본문은
+긁지 않는다(허락 범위 밖). 약관 조사 기록: .scratch/xcheck-v1/notes/09-news-source.md
 """
 from __future__ import annotations
 
@@ -33,6 +34,24 @@ class NewsItem:
     description: str
     published_at: datetime  # KST, tz-aware
     source: str  # "naver" | "google"
+    link: str = ""  # NAVER: 네이버 뉴스 URL(없으면 원문 URL)
+    originallink: str = ""  # NAVER: 매체 원문 URL(비어 있을 수 있음)
+
+
+def parse_naver_items(data: dict) -> list[NewsItem]:
+    """NAVER 뉴스 검색 응답 → NewsItem. 태그·엔티티를 벗기고 pubDate 를 KST 로."""
+    return [
+        NewsItem(
+            title=_clean(it["title"]),
+            url=it.get("originallink") or it["link"],
+            description=_clean(it.get("description", "")),
+            published_at=parsedate_to_datetime(it["pubDate"]).astimezone(KST),
+            source="naver",
+            link=it.get("link", ""),
+            originallink=it.get("originallink", ""),
+        )
+        for it in data.get("items", [])
+    ]
 
 
 class NaverHubError(RuntimeError):
@@ -59,27 +78,26 @@ class NaverHubNewsClient:
         from xcheck import config  # noqa: F401  (루트 .env 를 읽는다)
         return cls(os.environ["NAVER_HUB_CLIENT_ID"], os.environ["NAVER_HUB_CLIENT_SECRET"])
 
-    def search(self, query: str, *, display: int = 100, start: int = 1,
-               sort: str = "sim") -> list[NewsItem]:
+    def search_raw(self, query: str, *, display: int = 100, start: int = 1,
+                   sort: str = "sim") -> dict:
+        """원 응답(JSON). 200 이 아니면 NaverHubError(status, errorCode)."""
         r = self._http.get(self.PATH, params={
             "query": query, "display": display, "start": start, "sort": sort})
-        data = r.json()
+        try:
+            data = r.json()
+        except ValueError:
+            data = {"errorMessage": r.text[:200]}
         if r.status_code != 200:
             err = data.get("error") or {}
             raise NaverHubError(
                 r.status_code,
                 data.get("errorCode") or err.get("errorCode", ""),
                 data.get("errorMessage") or err.get("message", ""))
-        return [
-            NewsItem(
-                title=_clean(it["title"]),
-                url=it.get("originallink") or it["link"],
-                description=_clean(it.get("description", "")),
-                published_at=parsedate_to_datetime(it["pubDate"]).astimezone(KST),
-                source="naver",
-            )
-            for it in data.get("items", [])
-        ]
+        return data
+
+    def search(self, query: str, *, display: int = 100, start: int = 1,
+               sort: str = "sim") -> list[NewsItem]:
+        return parse_naver_items(self.search_raw(query, display=display, start=start, sort=sort))
 
     def search_between(self, query: str, since: date, until: date) -> list[NewsItem]:
         """날짜 필터가 없는 API라 정확도순 상위 100건을 받아 KST 날짜로 거른다."""

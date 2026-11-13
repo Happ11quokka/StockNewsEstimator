@@ -159,3 +159,4 @@ Status: ready-for-agent
 - 2026-11-13: DART DB의 거래소공시는 2026-03-31까지. 2026 공급계약 = DB 1~3월 93 + OpenDART 4~6월 94 + 6~11월 182.
 - 2026-11-13 (07): 테스트 접근 1회 = verify 시작 시점(dry-run·실행 전 거부는 미소모, verify 시작 뒤 죽은 실행은 1회). 기준 숫자 조정은 dev 기준선 뒤·테스트 접근 전 1회, as-of 0 은 조정 불가. 기록: runs/test_access.jsonl, runs/gate.json(둘 다 커밋).
 - 2026-11-13 (Q18, Q17 대체): 사용자가 데이터 이용 허락을 받음 — 기존 BigKinds 매경 데이터와 NAVER API HUB 검색 결과 모두 Anthropic API 입력·저장·평가에 사용 가능. 실시간 검증 뉴스 = NAVER API HUB(Google RSS 는 보조). judge 라벨링은 Message Batches API(약 50% 할인, 어림 $30). 08 검수 표본에서 코드가 판단불가로 고정한 주장(전망·추정, 누적·합계)은 제외.
+- 2026-11-13 (08): 사용자가 직접 검수하지 않기로 함(7건만 직접 동의) → 나머지 43건은 Claude 가 검수(review.json 에 reviewer 표시). judge·엔진·검수자가 모두 Claude 계열이라는 한계를 리포트에 명시.
