@@ -1,0 +1,7 @@
+{"url": "https://example.invalid/toy", "report_type": "10-K", "html_tables": [], "context": [
+ {"id": 0, "type": "paragraph", "context": "Toy Corp designs widgets."},
+ {"id": 1, "type": "paragraph", "context": "Revenue for fiscal 2023 was $ 120.5 million, compared to $ 100.0 million in fiscal 2022."},
+ {"id": 2, "type": "table", "context": "| (Thousands) | 2023 | 2022 |\n| Cash | 5,000 | 4,000 |"},
+ {"id": 3, "type": "paragraph", "context": "The Company had 250   employees as of December 31, 2023."},
+ {"id": 4, "type": "paragraph", "context": "Unrelated risk factor text."}
+]}
