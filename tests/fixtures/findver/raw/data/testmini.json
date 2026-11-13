@@ -1,0 +1,5 @@
+[
+ {"example_id": "ie-val-0", "subset": "ie", "split": "testmini", "statement": "Toy Corp reported fiscal 2023 revenue of $120.5 million.", "explanation": "Paragraph 1.", "entailment_label": true, "relevant_context": [1], "report": "TOY-2024-01-01_10-K.json"},
+ {"example_id": "numeric-val-0", "subset": "numeric", "split": "testmini", "statement": "Toy Corp's revenue grew by 30% from 2022 to 2023.", "explanation": "120.5/100-1=20.5%.", "entailment_label": false, "relevant_context": [1], "report": "TOY-2024-01-01_10-K.json"},
+ {"example_id": "knowledge-val-0", "subset": "knowledge", "split": "testmini", "statement": "Toy Corp held $5.0 million of cash at the end of 2023.", "explanation": "Table.", "entailment_label": true, "relevant_context": [2], "report": "TOY-2024-01-01_10-K.json"}
+]
