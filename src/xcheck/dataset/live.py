@@ -280,8 +280,8 @@ _TITLE_KEY = re.compile(r"[^0-9a-z가-힣]")
 
 
 def mentions_contract(text: str, disclosures) -> bool:
-    """기사(제목 + description)가 이 계약을 가리키는가: 공시 금액과 표기 정밀도 안에서 같은 금액(verify.amounts 규칙, 가이드 v2 반올림·절사)이나
-    공시 상대방 이름이 나온다. NAVER 는 여러 매체가 같은 기업의 다른 수주·주가 기사를 쏟아내서, 02 의 계약 키워드만으로는
+    """기사(제목 + description)가 이 계약을 가리키는가: 공시 금액과 표기 정밀도 안에서 같은 금액
+    (verify.amounts 규칙, 가이드 v2 반올림·절사)이나 공시 상대방 이름이 나온다. NAVER 는 여러 매체가 같은 기업의 다른 수주·주가 기사를 쏟아내서, 02 의 계약 키워드만으로는
     이 계약 기사와 구분되지 않는다."""
     from xcheck.verify.amounts import parse_amount
 
