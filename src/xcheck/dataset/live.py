@@ -318,13 +318,17 @@ def select_articles(ev: Event) -> list:
     return kept
 
 
-def build_live(*, dart_db: Path, news_db: Path):
+def build_live(*, dart_db: Path, news_db: Path, selection: Sequence[Sequence[str]] | None = None):
     """합친 DART DB + news 표 → 사건(02 묶기) + 기사(02 연결: 같은 종목, 공시일 0~+3일 KST, 계약 키워드,
     한 기사는 가장 가까운 앞 공시의 사건 하나에만) → live 선별(select_articles).
-    최초 공시일 2026-01-01 이후이고 선별 뒤 기사가 남은 사건 = live. 규칙별 기사 수는 links 에 news_* 로 남긴다."""
+    최초 공시일 2026-01-01 이후이고 선별 뒤 기사가 남은 사건 = live. 규칙별 기사 수는 links 에 news_* 로 남긴다.
+
+    selection([(사건 ID, url), ...]) 을 주면 select_articles 대신 그 목록의 기사만 남긴다(동결 manifest 의 선별 목록).
+    선별 규칙이 엔진 금액 파서(verify.amounts)를 공유하므로, 동결 뒤 파서가 바뀌어도 분할이 바뀌지 않게 하는 장치다."""
     from . import Dataset
     from .events import attach_news, group_events
 
+    pinned = None if selection is None else {(e, u) for e, u in selection}
     events, links = group_events(dart_db)
     attach_news(events, news_db)
     for ev in events:
@@ -332,7 +336,10 @@ def build_live(*, dart_db: Path, news_db: Path):
             ev.split = None
             continue
         links["news_02_rule"] += len(ev.articles)
-        ev.articles = select_articles(ev)
+        if pinned is None:
+            ev.articles = select_articles(ev)
+        else:
+            ev.articles = [a for a in ev.articles if (ev.event_id, a.url) in pinned]
         links["news_selected"] += len(ev.articles)
         ev.split = LIVE if ev.articles else None
     return Dataset(events, links)
@@ -368,24 +375,71 @@ def check_no_overlap(events: Sequence[Event], main_manifest_path: Path) -> None:
         raise ManifestError(f"live 사건이 학습·dev·테스트 분할({path})과 겹친다: {', '.join(both[:5])}")
 
 
+def selection_of(events: Sequence[Event]) -> list[list[str]]:
+    """live 기사 선별 결과 [[사건 ID, url], ...](정렬). manifest 에 고정해 load 가 그대로 따른다."""
+    return [list(x) for x in sorted({(ev.event_id, a.url) for ev in events for a in ev.articles})]
+
+
+def _with_selection(manifest: dict, selection: list[list[str]]) -> dict:
+    from .manifest import _sha
+
+    body = {k: v for k, v in manifest.items() if k != "manifest_sha256"}
+    body["version"] = 2
+    body["splits"] = {**body["splits"], LIVE: {**body["splits"][LIVE], "selection": selection}}
+    body["manifest_sha256"] = _sha(body)
+    return body
+
+
 def freeze_live_manifest(ds, path: Path = LIVE_MANIFEST_PATH, *,
                          main_manifest_path: Path | None = None) -> Path:
-    """live 분할(사건 ID + SHA-256)을 동결한다. 겹침이 있거나 이미 다른 내용으로 동결돼 있으면 ManifestError."""
+    """live 분할(사건 ID + SHA-256 + 기사 선별 목록)을 동결한다. 겹침이 있거나 이미 다른 내용으로 동결돼 있으면
+    ManifestError. 선별 목록(splits.live.selection)이 있으면 load_live 는 선별 규칙을 다시 돌리지 않고 그 목록을 쓴다."""
     from . import MANIFEST_PATH
     from .manifest import build_manifest, write_frozen
 
     check_no_overlap(ds.split(LIVE), main_manifest_path or MANIFEST_PATH)
-    return write_frozen(build_manifest(ds, live_rules(), splits=(LIVE,)), path)
+    m = build_manifest(ds, live_rules(), splits=(LIVE,))
+    return write_frozen(_with_selection(m, selection_of(ds.split(LIVE))), path)
+
+
+def pin_live_selection(selection: Sequence[Sequence[str]], *, dart_db: Path, news_db: Path,
+                       manifest_path: Path = LIVE_MANIFEST_PATH) -> Path:
+    """선별 목록이 없는 예전 live manifest 에 선별 목록을 고정한다(ticket 19 복구).
+
+    목록으로 다시 만든 live 분할의 사건 ID 해시·사건 내용(공시·기사) 해시가 동결본과 **같을 때만** 쓴다 —
+    동결 당시 기사 집합을 그대로 적어 넣는 것이지 분할을 바꾸는 것이 아니다. 다르면 ManifestError, 파일은 그대로.
+    이미 목록이 있으면 같은 목록일 때만 통과(아무것도 안 씀)."""
+    from .manifest import ManifestError, build_manifest, check_against, read_verified
+
+    path = Path(manifest_path)
+    frozen = read_verified(path, splits=(LIVE,))
+    want = [list(x) for x in sorted({(e, u) for e, u in selection})]
+    have = frozen["splits"][LIVE].get("selection")
+    if have is not None:
+        if have != want:
+            raise ManifestError(f"{path} 에는 이미 다른 선별 목록이 동결돼 있다")
+        return path
+    ds = build_live(dart_db=dart_db, news_db=news_db, selection=want)
+    rebuilt = build_manifest(ds, live_rules(), splits=(LIVE,))
+    try:
+        check_against(frozen, rebuilt, path, splits=(LIVE,))
+    except ManifestError as e:
+        raise ManifestError(f"고정하려는 기사 목록({len(want)}건)이 동결 당시 live 분할과 다르다: {e}") from e
+    if selection_of(ds.split(LIVE)) != want:
+        raise ManifestError(f"고정하려는 기사 목록에 live 사건에 붙지 않는 기사가 있다(동결본과 다름): {path}")
+    path.write_text(json.dumps(_with_selection(frozen, want), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return path
 
 
 def load_live(*, dart_db: Path, news_db: Path, manifest_path: Path = LIVE_MANIFEST_PATH,
               main_manifest_path: Path | None = None) -> list[Event]:
-    """load_split("live") 의 본체. 다시 만든 live 분할이 동결본과 같고 학습·dev·테스트와 겹치지 않을 때만."""
+    """load_split("live") 의 본체. 다시 만든 live 분할이 동결본과 같고 학습·dev·테스트와 겹치지 않을 때만.
+    manifest 에 선별 목록이 있으면 선별 규칙(select_articles) 대신 그 목록을 따른다."""
     from . import MANIFEST_PATH
     from .manifest import build_manifest, check_against, read_verified
 
     frozen = read_verified(manifest_path, splits=(LIVE,))
-    ds = build_live(dart_db=dart_db, news_db=news_db)
+    ds = build_live(dart_db=dart_db, news_db=news_db, selection=frozen["splits"][LIVE].get("selection"))
     check_against(frozen, build_manifest(ds, live_rules(), splits=(LIVE,)), manifest_path, splits=(LIVE,))
     events = sorted(ds.split(LIVE), key=lambda e: e.event_id)
     check_no_overlap(events, main_manifest_path or MANIFEST_PATH)

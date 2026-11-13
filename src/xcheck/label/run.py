@@ -219,8 +219,11 @@ def estimate(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path | 
     # Message Batches: 모든 토큰 50%. 배치 안 프롬프트 캐시 적중은 보장되지 않으므로(best-effort)
     # 캐시가 전혀 안 맞는 경우(가이드를 매번 정가 입력으로)도 상한으로 낸다
     nocache_per_run = ((system_tok * len(calls) + user_tok) * p_in + out_tok * p_out) / 1e6
+    # 호출이 1번뿐이면 캐시 쓰기(1.25배)가 정가 입력보다 비싸다 → 상한은 둘 중 큰 쪽
+    nocache_per_run = max(nocache_per_run, per_run)
     batch_per_run = per_run * BATCH_DISCOUNT
-    batch_nocache_per_run = nocache_per_run * BATCH_DISCOUNT
+    # 호출이 적으면 캐시 쓰기 할증(1.25배) 때문에 캐시 쪽 어림이 더 클 수 있다 → 상한은 둘 중 큰 값
+    batch_nocache_per_run = max(nocache_per_run, per_run) * BATCH_DISCOUNT
     return {"split": split, "events": len(events), "articles": n_articles, "judge_calls": len(calls),
             "system_tokens_est": int(system_tok), "user_tokens_est": int(user_tok), "output_tokens_est": out_tok,
             "cost_usd_est_per_run": round(per_run, 2), "cost_usd_est_total": round(per_run * runs, 2),

@@ -82,7 +82,9 @@ class _Ticket:
         self.n = self.access.used() + 1
         self.access._append({"kind": "access", "n": self.n, "ts": _now(), "split": self.split,
                              "commit": self.info.get("commit"), "manifest_sha256": self.info.get("manifest_sha256"),
-                             "purpose": self.info.get("purpose", ""), "events": self.info.get("events")})
+                             "purpose": self.info.get("purpose", ""), "events": self.info.get("events"),
+                             **{k: self.info[k] for k in ("metamorphic_cases", "metamorphic_cases_sha256")
+                                if k in self.info}})
         return self.n
 
     def done(self, report: dict) -> None:

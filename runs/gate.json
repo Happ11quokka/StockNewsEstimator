@@ -1,9 +1,47 @@
 {
  "thresholds": {
-  "max_dev_drop_pp": 5.0,
-  "min_macro_f1": 0.8,
-  "min_citation_precision": 0.95,
-  "max_as_of_violations": 0
+  "min_gold_macro_f1": 0.7,
+  "min_gold_decided_precision": 0.95,
+  "min_gold_extraction_recall_decided": 0.85,
+  "min_metamorphic_pass_rate": 0.9,
+  "min_metamorphic_type_pass_rate": 0.7,
+  "min_citation_validity": 0.95,
+  "max_as_of_violations": 0,
+  "max_gold_dev_drop_pp": 10.0
  },
- "adjustments": []
+ "adjustments": [],
+ "version": 2,
+ "redefinitions": [
+  {
+   "ts": "2026-11-13T02:27:19+00:00",
+   "commit": {
+    "sha": "66b05984d6fa7b6775ef404c314d165011fa02ba",
+    "dirty": true
+   },
+   "reason": "평가 재설계(자기 채점 회피): 사람·타사 모델 없이 독립 지표(규칙 숫자 정답, 변형 테스트, 기계 인용 검사)로 판정. 수치는 ticket 19 제안값(dev CI 반폭 약 11%p 고려, dev 대비 하락 10%p). dev 결과를 본 뒤 정했음을 기록.",
+   "baseline_run_id": "20261113T022657108253Z",
+   "before": {
+    "version": 1,
+    "thresholds": {
+     "max_dev_drop_pp": 5.0,
+     "min_macro_f1": 0.8,
+     "min_citation_precision": 0.95,
+     "max_as_of_violations": 0
+    }
+   },
+   "after": {
+    "version": 2,
+    "thresholds": {
+     "min_gold_macro_f1": 0.7,
+     "min_gold_decided_precision": 0.95,
+     "min_gold_extraction_recall_decided": 0.85,
+     "min_metamorphic_pass_rate": 0.9,
+     "min_metamorphic_type_pass_rate": 0.7,
+     "min_citation_validity": 0.95,
+     "max_as_of_violations": 0,
+     "max_gold_dev_drop_pp": 10.0
+    }
+   }
+  }
+ ]
 }
