@@ -1,7 +1,8 @@
 """verify(기사, 기준일) → 판정 목록.
 
 흐름: 주장 추출(LLM) → 기업 식별 → 후보 공시 조회(결정론: 기업·기간·기준일)
-     → 서술 필드 판정(LLM, 근거 span 필수) → 기사 상대방과 같은 상대방 공시로 좁힘
+     → 서술 필드 판정(LLM, 근거 span 필수) → 실명 상대방 불일치(기사 금액으로 대응 공시가 하나일 때)
+     → 기사 상대방과 같은 상대방 공시로 좁힘
      → 정정 연결(재검색 1회) → 숫자 필드 판정(결정론 동치 규칙) → 사후 정정 플래그.
 
 전망·추정, 여러 계약·기간 누적·합계 주장은 판정하지 않는다(판단불가).
@@ -53,7 +54,7 @@ def verify(article: Article | dict, as_of: str | date, *, store: Optional[DartSt
     llm = llm or LLM.from_env()
 
     known = store.company(stock_code=article.stock_code) if article.stock_code else None
-    company_name, claims = extract_claims(article, llm, subject=known.corp_name if known else None)
+    company_name, claims = extract_claims(article, llm, subject=known.subject if known else None)
     company = known if article.stock_code else store.company(name=company_name)
     if company is None:
         who = article.stock_code or company_name or "?"
@@ -64,7 +65,9 @@ def verify(article: Article | dict, as_of: str | date, *, store: Optional[DartSt
     ctx = Context(as_of=as_of, company_name=company.corp_name, filings=filings, all_filings=filings)
     facts = [c for c in claims if c.kind == "사실"]
     ctx.narrative = judge_narrative(article, [c for c in facts if c.field in NARRATIVE_FIELDS], filings, llm)
-    narrow_to_counterparty(ctx, [c for c in facts if c.field == "계약상대방"])
+    counterparty_claims = [c for c in facts if c.field == "계약상대방"]
+    mismatch_on_pinned_filing(ctx, counterparty_claims, pinned_contract(facts, filings))
+    narrow_to_counterparty(ctx, counterparty_claims)
     verdicts = [_not_a_fact(c) if c.kind != "사실" else JUDGES.get(c.field, _unsupported)(c, ctx)
                 for c in claims]
     focus_narrative_evidence(verdicts, ctx)
@@ -87,6 +90,52 @@ def focus_narrative_evidence(verdicts: list[Verdict], ctx: Context) -> None:
         v.evidence = ev
 
 
+def pinned_contract(facts: list[Claim], filings: list[Filing]) -> list[Filing]:
+    """기사 금액(사실 주장)이 가리키는 공시가 계약 하나로 정해지면 그 계약의 공시들, 아니면 빈 목록.
+    금액이 맞는 가설(단독·정정·같은 날 합산)의 근거 공시를 모두 모아 같은 계약 열쇠를 공유할 때만 하나로 본다."""
+    hyps = amount_hypotheses(filings)
+    hit: set[str] = set()
+    for c in facts:
+        amt = parse_amount(c.span) if c.field == "계약금액" else None
+        if amt is not None:
+            hit |= {e.rcept_no for h in hyps if amt.matches(h.value) for e in h.evidence}
+    pinned = [f for f in filings if f.rcept_no in hit]
+    if not pinned or not set.intersection(*(f.contract_keys for f in pinned)):
+        return []
+    return pinned
+
+
+def mismatch_on_pinned_filing(ctx: Context, counterparty_claims: list[Claim], pinned: list[Filing]) -> None:
+    """가이드 v2.1 §3 계약상대방 실명 ↔ 실명: 기사 금액으로 대응 공시가 하나로 정해지고, 서술 판정기가 그 계약의
+    상대방이 다르다고 본 주장(라벨 불일치, 그 공시를 '분명히 다른 회사'로 넣음)은 불일치. 근거 = 그 공시 계약상대방
+    (공시 필드 값 전체라 근거 span 검사와 같은 조건을 만족한다). 판정기가 기사 상대방을 다른 계약의 상대방으로 본
+    경우(판단불가)는 그대로 둔다. 익명 공시는 판정기가 다른 회사로 넣지 않으므로 여기에 걸리지 않는다."""
+    pinned_nos = {f.rcept_no for f in pinned}
+    for c in counterparty_claims:
+        v = ctx.narrative.verdicts.get(c.id)
+        if v is not None and v.label in ("일치", "정정 후 일치"):
+            continue
+        others = ctx.narrative.other_by_claim.get(c.id, set())
+        said_differs = ctx.narrative.raw_label.get(c.id) == "불일치"
+        cited = [f for f in sorted(pinned, key=lambda f: f.status != "체결")
+                 if said_differs and f.rcept_no in others and f.counterparty]
+        if not cited:
+            if v is not None and v.label == "불일치" and {e.rcept_no for e in v.evidence} & others - pinned_nos:
+                # 판정기가 실명 다른 회사 공시로 바로 불일치를 냈지만 기사 금액이 그 공시를 가리키지 않는다
+                ctx.narrative.verdicts[c.id] = Verdict(
+                    claim=c, label="판단불가", evidence=[],
+                    reason="기사 상대방과 같은 회사의 공시가 없고, 기사 금액으로 대응 공시를 하나로 정할 수 없음")
+            continue
+        f = cited[0]
+        name = " ".join(f.counterparty.split())
+        ctx.narrative.verdicts[c.id] = Verdict(
+            claim=c, label="불일치",
+            evidence=[Evidence(rcept_no=f.rcept_no, field="계약상대방", value=name, rcept_dt=f.rcept_dt.isoformat(),
+                               note="기사 금액으로 정해진 대응 공시")],
+            reason=f"기사 금액으로 대응 공시가 {f.rcept_no} 하나로 정해지는데 공시 계약상대방 '{name}'은(는) "
+                   f"기사 상대방 '{c.span}'과(와) 다른 회사")
+
+
 def narrow_to_counterparty(ctx: Context, counterparty_claims: list[Claim]) -> None:
     """기사가 상대방을 밝히면 숫자 필드는 같은 상대방 공시로만 판정한다.
     같은 3일 안에 다른 상대방과 맺은 계약 공시가 엉뚱하게 짝지어지는 일을 막는다.
@@ -96,10 +145,13 @@ def narrow_to_counterparty(ctx: Context, counterparty_claims: list[Claim]) -> No
         return
     matched = {e.rcept_no for c in counterparty_claims
                if (v := ctx.narrative.verdicts.get(c.id)) and v.label == "일치" for e in v.evidence}
+    # 상대방 불일치로 판정한 대응 공시는 기사가 말하는 계약이라 숫자 판정에 남긴다
+    pinned = {e.rcept_no for c in counterparty_claims
+              if (v := ctx.narrative.verdicts.get(c.id)) and v.label == "불일치" for e in v.evidence}
     if matched:
         ctx.filings = [f for f in ctx.filings if f.rcept_no in matched]
     else:
-        ctx.filings = [f for f in ctx.filings if f.rcept_no not in ctx.narrative.other_counterparty]
+        ctx.filings = [f for f in ctx.filings if f.rcept_no not in ctx.narrative.other_counterparty - pinned]
     if not ctx.filings:
         named = ", ".join(f"'{c.span}'" for c in counterparty_claims)
         others = ", ".join(dict.fromkeys(" ".join((f.counterparty or "?").split()) for f in ctx.all_filings))

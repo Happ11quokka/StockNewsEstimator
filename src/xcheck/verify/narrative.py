@@ -90,6 +90,8 @@ def _field_value(f: Filing, field: str) -> str:
 class NarrativeResult:
     verdicts: dict[str, Verdict] = field(default_factory=dict)  # 주장 ID → 판정
     other_counterparty: set[str] = field(default_factory=set)  # 상대방이 기사와 분명히 다른 공시
+    other_by_claim: dict[str, set[str]] = field(default_factory=dict)  # 상대방 주장 ID → 분명히 다른 회사 공시
+    raw_label: dict[str, str] = field(default_factory=dict)  # 주장 ID → 근거 span 검사 전 판정기 라벨
 
 
 def judge_narrative(article: Article, claims: list[Claim], filings: list[Filing], llm: LLM) -> NarrativeResult:
@@ -111,8 +113,11 @@ def judge_narrative(article: Article, claims: list[Claim], filings: list[Filing]
         if claim is None or claim.id in result.verdicts:
             continue
         result.verdicts[claim.id] = _checked(claim, j, by_no)
+        result.raw_label[claim.id] = j["label"]
         if claim.field == "계약상대방":
-            result.other_counterparty |= {n for n in j["other_rcept_nos"] if n in by_no}
+            others = {n for n in j["other_rcept_nos"] if n in by_no}
+            result.other_by_claim[claim.id] = others
+            result.other_counterparty |= others
     return result
 
 
