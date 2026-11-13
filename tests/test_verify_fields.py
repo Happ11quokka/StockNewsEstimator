@@ -217,3 +217,58 @@ def test_narrative_verdict_without_a_span_from_the_filing_cannot_judge(dart_db):
         assert v.label == "판단불가"
         assert v.evidence == []
         assert "근거 span" in v.reason
+
+
+# ---------- 라벨 가이드 v2: 익명 상대방, 공시에 없는 세부 사양 ----------
+# 2023-08-31 정정 공시 하나: 계약상대 "글로벌 제약사의 스위스 소재 자회사", 계약명 "의약품 위탁생산계약"(익명 공시).
+SWISS_ANONYMOUS = "20230831800001"
+
+
+class GivenClaims(LLM):
+    """주장 추출은 정해 둔 주장을 돌려주고, 서술 판정만 녹화된 실제 LLM 응답을 쓴다(서술 판정 프롬프트만 보려고)."""
+
+    def __init__(self, claims: list[tuple[str, str]], **kw):
+        super().__init__(**kw)
+        self.claims = claims
+
+    def json(self, **kw):
+        if kw["purpose"] == "extract_claims":
+            return {"company": "삼성바이오로직스",
+                    "claims": [{"field": f, "span": s, "kind": "사실"} for f, s in self.claims]}
+        return super().json(**kw)
+
+
+def narrative_verdict(text: str, field: str, span: str):
+    llm = GivenClaims([(field, span)], **vars(LLM.from_env()))
+    article = Article(id="v2-narrative", stock_code="207940", title="삼성바이오로직스 위탁생산 계약 금액 증액", text=text)
+    return claim_verdict(verify(article, "2023-08-31", llm=llm), field, span)
+
+
+@pytest.mark.parametrize("text, span, label", [
+    # 기사도 같은 수준의 익명 표기이고 지역·업종이 맞으면 일치
+    ("삼성바이오로직스가 스위스 소재 글로벌 제약사와 맺은 의약품 위탁생산 계약 금액을 늘렸다고 31일 공시했다.",
+     "스위스 소재 글로벌 제약사", "일치"),
+    # 지역(국가)이 명백히 다르면 불일치
+    ("삼성바이오로직스가 미국 소재 글로벌 제약사와 맺은 의약품 위탁생산 계약 금액을 늘렸다고 31일 공시했다.",
+     "미국 소재 글로벌 제약사", "불일치"),
+    # 기사가 실명을 쓰면 익명 공시로 확인할 수 없어 판단불가(지역이 맞아도)
+    ("삼성바이오로직스가 스위스 제약사 노바티스와 맺은 의약품 위탁생산 계약 금액을 늘렸다고 31일 공시했다.",
+     "노바티스", "판단불가"),
+])
+def test_anonymous_counterparty_matches_same_level_description_and_cannot_confirm_a_real_name(
+        dart_db_2023h2, text, span, label):
+    v = narrative_verdict(text, "계약상대방", span)
+
+    assert v.label == label
+    if label != "판단불가":
+        assert [e.rcept_no for e in v.evidence] == [SWISS_ANONYMOUS]
+
+
+@pytest.mark.parametrize("span, label", [
+    ("의약품 위탁생산", "일치"),  # 공시에 있는 대상(품목)만 비교
+    ("항체-약물 접합체(ADC) 위탁생산", "판단불가"),  # 공시 계약명에 없는 세부 사양
+])
+def test_contract_detail_not_in_the_filing_cannot_be_judged_only_the_object_is_compared(dart_db_2023h2, span, label):
+    text = f"삼성바이오로직스가 스위스 소재 글로벌 제약사와 맺은 {span} 계약 금액을 늘렸다고 31일 공시했다."
+
+    assert narrative_verdict(text, "계약 내용", span).label == label
