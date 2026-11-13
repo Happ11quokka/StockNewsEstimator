@@ -346,6 +346,37 @@ def test_cost_per_article_comes_from_the_llm_log_and_reruns_from_cache_spend_not
     assert first["latency_s"]["mean"] >= 0 and first["latency_s"]["p95"] >= first["latency_s"]["p50"]
 
 
+class NoisyNeighbourEngine(CallingEngine):
+    """기사마다 자기 추출 호출 1번 + 같은 LLM 로그에 쓰는 다른 프로세스(예: 동시에 돈 judge 라벨링)의 opus 호출 3번."""
+
+    def __init__(self, preds, neighbour):
+        super().__init__(preds)
+        self.neighbour = neighbour
+
+    def __call__(self, article, as_of, *, llm, **kw):
+        for i in range(3):
+            self.neighbour.json(role="judge", system="j", user=f"{article.id}-{i}", schema={}, purpose="judge")
+        return super().__call__(article, as_of, llm=llm, **kw)
+
+
+def test_cost_counts_only_this_runs_calls_when_another_process_writes_the_same_llm_log(frozen, tmp_path):
+    from xcheck.llm import LLM
+
+    write_labels(frozen, {})
+    log = tmp_path / "llm.jsonl"
+    llm = LLM(cache_dir=tmp_path / "cache", log_path=log, _client=FakeAnthropic())
+    judge = LLM(cache_dir=tmp_path / "judge_cache", log_path=log, _client=FakeAnthropic())
+
+    m = run(frozen, NoisyNeighbourEngine({}, judge), llm=llm)["metrics"]
+
+    # 이 실행의 호출은 기사 2건 × sonnet 추출 1번뿐 → 0.003 달러/기사. 이웃의 opus 6번은 빠져야 한다.
+    assert len(log.read_text(encoding="utf-8").splitlines()) == 8
+    assert m["cost"]["llm_calls"] == 2
+    assert m["cost"]["per_article_usd_spent"] == pytest.approx(0.003)
+    assert m["cost"]["per_article_usd_nominal"] == pytest.approx(0.003)
+    assert (m["cost"]["input_tokens"], m["cost"]["output_tokens"]) == (2000, 200)
+
+
 # ---------- 실험 로그 형식 ----------
 
 def test_log_line_records_config_metrics_and_commit_without_article_text(frozen):

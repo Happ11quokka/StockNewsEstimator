@@ -129,9 +129,10 @@ def _preflight(split, *, dart_db, news_db, manifest_path, few_shot_events, guard
     return events, few_shot, manifest_sha, ticket
 
 
-def _llm_usage(log_path: Optional[Path], start: int) -> dict:
-    """LLM 로그에서 start 바이트 이후 줄을 합친다. nominal = 캐시 적중도 토큰 단가로 친 비용(재실행해도 같은 값),
-    spent = 이번에 실제로 낸 비용."""
+def _llm_usage(log_path: Optional[Path], start: int, tag: Optional[str] = None) -> dict:
+    """LLM 로그에서 start 바이트 이후, 이 실행의 tag 가 붙은 줄만 합친다(같은 로그에 동시에 쓰는 다른 프로세스 —
+    예: judge 라벨링 — 의 호출은 뺀다). tag 를 못 붙이는 어댑터(tag 속성 없음)면 start 이후 줄 전부.
+    nominal = 캐시 적중도 토큰 단가로 친 비용(재실행해도 같은 값), spent = 이번에 실제로 낸 비용."""
     from xcheck.llm import cost_usd
 
     tot = {"llm_calls": 0, "cached": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd_nominal": 0.0,
@@ -142,6 +143,8 @@ def _llm_usage(log_path: Optional[Path], start: int) -> dict:
         f.seek(start)
         for line in f:
             rec = json.loads(line)
+            if tag and rec.get("tag") != tag:
+                continue
             tot["llm_calls"] += 1
             tot["cached"] += bool(rec.get("cached"))
             tot["input_tokens"] += rec.get("input_tokens", 0) or 0
@@ -201,20 +204,31 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
     latencies: list[float] = []
     start = _size(log)
     rows = []
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    # 이 실행의 LLM 호출에 꼬리표를 달아, 같은 로그에 동시에 쓰는 다른 프로세스의 호출과 구분한다
+    tag = f"eval:{run_id}" if hasattr(llm, "tag") else None
+    prev_tag = getattr(llm, "tag", None)
+    if tag:
+        llm.tag = tag
     if hasattr(ticket, "start"):
         ticket.start()
-    for it in items:
-        t0 = time.monotonic()
-        preds = verify(it.article, date.fromisoformat(it.as_of), store=store, llm=llm)
-        latencies.append(time.monotonic() - t0)
-        got = match_claims(it.article.id, it.article.full_text, it.label.verdicts, preds)
-        checks = [cite.check_pair(p, it.as_of, lookup) for p in got]
-        cited += checks
-        pairs += got
-        rows += [{"event_id": it.event.event_id, "sector": it.event.sector, "as_of": it.as_of, "rule": p.rule,
-                  "gold": p.gold.model_dump() if p.gold else None, "pred": p.pred.model_dump() if p.pred else None,
-                  "citations": c} for p, c in zip(got, checks)]
-    usage = _llm_usage(log, start)
+    try:
+        for it in items:
+            t0 = time.monotonic()
+            preds = verify(it.article, date.fromisoformat(it.as_of), store=store, llm=llm)
+            latencies.append(time.monotonic() - t0)
+            got = match_claims(it.article.id, it.article.full_text, it.label.verdicts, preds)
+            checks = [cite.check_pair(p, it.as_of, lookup) for p in got]
+            cited += checks
+            pairs += got
+            rows += [{"event_id": it.event.event_id, "sector": it.event.sector, "as_of": it.as_of,
+                      "rule": p.rule, "gold": p.gold.model_dump() if p.gold else None,
+                      "pred": p.pred.model_dump() if p.pred else None, "citations": c}
+                     for p, c in zip(got, checks)]
+    finally:
+        if tag:
+            llm.tag = prev_tag
+    usage = _llm_usage(log, start, tag)
 
     citations = cite.summarize(cited)
     n = len(items)
@@ -230,7 +244,6 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
         "latency_s": {"mean": sum(latencies) / n if n else 0.0, "p50": _pct(latencies, 0.5),
                       "p95": _pct(latencies, 0.95), "total": sum(latencies)},
     }
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     from xcheck.llm import models
     label_file = labels_dir / f"{split}.run{label_run}.jsonl"
     cfg = {"models": models(), "label_file": {"run": label_run, "sha256": _sha256(label_file)},

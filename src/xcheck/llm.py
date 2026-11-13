@@ -88,6 +88,7 @@ class LLM:
     log_path: Path
     offline: bool = False
     _client: Any = field(default=None, repr=False)
+    tag: str | None = None  # 있으면 로그 줄마다 기록(같은 로그에 여러 프로세스가 쓸 때 호출 주인 구분, run_eval 이 씀)
 
     @classmethod
     def from_env(cls) -> "LLM":
@@ -167,6 +168,7 @@ class LLM:
             "model": model, "key": key[:16], "cached": cached, "latency_s": latency_s, **usage,
             "cost_usd": 0.0 if cached else cost_usd(model, usage, batch=batch),
             **({"batch": True, **extra} if batch else {}),
+            **({"tag": self.tag} if self.tag else {}),
         }
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False) + "\n")
