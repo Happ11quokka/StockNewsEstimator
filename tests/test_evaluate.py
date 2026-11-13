@@ -377,6 +377,38 @@ def test_cost_counts_only_this_runs_calls_when_another_process_writes_the_same_l
     assert (m["cost"]["input_tokens"], m["cost"]["output_tokens"]) == (2000, 200)
 
 
+class SlowFirstEngine(FakeEngine):
+    """첫 기사를 늦게 끝내는 가짜 엔진: 동시에 돌리면 끝나는 순서가 기사 순서와 달라진다."""
+
+    def __call__(self, article, as_of, **kw):
+        import time
+        if article.id == A:
+            time.sleep(0.05)
+        return super().__call__(article, as_of, **kw)
+
+
+def test_parallel_workers_give_the_same_metrics_and_pair_order_as_a_sequential_run(frozen, tmp_path):
+    from xcheck.llm import LLM
+
+    gold = {A: [verdict(claim(A, "계약금액", "1조2000억원", 1), "정정 후 일치")],
+            B: [verdict(claim(B, "계약금액", "1조5000억원", 1), "불일치")]}
+    write_labels(frozen, gold)
+    pred = {A: gold[A], B: [verdict(claim(B, "계약금액", "1조5000억원", 1), "일치")]}
+    llm = LLM(cache_dir=tmp_path / "cache", log_path=tmp_path / "llm.jsonl", _client=FakeAnthropic())
+
+    seq = run(frozen, SlowFirstEngine(pred), llm=llm)
+    engine = SlowFirstEngine(pred)
+    par = run(frozen, engine, llm=llm, workers=2)
+
+    assert sorted(engine.calls) == [(A, "2023-07-04"), (B, "2023-07-04")]
+    drop = ("cost", "latency_s")
+    assert {k: v for k, v in par["metrics"].items() if k not in drop} == \
+           {k: v for k, v in seq["metrics"].items() if k not in drop}
+    pairs = [json.loads(open(r["detail_path"], encoding="utf-8").read())["pairs"] for r in (seq, par)]
+    assert pairs[0] == pairs[1]
+    assert [p["gold"]["claim"]["article_id"] for p in pairs[1]] == [A, B]
+
+
 # ---------- 실험 로그 형식 ----------
 
 def test_log_line_records_config_metrics_and_commit_without_article_text(frozen):
