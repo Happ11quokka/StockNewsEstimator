@@ -31,6 +31,7 @@ def add_parser(sub) -> None:
     p.add_argument("--out", type=Path, default=None, help="주장별 상세 파일 폴더(기본 runs/eval)")
     p.add_argument("--access-log", type=Path, default=None, help="테스트 접근 기록(기본 runs/test_access.jsonl)")
     p.add_argument("--thresholds", type=Path, default=None, help="통과 기준 설정(기본 runs/gate.json)")
+    p.add_argument("--workers", type=int, default=1, help="verify 동시 실행 수(지표는 같고 시간만 줄어든다)")
     p.set_defaults(func=run)
 
     g = sub.add_parser("gate", help="통과 기준(D11) 숫자·조정 기록·테스트 접근 횟수 보기, 기준 숫자 1회 조정")
@@ -67,7 +68,8 @@ def run(args: argparse.Namespace) -> int:
         print(json.dumps(est, ensure_ascii=False))
         return 0
     report = run_eval(args.split, note=args.note, purpose=args.purpose, log_path=args.log, out_dir=args.out,
-                      guard=access if args.split == "test" else None, thresholds_path=args.thresholds, **kw)
+                      guard=access if args.split == "test" else None, thresholds_path=args.thresholds,
+                      workers=args.workers, **kw)
     m = report["metrics"]
     c = m["citations"]
     print(f"{args.split}: macro-F1 {m['macro_f1']:.3f} · 주장 {m['claims']} · 인용 정밀도 "

@@ -22,6 +22,7 @@ from xcheck.verify.periods import length_months, parse_period
 from xcheck.verify.schema import Article, Claim, Evidence, Verdict
 
 LOOKBACK_DAYS = 3  # 기사는 공시일부터 3일 안에 나온다고 본다(사건 구성 규칙과 같음)
+OTHER_CONTRACT_RATIO = 2.0  # 기사 금액이 모든 공시 값과 이 배수보다 더 다르면 다른 계약 금액으로 보고 판단불가
 MAX_SAME_DAY_SUM = 5  # 같은 날 공시 합산 조합을 만들 최대 공시 수
 
 
@@ -51,9 +52,9 @@ def verify(article: Article | dict, as_of: str | date, *, store: Optional[DartSt
     store = store or DartStore.from_env()
     llm = llm or LLM.from_env()
 
-    company_name, claims = extract_claims(article, llm)
-    company = store.company(stock_code=article.stock_code) if article.stock_code \
-        else store.company(name=company_name)
+    known = store.company(stock_code=article.stock_code) if article.stock_code else None
+    company_name, claims = extract_claims(article, llm, subject=known.corp_name if known else None)
+    company = known if article.stock_code else store.company(name=company_name)
     if company is None:
         who = article.stock_code or company_name or "?"
         return [_unknown(c, f"기업을 식별할 수 없음({who}): 대상 70개사 밖이거나 이름이 모호함") for c in claims]
@@ -66,7 +67,24 @@ def verify(article: Article | dict, as_of: str | date, *, store: Optional[DartSt
     narrow_to_counterparty(ctx, [c for c in facts if c.field == "계약상대방"])
     verdicts = [_not_a_fact(c) if c.kind != "사실" else JUDGES.get(c.field, _unsupported)(c, ctx)
                 for c in claims]
+    focus_narrative_evidence(verdicts, ctx)
     return flag_later_corrections(verdicts, ctx, store.corrections_after(company.corp_code, as_of))
+
+
+def focus_narrative_evidence(verdicts: list[Verdict], ctx: Context) -> None:
+    """서술 판정이 같은 상대방 공시를 여럿 인용하면 기사가 말하는 공시로 좁힌다.
+    1) 같은 기사 숫자 주장이 맞은(일치·정정 후 일치) 공시와 겹치면 그 공시만,
+    2) 일치 판정에 체결 공시가 있으면 체결 공시만(같은 상대방의 다른 계약 정정은 뺀다)."""
+    status = {f.rcept_no: f.status for f in ctx.all_filings}
+    matched = {e.rcept_no for v in verdicts if v.claim.field not in NARRATIVE_FIELDS
+               and v.label in ("일치", "정정 후 일치") for e in v.evidence}
+    for v in verdicts:
+        if v.claim.field not in NARRATIVE_FIELDS or len(v.evidence) < 2:
+            continue
+        ev = [e for e in v.evidence if e.rcept_no in matched] or v.evidence
+        if v.label == "일치":
+            ev = [e for e in ev if status.get(e.rcept_no) == "체결"] or ev
+        v.evidence = ev
 
 
 def narrow_to_counterparty(ctx: Context, counterparty_claims: list[Claim]) -> None:
@@ -115,6 +133,11 @@ def judge_amount(claim: Claim, ctx: Context) -> Verdict:
             return Verdict(claim=claim, label=h.label, evidence=h.evidence,
                            reason=f"{h.how}, 기사 '{claim.span}'({rng}) 범위 안")
     best = min(hyps, key=lambda h: abs(h.value - float(amt.krw)))
+    ratio = float(amt.krw) / best.value if best.value else float("inf")
+    if not 1 / OTHER_CONTRACT_RATIO <= ratio <= OTHER_CONTRACT_RATIO:
+        return _unknown(claim, f"기사 '{claim.span}'이(가) 가장 가까운 공시 값({best.how})과도 "
+                               f"{OTHER_CONTRACT_RATIO:g}배 넘게 달라 같은 계약의 금액으로 보기 어려움"
+                               f"(다른 계약·합계 금액일 가능성)")
     return Verdict(claim=claim, label="불일치", evidence=best.evidence,
                    reason=f"가장 가까운 공시 값은 {best.how}, 기사 '{claim.span}'({rng}) 범위 밖")
 
@@ -135,6 +158,10 @@ def amount_hypotheses(filings: list[Filing]) -> list[Hypothesis]:
                                    f"정정 후 계약금액 {fmt_krw(last.amount_krw)}"))
     for c in corrections:
         hyps.append(Hypothesis(c.amount_krw, "정정 후 일치", [_ev(c)], f"정정 후 계약금액 {fmt_krw(c.amount_krw)}"))
+        if c.amount_before and not any(_corrects(c, f) for f in signed):
+            # 원공시는 기간 밖이고 정정 공시만 보일 때: 정정 전 금액 = 원공시 값
+            hyps.append(Hypothesis(c.amount_before, "일치", [_ev(c)],
+                                   f"정정 공시의 정정 전 계약금액(원공시 값) {fmt_krw(c.amount_before)}"))
         if c.amount_delta:
             hyps.append(Hypothesis(c.amount_delta, "정정 후 일치", [_ev(c)],
                                    f"정정 증감분 {fmt_krw(c.amount_delta)}"))

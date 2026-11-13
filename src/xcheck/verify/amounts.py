@@ -18,7 +18,7 @@ FOREIGN = re.compile(r"달러|USD|\$|유로|EUR|엔화|위안|JPY|CNY", re.I)
 NUM = r"\d+(?:\.\d+)?"
 
 
-FLOOR = re.compile(r"대$")
+FLOOR = re.compile(r"(대|여)$")  # '1조원대', '860억여 원'(그 값을 조금 넘는다)
 AT_LEAST = re.compile(r"(이상|넘는|넘게|넘어|돌파|초과)$")
 
 
@@ -73,11 +73,19 @@ def _small_group(s: str) -> Decimal | None:
     return total
 
 
+WON_IN_FOREIGN = re.compile(r"약?\s*([\d.,]+\s*조?[\s\d.,천백십]*억?[\s\d.,천백십]*만?\s*원)")
+NEAR = re.compile(r"(에)?\s*(육박|달하|이르)\S*$")  # '2조원에 육박하는' → 반올림 표기로 본다
+
+
 def parse_amount(text: str) -> Amount | None:
-    """원화 금액 표기를 해석한다. 외화나 해석 불가면 None."""
+    """원화 금액 표기를 해석한다. 외화만 있거나 해석 불가면 None.
+    외화와 원화 환산이 같이 있으면('6억9000만달러(약 9227억원)') 원화 쪽만 읽는다."""
     if FOREIGN.search(text):
-        return None
-    s = re.sub(r"[\s,]|약|규모|가량|정도|원$", "", text.strip())
+        won = [m.group(1) for m in WON_IN_FOREIGN.finditer(FOREIGN.split(text)[-1])
+               if re.search(r"[조억]", m.group(1))]
+        return parse_amount(won[-1]) if won else None
+    s = NEAR.sub("", text.strip())
+    s = re.sub(r"[\s,]|약|규모|가량|정도|원$", "", s)
     mode = "round"
     for pattern, m in ((AT_LEAST, "at_least"), (FLOOR, "floor")):
         if pattern.search(s):

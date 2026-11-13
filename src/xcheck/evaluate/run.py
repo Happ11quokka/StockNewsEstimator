@@ -134,9 +134,10 @@ def _preflight(split, *, dart_db, news_db, manifest_path, few_shot_events, guard
     return events, few_shot, manifest_sha, ticket
 
 
-def _llm_usage(log_path: Optional[Path], start: int) -> dict:
-    """LLM 로그에서 start 바이트 이후 줄을 합친다. nominal = 캐시 적중도 토큰 단가로 친 비용(재실행해도 같은 값),
-    spent = 이번에 실제로 낸 비용."""
+def _llm_usage(log_path: Optional[Path], start: int, tag: Optional[str] = None) -> dict:
+    """LLM 로그에서 start 바이트 이후, 이 실행의 tag 가 붙은 줄만 합친다(같은 로그에 동시에 쓰는 다른 프로세스 —
+    예: judge 라벨링 — 의 호출은 뺀다). tag 를 못 붙이는 어댑터(tag 속성 없음)면 start 이후 줄 전부.
+    nominal = 캐시 적중도 토큰 단가로 친 비용(재실행해도 같은 값), spent = 이번에 실제로 낸 비용."""
     from xcheck.llm import cost_usd
 
     tot = {"llm_calls": 0, "cached": 0, "input_tokens": 0, "output_tokens": 0, "cost_usd_nominal": 0.0,
@@ -147,6 +148,8 @@ def _llm_usage(log_path: Optional[Path], start: int) -> dict:
         f.seek(start)
         for line in f:
             rec = json.loads(line)
+            if tag and rec.get("tag") != tag:
+                continue
             tot["llm_calls"] += 1
             tot["cached"] += bool(rec.get("cached"))
             tot["input_tokens"] += rec.get("input_tokens", 0) or 0
@@ -173,7 +176,7 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
              labels_dir: Optional[Path] = None, label_run: int = 1, verify: Optional[Callable] = None,
              llm=None, few_shot_events: Optional[Iterable[str] | dict] = None, guard: Optional[Guard] = None,
              purpose: str = "", note: str = "", log_path: Optional[Path] = None,
-             out_dir: Optional[Path] = None, thresholds_path: Optional[Path] = None) -> dict:
+             out_dir: Optional[Path] = None, thresholds_path: Optional[Path] = None, workers: int = 1) -> dict:
     """분할 하나를 평가하고 보고서를 돌려준다. 실험 로그에 한 줄, out_dir 에 주장별 상세 파일을 쓴다.
 
     실행 전 검사에서 하나라도 걸리면 verify 를 한 번도 부르지 않고 EvalRefused(ManifestError) 를 낸다.
@@ -183,6 +186,8 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
       done(report) 가 있으면 끝까지 갔을 때 부른다(접근 1회 소모 시점 = start).
     - verify(article, as_of, store=, llm=): 기본은 xcheck.verify.verify.
     - thresholds_path: 통과 기준 설정(기본 runs/gate.json). 보고서 gate 에 기준별 통과/실패와 값(xcheck.evaluate.gate).
+    - workers: verify 를 동시에 부를 스레드 수(LLM 대기 시간을 겹친다). 결과·상세 파일 순서는 기사 순서 그대로라
+      지표는 순차 실행과 같다. 지연(latency_s)은 기사별 verify 벽시계 시간이라 동시 실행이면 길어질 수 있다.
     """
     events, few_shot, manifest_sha, ticket = _preflight(split, dart_db=dart_db, news_db=news_db,
                                                 manifest_path=manifest_path, few_shot_events=few_shot_events,
@@ -206,20 +211,41 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
     latencies: list[float] = []
     start = _size(log)
     rows = []
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    # 이 실행의 LLM 호출에 꼬리표를 달아, 같은 로그에 동시에 쓰는 다른 프로세스의 호출과 구분한다
+    tag = f"eval:{run_id}" if hasattr(llm, "tag") else None
+    prev_tag = getattr(llm, "tag", None)
+    if tag:
+        llm.tag = tag
     if hasattr(ticket, "start"):
         ticket.start()
-    for it in items:
+
+    def timed(it):
         t0 = time.monotonic()
         preds = verify(it.article, date.fromisoformat(it.as_of), store=store, llm=llm)
-        latencies.append(time.monotonic() - t0)
-        got = match_claims(it.article.id, it.article.full_text, it.label.verdicts, preds)
-        checks = [cite.check_pair(p, it.as_of, lookup) for p in got]
-        cited += checks
-        pairs += got
-        rows += [{"event_id": it.event.event_id, "sector": it.event.sector, "as_of": it.as_of, "rule": p.rule,
-                  "gold": p.gold.model_dump() if p.gold else None, "pred": p.pred.model_dump() if p.pred else None,
-                  "citations": c} for p, c in zip(got, checks)]
-    usage = _llm_usage(log, start)
+        return preds, time.monotonic() - t0
+
+    try:
+        if workers > 1:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(timed, items))  # 기사 순서 그대로
+        else:
+            results = [timed(it) for it in items]
+        for it, (preds, latency) in zip(items, results):
+            latencies.append(latency)
+            got = match_claims(it.article.id, it.article.full_text, it.label.verdicts, preds)
+            checks = [cite.check_pair(p, it.as_of, lookup) for p in got]
+            cited += checks
+            pairs += got
+            rows += [{"event_id": it.event.event_id, "sector": it.event.sector, "as_of": it.as_of,
+                      "rule": p.rule, "gold": p.gold.model_dump() if p.gold else None,
+                      "pred": p.pred.model_dump() if p.pred else None, "citations": c}
+                     for p, c in zip(got, checks)]
+    finally:
+        if tag:
+            llm.tag = prev_tag
+    usage = _llm_usage(log, start, tag)
 
     citations = cite.summarize(cited)
     n = len(items)
@@ -235,7 +261,6 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
         "latency_s": {"mean": sum(latencies) / n if n else 0.0, "p50": _pct(latencies, 0.5),
                       "p95": _pct(latencies, 0.95), "total": sum(latencies)},
     }
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     from xcheck.llm import models
     label_file = labels_dir / f"{split}.run{label_run}.jsonl"
     cfg = {"models": models(), "label_file": {"run": label_run, "sha256": _sha256(label_file)},
