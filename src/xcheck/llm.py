@@ -3,7 +3,9 @@
 - 응답 캐시: 요청 본문(모델·시스템·입력·스키마…)의 SHA-256 을 키로 JSON 파일 하나씩 저장.
   같은 입력은 다시 돌려도 돈이 들지 않고, 테스트는 이 캐시를 녹화본으로 재생한다.
 - 오프라인 모드(XCHECK_LLM_OFFLINE=1): 캐시에 없으면 네트워크로 가지 않고 LLMCacheMiss.
-- 토큰·비용 로그: 호출마다 JSONL 한 줄(캐시 적중은 비용 0).
+- 토큰·비용 로그: 호출마다 JSONL 한 줄(캐시 적중은 비용 0, Batch 응답은 batch=true·50% 단가).
+- Message Batches: xcheck.llm_batch 가 prepare() 로 같은 요청 본문·키를 만들어 제출하고 store() 로 같은
+  캐시 항목에 쓴다 → 이후 동기 경로(json)는 그대로 캐시에서 재생한다.
 
 환경 변수(호출 시점에 읽음)
   XCHECK_LLM_CACHE   캐시 디렉터리 (기본 data/llm_cache)
@@ -38,6 +40,7 @@ PRICES = {
 }
 
 CACHE_WRITE_MULT = 1.25
+BATCH_DISCOUNT = 0.5  # Message Batches: 모든 토큰 사용량 50% (캐시 읽기·쓰기 포함)
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -58,12 +61,25 @@ def models() -> dict[str, str]:
     return {role: model_for(role) for role in DEFAULT_MODELS}
 
 
-def cost_usd(model: str, usage: dict[str, int]) -> float:
+def cost_usd(model: str, usage: dict[str, int], *, batch: bool = False) -> float:
+    """batch=True 면 Message Batches 단가(모든 토큰 BATCH_DISCOUNT 배, 캐시 읽기·쓰기 포함)."""
     p_in, p_out, p_cache = PRICES.get(model, (0.0, 0.0, 0.0))
-    return round((usage.get("input_tokens", 0) * p_in
-                  + usage.get("output_tokens", 0) * p_out
-                  + usage.get("cache_read_input_tokens", 0) * p_cache
-                  + usage.get("cache_creation_input_tokens", 0) * p_in * CACHE_WRITE_MULT) / 1e6, 6)
+    full = (usage.get("input_tokens", 0) * p_in
+            + usage.get("output_tokens", 0) * p_out
+            + usage.get("cache_read_input_tokens", 0) * p_cache
+            + usage.get("cache_creation_input_tokens", 0) * p_in * CACHE_WRITE_MULT) / 1e6
+    return round(full * (BATCH_DISCOUNT if batch else 1.0), 6)
+
+
+USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+
+
+def usage_of(message) -> dict[str, int]:
+    return {k: getattr(message.usage, k, 0) or 0 for k in USAGE_KEYS}
+
+
+def response_text(message) -> str:
+    return next(b.text for b in message.content if b.type == "text")
 
 
 @dataclass
@@ -81,9 +97,9 @@ class LLM:
             offline=os.environ.get("XCHECK_LLM_OFFLINE") == "1",
         )
 
-    def json(self, *, role: str, system: str, user: str, schema: dict, purpose: str,
-             max_tokens: int = 4096, effort: str = "low", cache_system: bool = False) -> dict:
-        """구조화 출력(JSON 스키마) 한 번 호출. 캐시 적중이면 저장된 결과를 돌려준다.
+    def prepare(self, *, role: str, system: str, user: str, schema: dict, max_tokens: int = 4096,
+                effort: str = "low", cache_system: bool = False) -> tuple[str, dict]:
+        """요청 본문과 캐시 키. 동기 호출(json)과 Message Batches(xcheck.llm_batch)가 같은 키를 쓴다.
 
         cache_system=True 면 시스템 프롬프트 끝에 프롬프트 캐시 경계를 둔다(같은 가이드로 대량 호출할 때).
         """
@@ -96,10 +112,32 @@ class LLM:
             "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": schema}},
         }
         key = hashlib.sha256(json.dumps(request, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        return key, request
+
+    def cached(self, key: str) -> bool:
+        return (self.cache_dir / f"{key}.json").exists()
+
+    def store(self, key: str, *, purpose: str, request: dict, served_by: str, usage: dict, output: dict,
+              latency_s: float = 0.0, batch_id: str | None = None, run: int | None = None) -> None:
+        """새 응답을 캐시에 쓰고 비용 로그를 남긴다. batch_id 가 있으면 Batch 단가(BATCH_DISCOUNT)로 센다."""
+        rec = {"purpose": purpose, "request": request, "served_by": served_by, "usage": usage, "output": output}
+        if batch_id:
+            rec["batch_id"] = batch_id
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        (self.cache_dir / f"{key}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1),
+                                                    encoding="utf-8")
+        extra = {"batch": True, "batch_id": batch_id, "run": run} if batch_id else {}
+        self._log(purpose, served_by, key, usage, cached=False, latency_s=latency_s, **extra)
+
+    def json(self, *, role: str, system: str, user: str, schema: dict, purpose: str,
+             max_tokens: int = 4096, effort: str = "low", cache_system: bool = False) -> dict:
+        """구조화 출력(JSON 스키마) 한 번 호출. 캐시 적중이면 저장된 결과를 돌려준다."""
+        key, request = self.prepare(role=role, system=system, user=user, schema=schema, max_tokens=max_tokens,
+                                    effort=effort, cache_system=cache_system)
         path = self.cache_dir / f"{key}.json"
         if path.exists():
             rec = json.loads(path.read_text(encoding="utf-8"))
-            self._log(purpose, model, key, rec["usage"], cached=True, latency_s=0.0)
+            self._log(purpose, request["model"], key, rec["usage"], cached=True, latency_s=0.0)
             return rec["output"]
         if self.offline:
             raise LLMCacheMiss(f"녹화된 응답 없음({purpose}, {key[:12]}). XCHECK_RECORD=1 로 다시 녹화하세요.")
@@ -109,16 +147,9 @@ class LLM:
         latency = round(time.monotonic() - t0, 2)
         if resp.stop_reason == "refusal":
             raise LLMRefusal(f"{purpose}: {resp.stop_details}")
-        text = next(b.text for b in resp.content if b.type == "text")
-        output = json.loads(text)
-        usage = {k: getattr(resp.usage, k, 0) or 0 for k in
-                 ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")}
-        self.cache_dir.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({
-            "purpose": purpose, "request": request, "served_by": resp.model,
-            "usage": usage, "output": output,
-        }, ensure_ascii=False, indent=1), encoding="utf-8")
-        self._log(purpose, resp.model, key, usage, cached=False, latency_s=latency)
+        output = json.loads(response_text(resp))
+        self.store(key, purpose=purpose, request=request, served_by=resp.model, usage=usage_of(resp),
+                   output=output, latency_s=latency)
         return output
 
     @property
@@ -128,12 +159,14 @@ class LLM:
             self._client = anthropic.Anthropic()
         return self._client
 
-    def _log(self, purpose: str, model: str, key: str, usage: dict, *, cached: bool, latency_s: float) -> None:
+    def _log(self, purpose: str, model: str, key: str, usage: dict, *, cached: bool, latency_s: float,
+             batch: bool = False, **extra) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         line = {
             "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "purpose": purpose,
             "model": model, "key": key[:16], "cached": cached, "latency_s": latency_s, **usage,
-            "cost_usd": 0.0 if cached else cost_usd(model, usage),
+            "cost_usd": 0.0 if cached else cost_usd(model, usage, batch=batch),
+            **({"batch": True, **extra} if batch else {}),
         }
         with self.log_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line, ensure_ascii=False) + "\n")

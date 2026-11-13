@@ -90,6 +90,9 @@ def cmd_sample(args) -> int:
     (out / "audit.html").write_text(render_page(sample), encoding="utf-8")
     alloc = " · ".join(f"{k} {v}/{sample['population'][k]}" for k, v in sample["allocation"].items())
     print(f"표본 {sample['n']}건 (시드 {sample['seed']}, 라벨별 표본/전체: {alloc})")
+    ex = sample["excluded"]
+    print(f"모집단 제외(코드가 판단불가로 고정): {ex['forced_unknown']}건 "
+          f"({' · '.join(f'{k} {v}' for k, v in ex['by_kind'].items())})")
     print(f"공시 필드: {mode}")
     print(f"검수: uv run xcheck audit serve   (또는 파일로 열기: {out / 'audit.html'})")
     return 0

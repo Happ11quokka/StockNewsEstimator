@@ -1,4 +1,4 @@
-"""라벨별 층화 표본. 검수 단위는 judge 가 낸 주장(판정) 하나다."""
+"""라벨별 층화 표본. 검수 단위는 judge 가 낸 주장(판정) 하나다(코드가 판단불가로 고정한 주장 제외)."""
 from __future__ import annotations
 
 import random
@@ -7,6 +7,8 @@ from collections import Counter
 LABELS = ("일치", "불일치", "정정 후 일치", "판단불가")
 SEED = 20240701
 N = 50
+# judge(05)·엔진(04)이 kind 가 사실이 아니면 라벨을 판단불가로 고정한다 → 검수 모집단에서 뺀다(Q18)
+FORCED_UNKNOWN_KINDS = ("전망·추정", "누적·합계")
 
 
 def allocate(population: dict[str, int], n: int) -> dict[str, int]:
@@ -89,11 +91,17 @@ def attach_filings(items: list[dict], *, events=None, dart_db=None) -> None:
 def build_sample(labels, *, n: int = N, seed: int = SEED, events=None, dart_db=None) -> dict:
     """라벨 파일 내용(LabeledArticle 목록) → 층화 표본 dict(JSON 으로 저장할 모양).
 
+    코드가 판단불가로 고정한 주장(FORCED_UNKNOWN_KINDS)은 모집단에서 빼고 개수를 excluded 에 적는다.
+
     dart_db 를 주면 judge 가 본 공시 필드를 붙인다(events 가 있으면 사건 전체, 없으면 근거 공시만).
     """
     pool: dict[str, list] = {k: [] for k in LABELS}
+    excluded = Counter()
     for la in labels:
         for v in la.verdicts:
+            if v.claim.kind in FORCED_UNKNOWN_KINDS:  # 코드가 판단불가로 고정 → judge 판단이 아님(Q18)
+                excluded[v.claim.kind] += 1
+                continue
             pool.setdefault(v.label, []).append((la, v))
     population = {k: len(v) for k, v in pool.items()}
     alloc = allocate(population, n)
@@ -104,4 +112,7 @@ def build_sample(labels, *, n: int = N, seed: int = SEED, events=None, dart_db=N
         items += [_item(la, v) for la, v in rng.sample(cands, alloc[label])]
     rng.shuffle(items)  # 라벨 순서대로 보면 앞 판정에 끌려간다
     attach_filings(items, events=events, dart_db=dart_db)
-    return {"seed": seed, "n": len(items), "population": population, "allocation": alloc, "items": items}
+    return {"seed": seed, "n": len(items), "population": population, "allocation": alloc,
+            "excluded": {"forced_unknown": sum(excluded.values()),
+                         "by_kind": {k: excluded.get(k, 0) for k in FORCED_UNKNOWN_KINDS}},
+            "items": items}
