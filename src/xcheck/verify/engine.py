@@ -67,7 +67,24 @@ def verify(article: Article | dict, as_of: str | date, *, store: Optional[DartSt
     narrow_to_counterparty(ctx, [c for c in facts if c.field == "계약상대방"])
     verdicts = [_not_a_fact(c) if c.kind != "사실" else JUDGES.get(c.field, _unsupported)(c, ctx)
                 for c in claims]
+    focus_narrative_evidence(verdicts, ctx)
     return flag_later_corrections(verdicts, ctx, store.corrections_after(company.corp_code, as_of))
+
+
+def focus_narrative_evidence(verdicts: list[Verdict], ctx: Context) -> None:
+    """서술 판정이 같은 상대방 공시를 여럿 인용하면 기사가 말하는 공시로 좁힌다.
+    1) 같은 기사 숫자 주장이 맞은(일치·정정 후 일치) 공시와 겹치면 그 공시만,
+    2) 일치 판정에 체결 공시가 있으면 체결 공시만(같은 상대방의 다른 계약 정정은 뺀다)."""
+    status = {f.rcept_no: f.status for f in ctx.all_filings}
+    matched = {e.rcept_no for v in verdicts if v.claim.field not in NARRATIVE_FIELDS
+               and v.label in ("일치", "정정 후 일치") for e in v.evidence}
+    for v in verdicts:
+        if v.claim.field not in NARRATIVE_FIELDS or len(v.evidence) < 2:
+            continue
+        ev = [e for e in v.evidence if e.rcept_no in matched] or v.evidence
+        if v.label == "일치":
+            ev = [e for e in ev if status.get(e.rcept_no) == "체결"] or ev
+        v.evidence = ev
 
 
 def narrow_to_counterparty(ctx: Context, counterparty_claims: list[Claim]) -> None:

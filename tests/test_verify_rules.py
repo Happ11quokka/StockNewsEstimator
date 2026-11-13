@@ -98,3 +98,20 @@ def test_counterparty_matched_only_through_a_correction_that_revealed_it_is_matc
 
     assert v["화이자"].label == expected
     assert [e.rcept_no for e in v["화이자"].evidence] == cited
+
+
+@pytest.mark.parametrize("spans", [
+    [("계약금액", "9227억원"), ("계약상대방", "화이자")],  # 금액이 맞은 공시로 좁힌다
+    [("계약상대방", "화이자")],  # 금액 주장이 없으면 체결 공시를 정정 공시보다 먼저
+])
+def test_narrative_evidence_cites_the_filing_the_article_is_about_not_every_filing_of_that_counterparty(
+        dart_db, spans):
+    """같은 상대방 공시가 여럿이면(화이자 신규 체결 + 3월 계약 정정) 기사가 말하는 공시만 근거로 남긴다."""
+    narrative = [{"claim_id": f"a-test#c{len(spans)}", "label": "일치",
+                  "rcept_nos": [PFIZER_CORRECTION, PFIZER_NEW], "other_rcept_nos": [],
+                  "disclosure_span": "Pfizer", "reason": "같은 회사"}]
+
+    v = run("화이자와 9227억원 계약.", spans, "2023-07-04", narrative)
+
+    assert v["화이자"].label == "일치"
+    assert [e.rcept_no for e in v["화이자"].evidence] == [PFIZER_NEW]
