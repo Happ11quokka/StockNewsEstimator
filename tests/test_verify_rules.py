@@ -142,3 +142,100 @@ def test_amount_reason_states_the_combined_range_from_the_guide(dart_db):
     v = run("화이자와 9220억원 계약.", [("계약금액", "9220억원")], "2023-07-04")
 
     assert "9,215억 이상 9,230억 미만" in v["9220억원"].reason
+
+
+# ---------- 티켓 20: 기업 별칭 ----------
+
+class RecordingLLM(FakeLLM):
+    """FakeLLM + 받은 요청(user 메시지)을 목적별로 남긴다."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.users: dict[str, list[str]] = {}
+
+    def json(self, *, purpose: str, **kw) -> dict:
+        self.users.setdefault(purpose, []).append(kw.get("user", ""))
+        return super().json(purpose=purpose, **kw)
+
+
+def test_extractor_is_told_the_listed_name_when_the_company_was_renamed(dart_db):
+    """DB 상호(LIG디펜스앤에어로스페이스)와 기사 표기(LIG넥스원, 상장명)가 다르면 추출기에 둘 다 알려
+    공시 모음 기사의 '◇LIG넥스원=…' 문장도 주어 기업 문장으로 읽게 한다."""
+    llm = RecordingLLM([])
+    verify(Article(id="a-lig", stock_code="079550", title="[유가증권시장 공시] LIG넥스원 등",
+                   text="◇LIG넥스원=665억원 레이더 공급계약."), "2023-06-14", llm=llm)
+
+    [user] = llm.users["extract_claims"]
+    subject = user.split("기사:")[0]
+    assert "LIG디펜스앤에어로스페이스" in subject and "LIG넥스원" in subject
+
+
+def test_extractor_subject_is_unchanged_when_the_listed_name_is_the_same(dart_db):
+    llm = RecordingLLM([])
+    verify(article("화이자와 계약."), "2023-07-04", llm=llm)
+
+    [user] = llm.users["extract_claims"]
+    assert user.startswith("주어 기업: 삼성바이오로직스\n\n")
+
+
+# ---------- 티켓 20: 계약상대방 실명 ↔ 다른 실명 (가이드 v2.1 §3) ----------
+# 2023-07-04: 화이자 신규 9,227억(PFIZER_NEW) + 같은 날 3월 화이자 계약 정정(PFIZER_CORRECTION). 둘 다 실명 상대방.
+
+def other_company(claim_id: str, label: str = "불일치") -> list[dict]:
+    """서술 판정기가 '기사 상대방과 같은 회사 공시는 없고, 기간 안 공시 둘은 분명히 다른 회사'라고 낸 판정."""
+    return [{"claim_id": claim_id, "label": label, "rcept_nos": [],
+             "other_rcept_nos": [PFIZER_NEW, PFIZER_CORRECTION], "disclosure_span": "", "reason": "다른 회사"}]
+
+
+def test_real_name_counterparty_differs_from_the_one_filing_the_amount_points_to_is_a_mismatch(dart_db):
+    """기사 금액(9227억)으로 대응 공시가 화이자 신규 하나로 정해지는데 기사 상대방이 다른 실명 회사 → 불일치,
+    근거는 그 공시의 계약상대방. 금액 주장은 그 공시로 그대로 판정한다."""
+    v = run("노바티스와 9227억원 규모 위탁생산 계약.", [("계약상대방", "노바티스"), ("계약금액", "9227억원")],
+            "2023-07-04", other_company("a-test#c1"))
+
+    assert v["노바티스"].label == "불일치"
+    [ev] = v["노바티스"].evidence
+    assert (ev.rcept_no, ev.field) == (PFIZER_NEW, "계약상대방")
+    assert "Pfizer" in ev.value
+    assert v["9227억원"].label == "일치"
+
+
+@pytest.mark.parametrize("text,spans", [
+    ("노바티스와 위탁생산 계약.", [("계약상대방", "노바티스")]),  # 금액이 없어 대응 공시를 못 정함
+    ("노바티스와 1조1770억원 규모 계약.", [("계약상대방", "노바티스"), ("계약금액", "1조1770억원")]),  # 같은 날 두 계약 합계
+    ("노바티스와 3조원 규모 계약.", [("계약상대방", "노바티스"), ("계약금액", "3조원")]),  # 어느 공시와도 안 맞음
+])
+def test_real_name_counterparty_cannot_be_judged_when_no_single_filing_is_pinned_down(dart_db, text, spans):
+    v = run(text, spans, "2023-07-04", other_company("a-test#c1"))
+
+    assert v["노바티스"].label == "판단불가"
+    assert v["노바티스"].evidence == []
+
+
+def test_counterparty_of_another_contract_in_the_article_is_not_a_mismatch_even_if_the_amount_pins_a_filing(dart_db):
+    """기사가 그 상대방을 다른 계약(앞선 계약 등)의 상대방으로 쓰면(판정기 판단불가) 금액이 공시 하나를 가리켜도 판단불가."""
+    v = run("앞서 노바티스와 계약한 데 이어 9227억원 규모 위탁생산 계약을 맺었다.",
+            [("계약상대방", "노바티스"), ("계약금액", "9227억원")], "2023-07-04",
+            other_company("a-test#c1", label="판단불가"))
+
+    assert v["노바티스"].label == "판단불가"
+
+
+def test_real_name_mismatch_from_the_narrative_judge_needs_a_pinned_filing_too(dart_db):
+    """판정기가 다른 회사 공시를 인용해 바로 불일치를 내도, 기사 금액으로 그 공시가 정해지지 않으면 판단불가."""
+    cited = [{"claim_id": "a-test#c1", "label": "불일치", "rcept_nos": [PFIZER_NEW],
+              "other_rcept_nos": [PFIZER_NEW, PFIZER_CORRECTION], "disclosure_span": "Pfizer", "reason": "다른 회사"}]
+    v = run("노바티스와 위탁생산 계약.", [("계약상대방", "노바티스")], "2023-07-04", cited)
+
+    assert v["노바티스"].label == "판단불가"
+    assert v["노바티스"].evidence == []
+
+
+def test_counterparty_not_called_clearly_different_stays_unknown_even_when_the_amount_pins_a_filing(dart_db):
+    """현지 법인명처럼 같은 회사인지 확신할 수 없는 공시(other 에 없음)는 불일치로 만들지 않는다."""
+    unsure = [{"claim_id": "a-test#c1", "label": "판단불가", "rcept_nos": [], "other_rcept_nos": [],
+               "disclosure_span": "", "reason": "확신 못 함"}]
+    v = run("노바티스와 9227억원 규모 계약.", [("계약상대방", "노바티스"), ("계약금액", "9227억원")],
+            "2023-07-04", unsure)
+
+    assert v["노바티스"].label == "판단불가"

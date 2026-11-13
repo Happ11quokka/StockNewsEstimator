@@ -54,6 +54,12 @@ class Company:
     corp_code: str
     stock_code: str
     corp_name: str
+    other_names: tuple[str, ...] = ()  # 상장명처럼 기사가 쓰는 다른 이름(사명 변경 전 이름 등)
+
+    @property
+    def subject(self) -> str:
+        """추출기에 알려 줄 주어 기업 표기. 다른 이름이 있으면 함께 적는다."""
+        return f"{self.corp_name} (다른 이름: {', '.join(self.other_names)})" if self.other_names else self.corp_name
 
 
 def _num(s: Optional[str]) -> Optional[float]:
@@ -64,6 +70,10 @@ def _num(s: Optional[str]) -> Optional[float]:
         return float(t)
     except ValueError:
         return None
+
+
+def _plain(name: str) -> str:
+    return re.sub(r"\s", "", name).casefold()
 
 
 def _d(yyyymmdd: str) -> date:
@@ -122,7 +132,8 @@ class DartStore:
         if len(hits) != 1:
             return None
         r = hits[0]
-        return Company(corp_code=r[0], stock_code=(r[1] or "").zfill(6), corp_name=r[2])
+        others = tuple(n for n in dict.fromkeys([r[3]]) if n and _plain(n) != _plain(r[2]))
+        return Company(corp_code=r[0], stock_code=(r[1] or "").zfill(6), corp_name=r[2], other_names=others)
 
     def contract_filings(self, corp_code: str, since: date, until: date) -> list[Filing]:
         """기간 [since, until] 에 접수된 공급계약 체결·정정·해지 공시. until 이후는 절대 포함하지 않는다."""
