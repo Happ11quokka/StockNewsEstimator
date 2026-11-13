@@ -28,9 +28,9 @@ def _event_fingerprint(ev) -> list:
             sorted(f"{a.url}|{a.stock_code}" for a in ev.articles)]
 
 
-def build_manifest(ds, rules: dict) -> dict:
+def build_manifest(ds, rules: dict, splits: tuple[str, ...] = SPLITS) -> dict:
     body = {"version": 1, "rules": rules, "splits": {}}
-    for name in SPLITS:
+    for name in splits:
         evs = sorted(ds.split(name), key=lambda e: e.event_id)
         ids = [e.event_id for e in evs]
         body["splits"][name] = {
@@ -58,24 +58,26 @@ def write_frozen(manifest: dict, path: Path) -> Path:
     return path
 
 
-def read_verified(path: Path) -> dict:
+def read_verified(path: Path, splits: tuple[str, ...] = SPLITS) -> dict:
     path = Path(path)
     if not path.exists():
         raise ManifestError(f"동결된 manifest 가 없다: {path}")
     m = json.loads(path.read_text(encoding="utf-8"))
     if m.get("manifest_sha256") != _sha({k: v for k, v in m.items() if k != "manifest_sha256"}):
         raise ManifestError(f"{path} 가 동결 후 수정됐다 (manifest_sha256 불일치)")
-    for name in SPLITS:
+    if set(m["splits"]) != set(splits):
+        raise ManifestError(f"{path} 의 분할 {sorted(m['splits'])} 이 기대한 {sorted(splits)} 와 다르다")
+    for name in splits:
         s = m["splits"][name]
         if s["sha256"] != _sha(s["events"]):
             raise ManifestError(f"{path} 의 {name} 사건 목록이 해시와 다르다")
     return m
 
 
-def check_against(m: dict, fresh: dict, path: Path) -> None:
+def check_against(m: dict, fresh: dict, path: Path, splits: tuple[str, ...] = SPLITS) -> None:
     if m["rules"] != fresh["rules"]:
         raise ManifestError(f"사건·분할 규칙이 동결 당시와 다르다: {path}")
-    for name in SPLITS:
+    for name in splits:
         a, b = m["splits"][name], fresh["splits"][name]
         if a["sha256"] != b["sha256"]:
             raise ManifestError(f"다시 만든 {name} 분할의 사건 ID 가 동결본과 다르다: {path}")

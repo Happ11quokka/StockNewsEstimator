@@ -10,14 +10,11 @@ import argparse
 import json
 from pathlib import Path
 
-from xcheck import config
 
-SPLITS = ["dev", "train", "test"]
+SPLITS = ["dev", "train", "test", "live"]  # live = 실시간 검증(티켓 13), 테스트 관문 없음
 
 
 def add_parser(sub) -> None:
-    from xcheck.dataset import MANIFEST_PATH
-
     p = sub.add_parser("eval", help="분할 평가 run_eval(기본 dry-run, --send 로 실제 실행)")
     p.add_argument("--split", choices=SPLITS, required=True)
     p.add_argument("--send", action="store_true",
@@ -26,9 +23,9 @@ def add_parser(sub) -> None:
     p.add_argument("--label-run", type=int, default=1, help="비교할 judge 라벨 실행 번호(<split>.run<n>.jsonl)")
     p.add_argument("--note", default="", help="실험 로그에 남길 메모(무엇을 바꿨나)")
     p.add_argument("--purpose", default="", help="실행 목적(테스트 분할은 필수, 예: '중간 점검', '최종')")
-    p.add_argument("--dart-db", type=Path, default=config.DART_DB)
-    p.add_argument("--news-db", type=Path, default=None, help="기본 DATA_DIR/news.sqlite")
-    p.add_argument("--manifest", type=Path, default=MANIFEST_PATH)
+    p.add_argument("--dart-db", type=Path, default=None, help="기본: 분할별(split_paths, live 는 합친 2026 DB)")
+    p.add_argument("--news-db", type=Path, default=None, help="기본: 분할별(DATA_DIR/news.sqlite, live 는 NAVER DB)")
+    p.add_argument("--manifest", type=Path, default=None, help="기본: 분할별(splits/manifest.json, live_manifest.json)")
     p.add_argument("--labels", type=Path, default=None, help="judge 라벨 폴더(기본 DATA_DIR/labels)")
     p.add_argument("--log", type=Path, default=None, help="실험 로그(기본 runs/experiments.jsonl)")
     p.add_argument("--out", type=Path, default=None, help="주장별 상세 파일 폴더(기본 runs/eval)")
@@ -47,12 +44,15 @@ def add_parser(sub) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    from xcheck.dataset import split_paths
+
     from . import TestAccess, estimate, run_eval
 
     access = TestAccess(args.access_log)
 
-    kw = dict(dart_db=args.dart_db, news_db=args.news_db or (config.DATA_DIR / "news.sqlite"),
-              manifest_path=args.manifest, labels_dir=args.labels, label_run=args.label_run)
+    d = split_paths(args.split)
+    kw = dict(dart_db=args.dart_db or d["dart_db"], news_db=args.news_db or d["news_db"],
+              manifest_path=args.manifest or d["manifest_path"], labels_dir=args.labels, label_run=args.label_run)
     if args.dry_run or not args.send:
         est = estimate(args.split, **kw)
         labeled = "라벨 파일 없음 → 전체 기사 기준" if est["labeled_articles"] is None else \
