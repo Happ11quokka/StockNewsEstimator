@@ -96,6 +96,14 @@ def dart_db_2023h2(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolated_data_dir(tmp_path, monkeypatch):
+    """기본 경로(DATA_DIR/labels, DATA_DIR/metamorphic/<split>.jsonl …)가 레포의 실제 data/ 를 읽지 않게."""
+    from xcheck import config
+
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+
+
+@pytest.fixture(autouse=True)
 def recorded_llm(tmp_path, monkeypatch):
     monkeypatch.setenv("XCHECK_LLM_CACHE", str(FIXTURES / "llm"))
     monkeypatch.setenv("XCHECK_LLM_LOG", str(tmp_path / "llm_calls.jsonl"))

@@ -338,6 +338,73 @@ def test_load_split_live_refuses_when_rebuilt_articles_differ_from_the_frozen_ma
         load_split("live", dart_db=built["dart_db"], news_db=built["news_db"], manifest_path=path)
 
 
+# ---------- 동결 분할은 선별 파서가 바뀌어도 그대로 (ticket 19) ----------
+
+def _articles(events):
+    return {(e.event_id, a.url) for e in events for a in e.articles}
+
+
+def _amount_parser_changed(monkeypatch):
+    """선별(mentions_contract)이 쓰는 엔진 금액 파서가 바뀐 상황: 어떤 금액도 못 읽는다."""
+    import xcheck.verify.amounts
+    monkeypatch.setattr(xcheck.verify.amounts, "parse_amount", lambda text: None)
+
+
+def test_frozen_live_split_keeps_its_articles_when_the_shared_amount_parser_changes(built, tmp_path, monkeypatch):
+    from xcheck.dataset import load_split
+    from xcheck.dataset.live import freeze_live_manifest
+
+    main = write_main_manifest(tmp_path / "manifest.json", [])
+    path = freeze_live_manifest(built["ds"], tmp_path / "live_manifest.json", main_manifest_path=main)
+    frozen_articles = _articles(built["ds"].split("live"))
+    assert len(frozen_articles) == 5
+
+    _amount_parser_changed(monkeypatch)
+
+    got = load_split("live", dart_db=built["dart_db"], news_db=built["news_db"], manifest_path=path)
+    assert _articles(got) == frozen_articles
+
+
+def _freeze_without_selection(ds, path):
+    """선별 목록이 없는 예전(ticket 13) 형식 live manifest."""
+    from xcheck.dataset.live import live_rules
+    from xcheck.dataset.manifest import build_manifest, write_frozen
+
+    return write_frozen(build_manifest(ds, live_rules(), splits=("live",)), path)
+
+
+def test_old_live_manifest_is_recovered_by_pinning_the_labelled_article_list(built, tmp_path, monkeypatch):
+    from xcheck.dataset import ManifestError, load_split
+    from xcheck.dataset.live import pin_live_selection
+
+    path = _freeze_without_selection(built["ds"], tmp_path / "live_manifest.json")
+    labelled = sorted(_articles(built["ds"].split("live")))  # 동결 당시 기사로 라벨을 붙였다
+    _amount_parser_changed(monkeypatch)
+    paths = dict(dart_db=built["dart_db"], news_db=built["news_db"], manifest_path=path)
+    with pytest.raises(ManifestError):  # 파서가 바뀌어 다시 고른 기사가 동결본과 다르다
+        load_split("live", **paths)
+
+    pin_live_selection(labelled, **paths)
+
+    got = load_split("live", **paths)
+    assert _articles(got) == set(labelled)
+    m = json.loads(path.read_text(encoding="utf-8"))
+    assert m["splits"]["live"]["selection"] == [list(x) for x in labelled]
+
+
+def test_pinning_a_list_that_differs_from_the_frozen_split_is_refused_and_leaves_the_manifest(built, tmp_path):
+    from xcheck.dataset import ManifestError
+    from xcheck.dataset.live import pin_live_selection
+
+    path = _freeze_without_selection(built["ds"], tmp_path / "live_manifest.json")
+    before = path.read_text(encoding="utf-8")
+    labelled = sorted(_articles(built["ds"].split("live")))
+
+    with pytest.raises(ManifestError, match="동결"):
+        pin_live_selection(labelled[:-1], dart_db=built["dart_db"], news_db=built["news_db"], manifest_path=path)
+    assert path.read_text(encoding="utf-8") == before
+
+
 # ---------- CLI ----------
 
 @pytest.fixture
