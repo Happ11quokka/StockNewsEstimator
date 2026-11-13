@@ -41,7 +41,12 @@ def add_parser(sub) -> None:
     g = sub.add_parser("gate", help="통과 기준(D11) 숫자·조정 기록·테스트 접근 횟수 보기, 기준 숫자 1회 조정")
     g.add_argument("--set", action="append", default=[], metavar="이름=값",
                    help="조정할 기준(max_dev_drop_pp, min_macro_f1, min_citation_precision). 기준선 뒤 딱 1회")
-    g.add_argument("--reason", default="", help="조정 이유(필수)")
+    g.add_argument("--reason", default="", help="조정·재정의 이유(필수)")
+    g.add_argument("--redefine", default=None, metavar="v2",
+                   help="통과 기준을 독립 지표 판(v2)으로 다시 정한다(첫 테스트 접근 전 1회, 1회 조정과 별개). "
+                        "--set 은 제안 기본값(--proposal)을 덮는다")
+    g.add_argument("--proposal", action="store_true",
+                   help="v2 제안 기본값과 가장 최근 dev 실행의 v2 판정을 보여 준다(아무것도 쓰지 않음)")
     g.add_argument("--thresholds", type=Path, default=None, help="통과 기준 설정(기본 runs/gate.json)")
     g.add_argument("--log", type=Path, default=None, help="실험 로그(기본 runs/experiments.jsonl)")
     g.add_argument("--access-log", type=Path, default=None, help="테스트 접근 기록(기본 runs/test_access.jsonl)")
@@ -119,7 +124,9 @@ def report_lines(report: dict) -> list[str]:
            f"  숫자 정답 macro-F1(판단불가 포함, 주장 {g['all']['claims']}) {_ci(h['gold_macro_f1_with_unknown'])}",
            f"  숫자 정답 추출 재현율 {_ci(h['gold_extraction_recall'])}"]
     if "metamorphic_pass_rate" in h:
-        out.append(f"  변형 통과율(사례 {mm['cases']}) {_ci(h['metamorphic_pass_rate'])}")
+        spent = (mm.get("cost") or {}).get("cost_usd_spent")
+        out.append(f"  변형 통과율(사례 {mm['cases']}) {_ci(h['metamorphic_pass_rate'])}"
+                   + (f" · 변형 지출 ${spent:.4f}" if spent is not None else ""))
         for t, s in mm["by_type"].items():
             out.append(f"    {t:<20} {s['passed']}/{s['n']} {_ci({'value': s['pass_rate'], 'ci95': s['ci95']})}")
     else:
@@ -134,21 +141,42 @@ def report_lines(report: dict) -> list[str]:
 def run_gate(args: argparse.Namespace) -> int:
     from . import TestAccess, gate
 
-    if args.set:
-        changes = {}
-        for item in args.set:
-            name, sep, value = item.partition("=")
-            if not sep:
-                raise SystemExit(f"--set 은 이름=값 형식: {item}")
-            changes[name.strip()] = float(value)
+    changes = {}
+    for item in args.set:
+        name, sep, value = item.partition("=")
+        if not sep:
+            raise SystemExit(f"--set 은 이름=값 형식: {item}")
+        changes[name.strip()] = float(value)
+    where = args.thresholds or gate.default_thresholds_path()
+    if args.proposal:
+        cfg, judged = gate.proposal(args.log)
+        print("통과 기준 v2 제안 기본값(아직 적용 안 함 — 확정은 `xcheck gate --redefine v2 --reason ...`):")
+        for k, v in cfg["thresholds"].items():
+            print(f"  {k} = {v}")
+        if judged is None:
+            print("층 지표가 있는 dev 실행이 없어 판정 예시 없음")
+        else:
+            print(f"가장 최근 dev 실행 {judged['dev_run_id']} 을 제안값으로 판정:")
+            print("\n".join(gate.format_lines(judged)))
+        return 0
+    if args.redefine:
+        cfg = gate.redefine(args.redefine, changes, args.reason, thresholds_path=args.thresholds, log_path=args.log,
+                            access_log=args.access_log)
+        print(f"통과 기준 재정의 완료(v2, 1회, 이후 재정의 불가 · 1회 조정은 남음): {where} 를 커밋할 것")
+    elif changes:
         cfg = gate.adjust(changes, args.reason, thresholds_path=args.thresholds, log_path=args.log,
                           access_log=args.access_log)
-        print(f"기준 숫자 조정 완료(1회, 이후 조정 불가): {args.thresholds or gate.default_thresholds_path()} 를 커밋할 것")
+        print(f"기준 숫자 조정 완료(1회, 이후 조정 불가): {where} 를 커밋할 것")
     else:
         cfg = gate.load(args.thresholds)
-    print("통과 기준(D11):")
+    print(f"통과 기준({'v2 독립 지표' if cfg['version'] == 2 else 'D11'}):")
     for k, v in cfg["thresholds"].items():
         print(f"  {k} = {v}")
+    for r in cfg.get("redefinitions", []):
+        print(f"재정의 {r['ts']} (기준선 {r['baseline_run_id']}): v{r['before']['version']} → v{r['after']['version']}"
+              f" — 이유: {r['reason']}")
+    if not cfg.get("redefinitions"):
+        print("재정의 기록 없음(새 지표 dev 기준선 뒤, 테스트 접근 전 1회 가능 · 제안은 --proposal)")
     for a in cfg.get("adjustments", []):
         print(f"조정 {a['ts']} (기준선 {a['baseline_run_id']}): {a['before']} → {a['after']} — 이유: {a['reason']}")
     if not cfg.get("adjustments"):

@@ -16,8 +16,8 @@ manifest 검증 → few-shot 학습 분할 검사 → (테스트 분할이면 �
 from .run import (EvalRefused, FewShotLeak, LabelsMissing, TestSplitLocked, engine_few_shot_events, estimate,
                   run_eval)
 from .access import TestAccess, TestAccessDenied, TestAccessTampered
-from .gate import ThresholdAdjustRefused, ThresholdsLocked
+from .gate import GateRedefinitionLocked, ThresholdAdjustRefused, ThresholdsLocked
 
-__all__ = ["EvalRefused", "FewShotLeak", "LabelsMissing", "TestAccess", "TestAccessDenied", "TestAccessTampered",
+__all__ = ["EvalRefused", "FewShotLeak", "GateRedefinitionLocked", "LabelsMissing", "TestAccess", "TestAccessDenied", "TestAccessTampered",
            "TestSplitLocked", "ThresholdAdjustRefused", "ThresholdsLocked", "engine_few_shot_events", "estimate",
            "run_eval"]

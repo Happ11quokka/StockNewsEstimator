@@ -280,11 +280,14 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
         mm_results = None
         if metamorphic_cases is not None:
             from xcheck.metamorphic import run as mm
+            if tag:
+                llm.tag = f"{tag}:metamorphic"  # 기사당 비용에 변형 사례 호출이 섞이지 않게 따로 센다
             mm_results = mm.execute(metamorphic_cases, verify=verify, store=store, llm=llm, workers=workers)
     finally:
         if tag:
             llm.tag = prev_tag
     usage = _llm_usage(log, start, tag)
+    mm_usage = _llm_usage(log, start, f"{tag}:metamorphic") if tag and mm_results is not None else None
 
     citations = cite.summarize(cited)
     n = len(items)
@@ -299,7 +302,7 @@ def run_eval(split: str, *, dart_db: Path, news_db: Path, manifest_path: Path = 
         by_type, overall = mm.pass_rates(mm_rows)
         lay["metamorphic"] = {"source": layers.SOURCES["metamorphic"], "independent": True,
                               "cases": len(mm_rows), "cases_sha256": mm.cases_sha256(metamorphic_cases),
-                              "overall": overall, "by_type": by_type}
+                              "overall": overall, "by_type": by_type, "cost": mm_usage}
     else:
         lay["metamorphic"] = {"source": layers.SOURCES["metamorphic"], "independent": True, "cases": 0,
                               "skipped": "변형 사례를 넘기지 않음"}

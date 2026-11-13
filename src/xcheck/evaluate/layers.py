@@ -151,6 +151,12 @@ def _all_macro(rows):
     return scores([r["gold"] for r in rows], [_pred(r) for r in rows])["macro_f1"] if rows else None
 
 
+def _decided_precision(rows):
+    """판정 정밀도: 정답이 판정 라벨인 주장 중 엔진도 판정(판단불가 아님)한 것의 정답률. 엔진이 '판정했을 때 맞는가'."""
+    said = [r for r in rows if r["gold"] != UNKNOWN and _pred(r) != UNKNOWN]
+    return sum(r["pred"] == r["gold"] for r in said) / len(said) if said else None
+
+
 def _recall(rows):
     return sum(r["pred"] is not None for r in rows) / len(rows) if rows else None
 
@@ -172,7 +178,9 @@ def gold_numeric(by_article: dict[str, list[dict]], *, gold_sha256: str) -> dict
         "source": SOURCES["gold_numeric"], "independent": True, "gold_sha256": gold_sha256,
         "articles": len(by_article),
         "decided": {**d, "ci95": bootstrap_ci(by_article, _decided_macro),
-                    "abstained": sum(_pred(r) == UNKNOWN for r in decided)},
+                    "abstained": sum(_pred(r) == UNKNOWN for r in decided),
+                    "precision": _decided_precision(rows), "precision_ci95": bootstrap_ci(by_article,
+                                                                                          _decided_precision)},
         "all": {**a, "ci95": bootstrap_ci(by_article, _all_macro)},
         "extraction": {"gold_claims": len(rows), "matched": matched, "recall": matched / len(rows) if rows else None,
                        "ci95": bootstrap_ci(by_article, _recall),

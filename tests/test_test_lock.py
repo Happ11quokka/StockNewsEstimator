@@ -29,6 +29,11 @@ def amount(i):
     return 10_000_000_000 * (i + 1)
 
 
+def eok(i):
+    """기사 금액 표기(규칙 기반 숫자 정답이 '일치'로 보는 공시 금액 그대로)."""
+    return f"{amount(i) // 100_000_000}억원"
+
+
 def _add_contract(con, i):
     con.execute("INSERT INTO documents(rcept_no, corp_code, corp_name, doc_group, doc_subtype, report_nm,"
                 " report_nm_norm, rcept_dt, is_correction) VALUES(?,?,?,?,?,?,?,?,0)",
@@ -61,7 +66,7 @@ def fx(tmp_path):
         con.execute("INSERT INTO news VALUES(?,?,?,?,?,?,?,?)",
                     (f"http://www.mk.co.kr/article/9100{i:04d}", "207940", "삼성바이오로직스",
                      f"삼성바이오로직스 합성 계약 {i}", f"{day}T10:00:00+09:00", day,
-                     f"삼성바이오로직스가 합성 계약 {i} 을 맺었다.", None))
+                     f"삼성바이오로직스가 {eok(i)} 규모의 합성 계약 {i} 을 맺었다.", None))
     con.commit(); con.close()
     ds = build_dataset(dart_db=dart_db, news_db=news_db)
     events = {s: [e for e in ds.events if e.split == s and e.articles] for s in ("dev", "test")}
@@ -100,11 +105,18 @@ def write_labels(fx, split):
             f.write(json.dumps(la.to_json(), ensure_ascii=False) + "\n")
 
 
+def amount_verdict(fx, split, aid):
+    """기사 금액 표기 주장(judge 라벨에는 없음 → 숫자 정답 층에서만 채점). 공시 금액 그대로라 정답 '일치'."""
+    e, art, _ = gold_for(fx, split)[aid]
+    c = Claim(id=f"{aid}#c2", article_id=aid, field="계약금액", span=eok(_index(e)))
+    return Verdict(claim=c, label="일치", reason="r")
+
+
 class Engine:
     """verify 대역. wrong 에 든 기사 ID 는 라벨을 '불일치'로 뒤집는다. crash_after 번째 호출에서 죽는다."""
 
     def __init__(self, fx, split, wrong=(), crash_after=None):
-        self.preds = {aid: v for aid, (_, _, v) in gold_for(fx, split).items()}
+        self.preds = {aid: v + [amount_verdict(fx, split, aid)] for aid, (_, _, v) in gold_for(fx, split).items()}
         self.wrong, self.crash_after, self.calls = set(wrong), crash_after, 0
 
     def __call__(self, article, as_of, **kw):
@@ -457,4 +469,125 @@ def test_adjustment_is_refused_before_a_dev_baseline_and_after_any_test_access(f
     run(fx, "test", purpose="중간 점검")
     with pytest.raises(ThresholdAdjustRefused, match="테스트"):
         gate_cli(fx, "--set", "min_macro_f1=0.7", "--reason", "r")
+    assert not fx["thresholds"].exists()
+
+
+# ---------- 통과 기준 재정의 v2 (ticket 19): 독립 지표 기준, 첫 테스트 접근 전 1회 ----------
+
+def mm_cases(fx, split, n=4):
+    return [mm_case(fx, split, n=k) for k in range(n)]
+
+
+def test_gate_is_redefined_once_to_v2_with_a_reason_after_a_new_dev_baseline_and_judges_independent_metrics(
+        fx, capsys):
+    from xcheck.evaluate import GateRedefinitionLocked
+    from xcheck.evaluate.gate import PROPOSED_V2
+
+    write_labels(fx, "dev")
+    baseline = run(fx, "dev", EngineWithCases(fx, "dev"), metamorphic_cases=mm_cases(fx, "dev"))
+
+    assert gate_cli(fx, "--redefine", "v2", "--set", "min_metamorphic_pass_rate=0.8",
+                    "--reason", "judge 는 같은 계열 → 독립 지표로") == 0
+
+    saved = json.loads(fx["thresholds"].read_text(encoding="utf-8"))
+    assert saved["version"] == 2
+    assert saved["thresholds"] == {**PROPOSED_V2, "min_metamorphic_pass_rate": 0.8}
+    [r] = saved["redefinitions"]
+    assert r["reason"] == "judge 는 같은 계열 → 독립 지표로" and r["baseline_run_id"] == baseline["run_id"]
+    assert r["before"]["version"] == 1 and r["after"]["version"] == 2 and r["ts"] and r["commit"]
+    assert saved["adjustments"] == []  # 1회 조정과 별개 — 재정의는 조정 기회를 쓰지 않는다
+
+    again = run(fx, "dev", EngineWithCases(fx, "dev"), metamorphic_cases=mm_cases(fx, "dev"))
+    c = criteria(again)
+    assert again["gate"]["version"] == 2 and again["gate"]["passed"] is True
+    assert set(c) == {"gold_macro_f1", "gold_decided_precision", "gold_extraction_recall_decided",
+                      "metamorphic_pass_rate", "metamorphic_type_floor", "citation_validity", "as_of_violations"}
+    assert c["gold_macro_f1"]["value"] == 1.0 and c["metamorphic_pass_rate"]["threshold"] == 0.8
+
+    with pytest.raises(GateRedefinitionLocked, match="1회"):
+        gate_cli(fx, "--redefine", "v2", "--reason", "한 번 더")
+    # 기존 1회 조정은 그대로 남아 있다(v2 기준 이름으로)
+    assert gate_cli(fx, "--set", "min_gold_macro_f1=0.6", "--reason", "기준선 보고 낮춤") == 0
+    assert json.loads(fx["thresholds"].read_text(encoding="utf-8"))["thresholds"]["min_gold_macro_f1"] == 0.6
+    capsys.readouterr()
+    assert gate_cli(fx) == 0
+    out = capsys.readouterr().out
+    assert "v2" in out and "judge 는 같은 계열" in out
+
+
+def test_v2_test_run_fails_on_a_metamorphic_type_below_the_floor_and_compares_gold_f1_with_the_same_commit_dev(
+        fx):
+    write_labels(fx, "dev")
+    write_labels(fx, "test")
+    run(fx, "dev", EngineWithCases(fx, "dev"), metamorphic_cases=mm_cases(fx, "dev"))
+    gate_cli(fx, "--redefine", "v2", "--reason", "r")
+    cases = mm_cases(fx, "test", n=3) + [mm_case(fx, "test", type_="counterparty_swap", n=9)]
+    engine = EngineWithCases(fx, "test", answer="불일치")
+
+    report = run(fx, "test", engine, purpose="중간 점검", metamorphic_cases=cases)
+
+    c = criteria(report)
+    assert report["gate"]["version"] == 2 and report["gate"]["passed"] is True  # 네 사례 모두 정답(불일치)
+    assert c["gold_dev_drop_pp"]["value"] == 0.0 and c["gold_dev_drop_pp"]["passed"] is True
+
+    bad = run(fx, "test", EngineWithCases(fx, "test", answer="판단불가", wrong=list(gold_for(fx, "test"))),
+              purpose="최종", metamorphic_cases=cases)
+    c = criteria(bad)
+    assert bad["gate"]["passed"] is False
+    assert c["metamorphic_type_floor"]["value"] == 0.0 and "amount_out" in c["metamorphic_type_floor"]["note"]
+    assert c["gold_macro_f1"]["value"] == 0.0 and c["gold_dev_drop_pp"]["value"] == pytest.approx(100.0)
+
+
+def test_v2_without_metamorphic_cases_fails_the_metamorphic_criteria(fx):
+    write_labels(fx, "dev")
+    run(fx, "dev", EngineWithCases(fx, "dev"), metamorphic_cases=mm_cases(fx, "dev"))
+    gate_cli(fx, "--redefine", "v2", "--reason", "r")
+
+    report = run(fx, "dev")
+
+    c = criteria(report)
+    assert c["metamorphic_pass_rate"]["value"] is None and c["metamorphic_pass_rate"]["passed"] is False
+    assert report["gate"]["passed"] is False
+
+
+@pytest.mark.parametrize("args, match", [
+    (["--redefine", "v2"], "이유"),
+    (["--redefine", "v2", "--reason", "r", "--set", "max_as_of_violations=1"], "as-of"),
+    (["--redefine", "v2", "--reason", "r", "--set", "min_macro_f1=0.5"], "min_macro_f1"),
+    (["--redefine", "v3", "--reason", "r"], "v3"),
+])
+def test_redefinition_needs_a_reason_known_v2_keys_and_keeps_as_of_zero(fx, args, match):
+    from xcheck.evaluate import ThresholdAdjustRefused
+
+    write_labels(fx, "dev")
+    run(fx, "dev", EngineWithCases(fx, "dev"), metamorphic_cases=mm_cases(fx, "dev"))
+    with pytest.raises(ThresholdAdjustRefused, match=match):
+        gate_cli(fx, *args)
+    assert not fx["thresholds"].exists()
+
+
+def test_redefinition_is_refused_without_a_layered_dev_baseline_and_after_any_test_access(fx):
+    from xcheck.evaluate import ThresholdAdjustRefused
+
+    write_labels(fx, "dev")
+    with pytest.raises(ThresholdAdjustRefused, match="기준선"):
+        gate_cli(fx, "--redefine", "v2", "--reason", "r")
+
+    write_labels(fx, "test")
+    run(fx, "dev", EngineWithCases(fx, "dev"), metamorphic_cases=mm_cases(fx, "dev"))
+    run(fx, "test", purpose="중간 점검")
+    with pytest.raises(ThresholdAdjustRefused, match="테스트"):
+        gate_cli(fx, "--redefine", "v2", "--reason", "r")
+    assert not fx["thresholds"].exists()
+
+
+def test_gate_proposal_shows_the_v2_defaults_judged_on_the_latest_dev_run_without_writing(fx, capsys):
+    write_labels(fx, "dev")
+    run(fx, "dev", EngineWithCases(fx, "dev"), metamorphic_cases=mm_cases(fx, "dev"))
+    capsys.readouterr()
+
+    assert gate_cli(fx, "--proposal") == 0
+
+    out = capsys.readouterr().out
+    assert "제안" in out and "min_gold_macro_f1" in out and "[통과] 숫자 정답 macro-F1" in out
     assert not fx["thresholds"].exists()
