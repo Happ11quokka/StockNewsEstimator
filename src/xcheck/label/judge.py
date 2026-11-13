@@ -298,9 +298,14 @@ def parse_output(call: JudgeCall, out: dict) -> list[LabeledArticle]:
     return result
 
 
+def judge_request(call: JudgeCall) -> dict:
+    """judge 호출 인자(purpose 제외). 동기 호출과 Batch 제출이 같은 요청 본문 = 같은 캐시 키를 쓰게 한다."""
+    return dict(role="judge", system=guide_prompt(), user=call.user(), schema=SCHEMA,
+                max_tokens=MAX_TOKENS, effort=EFFORT, cache_system=True)
+
+
 def ask(call: JudgeCall, llm) -> list[LabeledArticle]:
-    out = llm.json(role="judge", system=guide_prompt(), user=call.user(), schema=SCHEMA,
-                   purpose=PURPOSE, max_tokens=MAX_TOKENS, effort=EFFORT, cache_system=True)
+    out = llm.json(purpose=PURPOSE, **judge_request(call))
     return parse_output(call, out)
 
 
