@@ -148,7 +148,6 @@ def run_metamorphic(split: str, *, cases: list[dict], dart_db: Path, verify: Opt
     if llm is None:
         from xcheck.llm import LLM
         llm = LLM.from_env()
-    from xcheck.verify import Article
     from xcheck.verify.disclosures import DartStore
     store = DartStore(Path(dart_db))
 
@@ -162,34 +161,17 @@ def run_metamorphic(split: str, *, cases: list[dict], dart_db: Path, verify: Opt
     if hasattr(ticket, "start"):
         ticket.start()
 
-    def one(c):
-        t0 = time.monotonic()
-        try:
-            preds = verify(Article(**c["article"]), date.fromisoformat(c["as_of"]), store=store, llm=llm)
-            res = outcome(c, preds)
-        except Exception as e:  # 사례 하나가 죽어도 나머지는 돈다(실패로 센다)
-            res = {"outcome": "error", "passed": False, "pred": "error", "matched": [],
-                   "error": f"{type(e).__name__}: {e}"}
-        return res, time.monotonic() - t0
-
     try:
-        if workers > 1:
-            from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                results = list(pool.map(one, cases))
-        else:
-            results = [one(c) for c in cases]
+        results = execute(cases, verify=verify, store=store, llm=llm, workers=workers)
     finally:
         if tag:
             llm.tag = prev_tag
     usage = _llm_usage(log, start, tag)
 
-    rows = [{**{k: c[k] for k in ("case_id", "type", "group", "event_id", "as_of", "field", "targets", "expected",
-                                   "why", "rcept_nos")}, **res, "latency_s": round(lat, 3)}
-            for c, (res, lat) in zip(cases, results)]
-    by_type = {t: _summary([r for r in rows if r["type"] == t]) for t in TYPES if any(r["type"] == t for r in rows)}
+    rows = result_rows(cases, results)
+    by_type, overall = pass_rates(rows)
     n = len(rows)
-    metrics = {"by_type": by_type, "overall": _summary(rows), "cases": n,
+    metrics = {"by_type": by_type, "overall": overall, "cases": n,
                "cost": {**usage, "per_case_usd_nominal": usage["cost_usd_nominal"] / n if n else 0.0,
                         "per_case_usd_spent": usage["cost_usd_spent"] / n if n else 0.0},
                "latency_s": {"mean": sum(r["latency_s"] for r in rows) / n if n else 0.0}}
@@ -203,17 +185,57 @@ def run_metamorphic(split: str, *, cases: list[dict], dart_db: Path, verify: Opt
     out_dir.mkdir(parents=True, exist_ok=True)
     detail = out_dir / f"{run_id}.json"
     detail.write_text(json.dumps({**line, "cases": rows}, ensure_ascii=False, indent=1), encoding="utf-8")
-    failed = [{**c, **res} for c, (res, _) in zip(cases, results) if not res["passed"]]
-    failures_path = None
-    if failed:
-        fdir = Path(failures_dir or default_dir() / "failures")
-        fdir.mkdir(parents=True, exist_ok=True)
-        failures_path = fdir / f"{split}.{run_id}.jsonl"
-        save_cases(failed, failures_path)
+    failures_path = save_failures(cases, results, split, run_id, failures_dir)
     report = {**line, "detail_path": str(detail), "failures_path": str(failures_path) if failures_path else None}
     if hasattr(ticket, "done"):
         ticket.done(report)
     return report
+
+
+def execute(cases: list[dict], *, verify: Callable, store, llm, workers: int = 1) -> list[tuple[dict, float]]:
+    """사례마다 verify(변형 기사, 기준일) → (결과, 걸린 초). 순서는 사례 순서 그대로. 사례 하나가 죽으면 error 로 센다.
+    run_eval 도 이 함수를 불러, 테스트 분할에서 judge 비교 기사와 변형 사례가 같은 접근 1회 안에서 돈다."""
+    from xcheck.verify import Article
+
+    def one(c):
+        t0 = time.monotonic()
+        try:
+            preds = verify(Article(**c["article"]), date.fromisoformat(c["as_of"]), store=store, llm=llm)
+            res = outcome(c, preds)
+        except Exception as e:  # 사례 하나가 죽어도 나머지는 돈다(실패로 센다)
+            res = {"outcome": "error", "passed": False, "pred": "error", "matched": [],
+                   "error": f"{type(e).__name__}: {e}"}
+        return res, time.monotonic() - t0
+
+    if workers > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(one, cases))
+    return [one(c) for c in cases]
+
+
+def result_rows(cases: list[dict], results: list[tuple[dict, float]]) -> list[dict]:
+    """사례별 결과 줄(기사 원문 없음, 대상 표기·엔진 span 은 있음 → 상세 파일용)."""
+    return [{**{k: c[k] for k in ("case_id", "type", "group", "event_id", "as_of", "field", "targets", "expected",
+                                   "why", "rcept_nos")}, **res, "latency_s": round(lat, 3)}
+            for c, (res, lat) in zip(cases, results)]
+
+
+def pass_rates(rows: list[dict]) -> tuple[dict, dict]:
+    """(유형별, 전체) 통과율 + 원본 기사 단위 부트스트랩 95% CI."""
+    by_type = {t: _summary([r for r in rows if r["type"] == t]) for t in TYPES if any(r["type"] == t for r in rows)}
+    return by_type, _summary(rows)
+
+
+def save_failures(cases: list[dict], results, split: str, run_id: str,
+                  failures_dir: Optional[Path] = None) -> Optional[Path]:
+    """실패 사례(변형 기사 + 엔진이 뽑은 주장 전부)를 DATA_DIR/metamorphic/failures/<split>.<run_id>.jsonl 에."""
+    failed = [{**c, **res} for c, (res, _) in zip(cases, results) if not res["passed"]]
+    if not failed:
+        return None
+    fdir = Path(failures_dir or default_dir() / "failures")
+    fdir.mkdir(parents=True, exist_ok=True)
+    return save_cases(failed, fdir / f"{split}.{run_id}.jsonl")
 
 
 def _manifest_sha(path: Path) -> Optional[str]:

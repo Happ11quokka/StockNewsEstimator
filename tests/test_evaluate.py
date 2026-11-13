@@ -473,3 +473,83 @@ def test_cli_eval_is_a_dry_run_unless_send_is_given(frozen, capsys, monkeypatch)
     assert not frozen["log_path"].exists()
 
 # 테스트 분할 CLI(접근 관문·통과 기준)는 tests/test_test_lock.py
+
+
+# ---------- 독립 정답 층(ticket 19): 규칙 기반 숫자 정답 · 인용 기계 검사 · judge 참고치 ----------
+# 규칙 정답(xcheck.gold)이 합성 기사에서 뽑는 숫자 주장(손으로 확인):
+#   A 제목 '1조2천억' 정정 후 일치 · 본문 '1조2000억원' 정정 후 일치 · '2029년 12월까지' 일치 · '30.7%' 일치
+#   B 본문 '1조5000억원' 불일치 · '3조원 돌파' 판단불가(올해 누적)
+
+def _gold_layer_engine():
+    return FakeEngine({
+        A: [verdict(claim(A, "계약금액", "1조2천억", 1), "정정 후 일치",  # 맞음
+                    [ev(ORIGINAL_0704, "계약금액(원)", 922_746_708_000.0)]),
+            verdict(claim(A, "계약금액", "1조2000억원 규모", 2), "일치"),  # 틀림(정답 정정 후 일치)
+            verdict(claim(A, "계약기간", "2029년 12월까지", 3), "불일치"),  # 틀림(정답 일치)
+            # 비율 '30.7%' 은 뽑지 않음 → 판단불가로 친다
+            verdict(claim(A, "계약상대방", "화이자", 4), "일치")],  # 숫자 정답 범위 밖 → 이 층에서 빠짐
+        B: [verdict(claim(B, "계약금액", "1조5000억원", 1), "불일치"),  # 맞음
+            verdict(claim(B, "계약금액", "3조원", 2), "판단불가")],  # 맞음(정답 판단불가)
+    })
+
+
+def test_engine_is_scored_against_the_rule_based_numeric_gold_by_span_overlap(frozen):
+    write_labels(frozen, {})
+
+    g = run(frozen, _gold_layer_engine())["metrics"]["layers"]["gold_numeric"]
+
+    # 정답이 판단불가가 아닌 5주장: 정정 후 일치 2(맞음 1, 일치 1) · 일치 2(불일치 1, 누락 1) · 불일치 1(맞음)
+    d = g["decided"]
+    assert d["claims"] == 5 and d["labels"] == ["일치", "불일치", "정정 후 일치"]
+    f1 = {k: v["f1"] for k, v in d["per_label"].items()}
+    # 일치 P 0/1 R 0/2 → 0 · 정정 후 일치 P 1/1 R 1/2 → 2/3 · 불일치 P 1/2 R 1/1 → 2/3
+    assert f1 == pytest.approx({"일치": 0.0, "불일치": 2 / 3, "정정 후 일치": 2 / 3})
+    assert d["macro_f1"] == pytest.approx(4 / 9)
+    # 판단불가 정답까지 넣은 4분류: 판단불가 P 1/2(누락 1 + 맞음 1) R 1/1 → 2/3
+    a = g["all"]
+    assert a["claims"] == 6 and a["macro_f1"] == pytest.approx((0 + 2 / 3 + 2 / 3 + 2 / 3) / 4)
+    assert g["extraction"]["recall"] == pytest.approx(5 / 6)
+    assert g["extraction"]["recall_decided"] == pytest.approx(4 / 5)
+    assert g["articles"] == 2
+
+
+def test_every_headline_metric_has_an_article_bootstrap_ci_and_each_layer_names_its_gold_source(frozen):
+    write_labels(frozen, {A: [verdict(claim(A, "계약금액", "1조2천억", 1), "정정 후 일치")]})
+
+    report = run(frozen, _gold_layer_engine())
+    layers = report["metrics"]["layers"]
+
+    g = layers["gold_numeric"]
+    assert g["independent"] is True and "LLM" in g["source"]
+    for value, ci in ((g["decided"]["macro_f1"], g["decided"]["ci95"]), (g["all"]["macro_f1"], g["all"]["ci95"]),
+                      (g["extraction"]["recall"], g["extraction"]["ci95"])):
+        assert len(ci) == 2 and ci[0] <= value <= ci[1]
+    j = layers["judge_reference"]
+    assert j["independent"] is False and j["label"] == "같은 계열 참고치(독립 아님)"
+    assert j["label_guide"] == "v2" and j["current_guide"] == "v2.1"
+    assert j["macro_f1"] == report["metrics"]["macro_f1"] and len(j["ci95"]) == 2
+    c = layers["citations"]
+    assert c["independent"] is True and len(c["ci95"]) == 2
+    assert report["metrics"]["headline"]["gold_macro_f1"] == {"value": g["decided"]["macro_f1"],
+                                                               "ci95": g["decided"]["ci95"]}
+    raw = frozen["log_path"].read_text(encoding="utf-8")
+    assert "1조2천억" not in raw and "30.7%" not in raw  # 층 지표에도 기사 원문 조각은 없다
+
+
+def test_citation_validity_is_a_mechanical_db_check_that_needs_no_judge(frozen):
+    """인용 유효성 = 기준일에 보이는 공시이고 그 필드 값이 공시에 실제로 있음(LLM·judge 없음).
+    서술 필드도 값이 DB 와 같으면 유효(judge 가 다른 공시를 들었는지와 무관)."""
+    write_labels(frozen, {})  # judge 주장 없음 → judge 확인 방식이면 상대방 인용은 '확인 불가'
+    engine = FakeEngine({A: [
+        verdict(claim(A, "계약상대방", "화이자", 1), "일치",
+                [ev(ORIGINAL_0704, "계약상대방", "Pfizer Ireland Pharmaceuticals")]),  # 유효
+        verdict(claim(A, "계약금액", "1조2천억", 2), "정정 후 일치",
+                [ev(ORIGINAL_0704, "계약금액(원)", 922_746_708_000.0),  # 유효
+                 ev(CORRECTION_0704, "계약금액(원)", 1.0)]),  # 값이 공시에 없음
+        verdict(claim(A, "계약금액", "1조2000억원", 3), "일치",
+                [ev("20231201800001", "계약금액(원)", 1.0, "2023-12-01")])]})  # DB 에 없는 접수번호
+
+    c = run(frozen, engine)["metrics"]["layers"]["citations"]
+
+    assert (c["total"], c["valid"]) == (4, 2) and c["validity"] == pytest.approx(0.5)
+    assert c["invalid"] == {"value_mismatch": 1, "not_found": 1}

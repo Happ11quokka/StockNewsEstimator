@@ -2,12 +2,14 @@
 
 사례 파일(DATA_DIR/metamorphic/<split>.jsonl)이 없으면 분할(load_split, manifest 검증)에서 만들어 저장하고,
 있으면 그대로 읽는다(--regenerate 로 다시 만듦). 실제 실행은 --send 가 있을 때만(변형 기사가 LLM 으로 나간다).
-테스트 분할(--split test)은 접근 관문(TestAccess, 최대 2회)을 거치고 --purpose 가 필요하다. dry-run 은 횟수를 쓰지 않는다.
+테스트 분할(--split test)은 사례 생성·dry-run 만 한다. 실제 실행은 `xcheck eval --split test` 가 judge 비교 기사와
+같은 테스트 접근 1회 안에서 변형 사례까지 돌린다(ticket 19, 접근을 두 번 쓰지 않게).
 """
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 SPLITS = ["dev", "train", "test", "live"]
@@ -69,10 +71,12 @@ def run(args: argparse.Namespace) -> int:
             print(f"[테스트 접근] {access.used()}/{access.limit}회 사용 — dry-run 은 횟수를 쓰지 않음")
         return 0
 
-    guard = None
     if args.split == "test":
-        from xcheck.evaluate import TestAccess
-        guard = TestAccess(args.access_log)
+        # 테스트 변형 사례는 judge 비교 기사와 같은 접근 1회 안에서만 돈다(ticket 19). 따로 돌리면 접근을 한 번 더 쓴다.
+        print("거부: 테스트 분할 변형 사례는 따로 돌리지 않는다 — `xcheck eval --split test --send --purpose ...` 가 "
+              "같은 테스트 접근 1회 안에서 변형 사례까지 돌린다(DATA_DIR/metamorphic/test.jsonl).", file=sys.stderr)
+        return 2
+    guard = None
     report = run_metamorphic(args.split, cases=cases, dart_db=dart_db, guard=guard, purpose=args.purpose,
                              note=args.note, workers=args.workers, log_path=args.log, out_dir=args.out,
                              manifest_path=args.manifest or d["manifest_path"])

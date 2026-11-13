@@ -219,6 +219,90 @@ def test_cli_dry_run_on_the_test_split_shows_remaining_accesses_and_uses_none(fx
     assert len(accesses(fx)) == 1
 
 
+# ---------- 변형 사례도 같은 접근 1회 안에서 (ticket 19) ----------
+
+def mm_case(fx, split, type_="amount_out", expected="불일치", n=0):
+    """사건 기사 금액을 범위 밖으로 바꾼 합성 변형 사례(xcheck.metamorphic 사례 모양)."""
+    e = fx["events"][split][0]
+    i = _index(e)
+    art = to_article(e.articles[0])
+    return {"case_id": f"{split}-{type_}-{n}", "type": type_, "split": split, "event_id": e.event_id,
+            "group": art.id, "source_article_id": art.id, "variant": str(n),
+            "article": {"id": f"{art.id}~{type_}~{n}", "title": art.title, "text": f"합성 계약 {i} 금액 999억원",
+                        "stock_code": art.stock_code},
+            "as_of": e.articles[0].published_at[:10], "field": "계약금액", "targets": [f"합성 계약 {i}"],
+            "expected": expected, "why": "합성", "rcept_nos": [rcept_no(i)]}
+
+
+class EngineWithCases(Engine):
+    """기사는 Engine 과 같고, 변형 사례 기사(id 에 ~)는 대상 표기에 answer 라벨을 붙인다."""
+
+    def __init__(self, fx, split, answer="불일치", **kw):
+        super().__init__(fx, split, **kw)
+        self.answer, self.case_calls = answer, 0
+
+    def __call__(self, article, as_of, **kw):
+        if "~" not in article.id:
+            return super().__call__(article, as_of, **kw)
+        self.calls += 1
+        self.case_calls += 1
+        span = article.text.split(" 금액")[0]
+        return [Verdict(claim=Claim(id=f"{article.id}#c1", article_id=article.id, field="계약금액", span=span),
+                        label=self.answer, reason="r")]
+
+
+def test_one_test_access_runs_both_the_labelled_articles_and_the_metamorphic_cases(fx):
+    write_labels(fx, "test")
+    cases = [mm_case(fx, "test", n=0), mm_case(fx, "test", type_="original", expected="일치", n=1)]
+    engine = EngineWithCases(fx, "test")
+
+    report = run(fx, "test", engine, purpose="중간 점검", metamorphic_cases=cases)
+
+    [access] = accesses(fx)  # 접근 1회
+    assert access["metamorphic_cases"] == 2 and len(access["metamorphic_cases_sha256"]) == 64
+    assert engine.case_calls == 2 and engine.calls == 1 + 2
+    mm = report["metrics"]["layers"]["metamorphic"]
+    assert mm["independent"] is True and "모델 라벨 없음" in mm["source"]
+    assert mm["by_type"]["amount_out"]["pass_rate"] == 1.0 and mm["by_type"]["original"]["pass_rate"] == 0.0
+    assert mm["overall"]["n"] == 2 and len(mm["overall"]["ci95"]) == 2
+    assert report["metrics"]["headline"]["metamorphic_pass_rate"]["value"] == 0.5
+
+
+def test_metamorphic_cases_from_another_split_are_refused_before_any_access(fx):
+    from xcheck.evaluate import EvalRefused
+
+    write_labels(fx, "test")
+    engine = EngineWithCases(fx, "test")
+    with pytest.raises(EvalRefused, match="변형"):
+        run(fx, "test", engine, purpose="중간 점검", metamorphic_cases=[mm_case(fx, "dev")])
+    assert engine.calls == 0 and accesses(fx) == []
+
+
+def test_cli_eval_on_the_test_split_includes_the_saved_metamorphic_cases_and_standalone_send_is_refused(
+        fx, capsys, monkeypatch):
+    import xcheck.evaluate.run
+    import xcheck.verify
+    from xcheck.cli import main
+
+    write_labels(fx, "test")
+    cases_path = fx["labels_dir"].parent / "mm_test.jsonl"
+    cases_path.write_text(json.dumps(mm_case(fx, "test"), ensure_ascii=False) + "\n", encoding="utf-8")
+    monkeypatch.setattr(xcheck.evaluate.run, "engine_few_shot_events", lambda: {})
+    engine = EngineWithCases(fx, "test")
+    monkeypatch.setattr(xcheck.verify, "verify", engine)
+
+    assert main(["metamorphic", "--split", "test", "--send", "--purpose", "최종", "--cases", str(cases_path),
+                 "--access-log", str(fx["access_log"]), "--log", str(fx["log_path"].parent / "mm.jsonl"),
+                 "--out", str(fx["out_dir"])]) == 2  # 따로 돌리면 접근이 두 번 → 거부
+    assert "xcheck eval --split test" in capsys.readouterr().err and engine.calls == 0
+
+    assert main(["eval", "--split", "test", "--send", "--purpose", "중간 점검", "--metamorphic-cases",
+                 str(cases_path), *cli_paths(fx)]) == 0
+    out = capsys.readouterr().out
+    assert engine.case_calls == 1 and len(accesses(fx)) == 1
+    assert "변형 통과율" in out and "숫자 정답 macro-F1" in out and "같은 계열 참고치" in out
+
+
 def cli_paths(fx):
     return ["--dart-db", str(fx["dart_db"]), "--news-db", str(fx["news_db"]), "--manifest", str(fx["manifest_path"]),
             "--labels", str(fx["labels_dir"]), "--log", str(fx["log_path"]), "--out", str(fx["out_dir"]),
