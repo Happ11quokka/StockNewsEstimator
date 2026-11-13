@@ -22,6 +22,7 @@ from xcheck.verify.periods import length_months, parse_period
 from xcheck.verify.schema import Article, Claim, Evidence, Verdict
 
 LOOKBACK_DAYS = 3  # 기사는 공시일부터 3일 안에 나온다고 본다(사건 구성 규칙과 같음)
+OTHER_CONTRACT_RATIO = 2.0  # 기사 금액이 모든 공시 값과 이 배수보다 더 다르면 다른 계약 금액으로 보고 판단불가
 MAX_SAME_DAY_SUM = 5  # 같은 날 공시 합산 조합을 만들 최대 공시 수
 
 
@@ -115,6 +116,11 @@ def judge_amount(claim: Claim, ctx: Context) -> Verdict:
             return Verdict(claim=claim, label=h.label, evidence=h.evidence,
                            reason=f"{h.how}, 기사 '{claim.span}'({rng}) 범위 안")
     best = min(hyps, key=lambda h: abs(h.value - float(amt.krw)))
+    ratio = float(amt.krw) / best.value if best.value else float("inf")
+    if not 1 / OTHER_CONTRACT_RATIO <= ratio <= OTHER_CONTRACT_RATIO:
+        return _unknown(claim, f"기사 '{claim.span}'이(가) 가장 가까운 공시 값({best.how})과도 "
+                               f"{OTHER_CONTRACT_RATIO:g}배 넘게 달라 같은 계약의 금액으로 보기 어려움"
+                               f"(다른 계약·합계 금액일 가능성)")
     return Verdict(claim=claim, label="불일치", evidence=best.evidence,
                    reason=f"가장 가까운 공시 값은 {best.how}, 기사 '{claim.span}'({rng}) 범위 밖")
 
@@ -135,6 +141,10 @@ def amount_hypotheses(filings: list[Filing]) -> list[Hypothesis]:
                                    f"정정 후 계약금액 {fmt_krw(last.amount_krw)}"))
     for c in corrections:
         hyps.append(Hypothesis(c.amount_krw, "정정 후 일치", [_ev(c)], f"정정 후 계약금액 {fmt_krw(c.amount_krw)}"))
+        if c.amount_before and not any(_corrects(c, f) for f in signed):
+            # 원공시는 기간 밖이고 정정 공시만 보일 때: 정정 전 금액 = 원공시 값
+            hyps.append(Hypothesis(c.amount_before, "일치", [_ev(c)],
+                                   f"정정 공시의 정정 전 계약금액(원공시 값) {fmt_krw(c.amount_before)}"))
         if c.amount_delta:
             hyps.append(Hypothesis(c.amount_delta, "정정 후 일치", [_ev(c)],
                                    f"정정 증감분 {fmt_krw(c.amount_delta)}"))

@@ -109,4 +109,9 @@ def _checked(claim: Claim, j: dict, by_no: dict[str, Filing]) -> Verdict:
                               f"'{span}'이(가) 없음")
     evidence = [Evidence(rcept_no=f.rcept_no, field=FIELD_LABEL[claim.field], value=_field_value(f, claim.field),
                          rcept_dt=f.rcept_dt.isoformat(), note=f"근거 span '{span}'") for f in cited]
-    return Verdict(claim=claim, label=j["label"], evidence=evidence, reason=j["reason"])
+    label = j["label"]
+    holding = [f for f in cited if span in _field_value(f, claim.field)]
+    if label == "일치" and all(f.status == "정정" and claim.field in f.changed for f in holding):
+        # 그 값이 정정으로 공개·변경된 공시에만 있다 → 정정 후 일치
+        label = "정정 후 일치"
+    return Verdict(claim=claim, label=label, evidence=evidence, reason=j["reason"])

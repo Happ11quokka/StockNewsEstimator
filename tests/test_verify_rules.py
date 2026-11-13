@@ -1,0 +1,100 @@
+"""경계 1 (티켓 11 튜닝): 결정론 판정 규칙. verify 입력과 출력만 본다.
+
+LLM 은 정해 둔 추출·서술 판정을 돌려주는 가짜로 바꾼다(규칙만 보려고). 기사는 합성 문장이다.
+"""
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from xcheck.verify import Article, verify
+
+PFIZER_NEW = "20230704800004"  # 화이자 신규 9,227억(922,746,708,000원)
+PFIZER_CORRECTION = "20230704800001"  # 같은 날 3월 화이자 계약 정정 240,993,039,040 → 495,278,073,440원
+BMS_LATER_CORRECTION = "20230925800301"  # BMS 정정 321,261,410,160 → 359,295,822,560원
+
+
+class FakeLLM:
+    """주장 추출과 서술 판정을 정해 둔 값으로 돌려주는 LLM 대역(네트워크 없음)."""
+
+    def __init__(self, spans: list[tuple[str, str]], narrative: list[dict] | None = None):
+        self.spans = spans
+        self.narrative = narrative or []
+
+    def json(self, *, purpose: str, **kw) -> dict:
+        if purpose == "extract_claims":
+            return {"company": "삼성바이오로직스",
+                    "claims": [{"field": f, "span": s, "kind": "사실"} for f, s in self.spans]}
+        if purpose == "judge_narrative":
+            return {"judgments": self.narrative}
+        raise AssertionError(purpose)
+
+
+def article(text: str) -> Article:
+    return Article(id="a-test", stock_code="207940", title="삼성바이오로직스 수주", text=text)
+
+
+def run(text, spans, as_of, narrative=None):
+    verdicts = verify(article(text), as_of, llm=FakeLLM(spans, narrative))
+    return {v.claim.span: v for v in verdicts}
+
+
+def test_amount_more_than_twice_off_every_filing_value_is_unknown_not_a_mismatch(dart_db):
+    """기사 숫자가 모든 공시 값과 2배 넘게 다르면 다른 계약 금액일 가능성이 커서 판단불가."""
+    text = "화이자와 1조5000억원 계약. 올해 다른 계약은 5조원, 기술이전은 100억원이다."
+    v = run(text, [("계약금액", "1조5000억원"), ("계약금액", "5조원"), ("계약금액", "100억원")], "2023-07-04")
+
+    assert v["1조5000억원"].label == "불일치"  # 가장 가까운 1조1,770억과 1.27배 → 여전히 불일치
+    assert v["5조원"].label == "판단불가"
+    assert v["100억원"].label == "판단불가"
+    assert v["5조원"].evidence == []
+    assert "2배" in v["5조원"].reason
+
+
+def test_article_amount_equal_to_the_pre_correction_value_matches_the_original_amount(dart_db_2023h2):
+    """정정 공시만 보이는 날, 기사가 정정 전 금액을 말하면 그 값은 원공시 값이라 일치(정정 공시가 근거)."""
+    text = "BMS 계약 금액이 기존 3213억원에서 3593억원으로 늘었다."
+    v = run(text, [("계약금액", "3213억원"), ("계약금액", "3593억원")], "2023-09-25")
+
+    assert v["3213억원"].label == "일치"
+    assert [e.rcept_no for e in v["3213억원"].evidence] == [BMS_LATER_CORRECTION]
+    assert "정정 전" in v["3213억원"].reason
+    assert v["3593억원"].label == "정정 후 일치"
+
+
+@pytest.mark.parametrize("span,expected", [
+    ("9227억여 원", "일치"),  # '여' = 그 값을 조금 넘는다(버림 표기)
+    ("9230억원에 육박하는", "일치"),
+    ("6억9000만달러(약 9227억원)", "일치"),  # 외화와 원화 환산이 같이 있으면 원화로 비교
+])
+def test_amount_wordings_with_trailing_modifiers_or_foreign_currency_are_parsed(dart_db, span, expected):
+    v = run(f"화이자와 {span} 규모 계약.", [("계약금액", span)], "2023-07-04")
+
+    assert v[span].label == expected
+
+
+def reveal_counterparty_in_correction(db_path):
+    """정정 공시에 계약상대방 정정 항목을 넣는다(원공시는 상대방을 밝히지 않았다는 설정)."""
+    con = sqlite3.connect(db_path)
+    con.execute("INSERT INTO correction_items VALUES(?,?,?,?,?,?,?)",
+                (PFIZER_CORRECTION, 9, "2. 계약내역 - 계약상대방", "상대방 공개", "미국 소재 제약사",
+                 "Pfizer Ireland Pharmaceuticals", "text"))
+    con.commit()
+    con.close()
+
+
+@pytest.mark.parametrize("cited,expected", [
+    ([PFIZER_CORRECTION], "정정 후 일치"),  # 정정으로 공개된 상대방
+    ([PFIZER_NEW], "일치"),  # 원공시에 처음부터 있던 상대방
+])
+def test_counterparty_matched_only_through_a_correction_that_revealed_it_is_match_after_correction(
+        dart_db, cited, expected):
+    reveal_counterparty_in_correction(dart_db)
+    narrative = [{"claim_id": "a-test#c1", "label": "일치", "rcept_nos": cited, "other_rcept_nos": [],
+                  "disclosure_span": "Pfizer", "reason": "같은 회사"}]
+
+    v = run("화이자와 계약.", [("계약상대방", "화이자")], "2023-07-04", narrative)
+
+    assert v["화이자"].label == expected
+    assert [e.rcept_no for e in v["화이자"].evidence] == cited
