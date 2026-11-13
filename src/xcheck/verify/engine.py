@@ -52,9 +52,9 @@ def verify(article: Article | dict, as_of: str | date, *, store: Optional[DartSt
     store = store or DartStore.from_env()
     llm = llm or LLM.from_env()
 
-    company_name, claims = extract_claims(article, llm)
-    company = store.company(stock_code=article.stock_code) if article.stock_code \
-        else store.company(name=company_name)
+    known = store.company(stock_code=article.stock_code) if article.stock_code else None
+    company_name, claims = extract_claims(article, llm, subject=known.corp_name if known else None)
+    company = known if article.stock_code else store.company(name=company_name)
     if company is None:
         who = article.stock_code or company_name or "?"
         return [_unknown(c, f"기업을 식별할 수 없음({who}): 대상 70개사 밖이거나 이름이 모호함") for c in claims]
