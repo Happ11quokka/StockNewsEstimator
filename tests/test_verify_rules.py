@@ -115,3 +115,30 @@ def test_narrative_evidence_cites_the_filing_the_article_is_about_not_every_fili
 
     assert v["화이자"].label == "일치"
     assert [e.rcept_no for e in v["화이자"].evidence] == [PFIZER_NEW]
+
+
+# 라벨 가이드 v2 §3: 기사 숫자의 마지막 유효 자리 기준 반올림 범위 또는 절사 범위면 같다(끝자리 0은 유효 자리 아님).
+# 화이자 7/4: 신규 9,227.5억, 같은 날 정정 증가분 2,542.9억, 합계 1조1,770.3억.
+@pytest.mark.parametrize("span,expected", [
+    ("9220억원", "일치"),  # 끝자리 0 비유효 → 유효 자리 십억 → 9,215억 이상 9,230억 미만
+    ("9230억원", "일치"),  # 반올림 쪽(9,225억~)
+    ("9300억원", "불일치"),  # 9,250억 이상 9,400억 미만 밖
+    ("1조1천억원", "정정 후 일치"),  # 절사 표기: 1조500억 이상 1조2000억 미만 → 합계 1조1,770억
+    ("1.1조", "정정 후 일치"),
+    ("9200억원대", "일치"),  # '대' = 9,200억 이상 9,300억 미만(반올림 아래쪽 반 단위는 안 붙는다)
+    ("9300억원대", "불일치"),
+    ("9220억여 원", "일치"),  # '여' = 그 값을 조금 넘는다 → 9,220억 이상 9,230억 미만
+    ("9230억여 원", "불일치"),  # '여'에 반올림 아래쪽을 다시 더하지 않는다(9,230억 미만은 밖)
+    ("9220억원에 육박하는", "불일치"),  # '육박' = 아래에서 다가감 → 절사(위쪽) 범위를 쓰지 않는다
+])
+def test_amount_matches_within_the_rounding_or_truncation_range_of_its_last_significant_digit(
+        dart_db, span, expected):
+    v = run(f"화이자와 {span} 규모 계약.", [("계약금액", span)], "2023-07-04")
+
+    assert v[span].label == expected
+
+
+def test_amount_reason_states_the_combined_range_from_the_guide(dart_db):
+    v = run("화이자와 9220억원 계약.", [("계약금액", "9220억원")], "2023-07-04")
+
+    assert "9,215억 이상 9,230억 미만" in v["9220억원"].reason

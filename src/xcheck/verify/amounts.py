@@ -1,10 +1,14 @@
-"""금액 표기 해석과 표기 정밀도 기반 동치.
+"""금액 표기 해석과 표기 정밀도 기반 동치(라벨 가이드 v2 §3).
 
 "1조2000억원", "1조 2천억", "9,227억", "1.2조", "12,345백만원", "922,746,708,000원" → (원 단위 값, 정밀도).
-정밀도 = 값을 나누어떨어지게 하는 가장 큰 10의 거듭제곱(= 표기된 마지막 유효 자릿값).
-기사 값 v, 정밀도 p 이면 공시 값 x 가 |x - v| ≤ p/2 일 때 같다고 본다(반올림 범위).
-끝자리를 버린 표기("1조1천억" 으로 1조1,770억)는 반올림 범위 밖이라 같지 않다.
-다만 "대"가 붙으면 버림 표기로 보고 v ≤ x < v + p("1조1천억원대"), "이상·넘는·돌파·초과"는 x ≥ v 로 본다.
+정밀도 = 값을 나누어떨어지게 하는 가장 큰 10의 거듭제곱(= 마지막 유효 자릿값, 끝자리 0은 유효 자리가 아니다).
+기사 값 v, 정밀도 p 이면 반올림 범위(v - p/2 ~ v + p/2)나 절사 범위(v 이상 v + p 미만) 안의 공시 값 x 를
+같다고 본다. 둘을 합치면 v - p/2 ≤ x < v + p ("6.5조" → 6조4500억 이상 6조6000억 미만,
+"3,040억" → 3,035억 이상 3,050억 미만). "약·규모·가량"도 같은 범위다.
+표현이 붙으면 범위를 바꾼다(한 표기에 하나만, 위 범위에 겹쳐 더하지 않는다):
+- "…대", "…여"(1조원대, 860억여 원): 그 값 이상 → v ≤ x < v + p
+- "이상·넘는·돌파·초과": 하한만 → x ≥ v
+- "…에 육박하는": 아래에서 다가가는 표현이라 절사(위쪽) 범위를 쓰지 않고 반올림 범위만 → |x - v| ≤ p/2
 """
 from __future__ import annotations
 
@@ -27,31 +31,37 @@ class Amount:
     krw: Decimal
     precision: Decimal
     text: str
-    mode: str = "round"  # round: 반올림 / floor: '…대' 버림 / at_least: '…이상'
+    # written: 반올림 또는 절사 / floor: '…대·…여' / at_least: '…이상' / round: '…에 육박' 반올림만
+    mode: str = "written"
 
     @property
     def low(self) -> Decimal:
-        return self.krw - self.precision / 2 if self.mode == "round" else self.krw
+        return self.krw - self.precision / 2 if self.mode in ("written", "round") else self.krw
 
     @property
     def high(self) -> Decimal | None:
-        """위쪽 경계(이 값 포함). at_least 는 없음, floor 는 v + p 바로 아래."""
+        """위쪽 경계. round 는 포함, written·floor 는 미만, at_least 는 없음."""
         if self.mode == "at_least":
             return None
         return self.krw + (self.precision / 2 if self.mode == "round" else self.precision)
 
     def matches(self, disclosed: float | Decimal) -> bool:
         x = Decimal(str(disclosed))
-        if x < self.low or (self.high is not None and x > self.high):
+        if x < self.low:
             return False
-        return not (self.mode == "floor" and x == self.high)
+        if self.high is None:
+            return True
+        return x <= self.high if self.mode == "round" else x < self.high
 
     def describe(self) -> str:
+        low, high = _fmt_bound(self.low), _fmt_bound(self.high) if self.high is not None else None
         if self.mode == "at_least":
-            return f"{fmt_krw(self.low)} 이상"
+            return f"{low} 이상"
         if self.mode == "floor":
-            return f"버림 표기 {fmt_krw(self.low)} 이상 {fmt_krw(self.high)} 미만"
-        return f"표기 정밀도 기준 {fmt_krw(self.low)}~{fmt_krw(self.high)}"
+            return f"버림 표기 {low} 이상 {high} 미만"
+        if self.mode == "round":
+            return f"반올림 범위 {low}~{high}"
+        return f"표기 정밀도 기준 반올림·절사 범위 {low} 이상 {high} 미만"
 
 
 def _small_group(s: str) -> Decimal | None:
@@ -74,7 +84,7 @@ def _small_group(s: str) -> Decimal | None:
 
 
 WON_IN_FOREIGN = re.compile(r"약?\s*([\d.,]+\s*조?[\s\d.,천백십]*억?[\s\d.,천백십]*만?\s*원)")
-NEAR = re.compile(r"(에)?\s*(육박|달하|이르)\S*$")  # '2조원에 육박하는' → 반올림 표기로 본다
+NEAR = re.compile(r"(에)?\s*(육박|달하|이르)\S*$")  # '2조원에 육박하는', '…에 달하는' → 표현은 떼고 읽는다
 
 
 def parse_amount(text: str) -> Amount | None:
@@ -84,9 +94,10 @@ def parse_amount(text: str) -> Amount | None:
         won = [m.group(1) for m in WON_IN_FOREIGN.finditer(FOREIGN.split(text)[-1])
                if re.search(r"[조억]", m.group(1))]
         return parse_amount(won[-1]) if won else None
+    near = NEAR.search(text.strip())
     s = NEAR.sub("", text.strip())
     s = re.sub(r"[\s,]|약|규모|가량|정도|원$", "", s)
-    mode = "round"
+    mode = "round" if near and near.group(2) == "육박" else "written"
     for pattern, m in ((AT_LEAST, "at_least"), (FLOOR, "floor")):
         if pattern.search(s):
             s, mode = pattern.sub("", s), m
@@ -147,6 +158,16 @@ def parse_decimal(text: str, unit: str) -> Written | None:
         return None
     v = Decimal(found[0])
     return Written(value=v, precision=Decimal(1).scaleb(v.as_tuple().exponent))
+
+
+def _fmt_bound(v: Decimal) -> str:
+    """범위 경계 표기: 억 아래 끝수가 있으면('1,356.5억') 그대로, 아니면 fmt_krw."""
+    eok = v / BIG["억"]
+    if eok == eok.to_integral_value():
+        return fmt_krw(v)
+    jo, rem = divmod(eok, 10_000)
+    rem_s = f"{rem.normalize():,f}억"
+    return f"{int(jo)}조{rem_s}" if jo else rem_s
 
 
 def fmt_krw(v: float | Decimal) -> str:
