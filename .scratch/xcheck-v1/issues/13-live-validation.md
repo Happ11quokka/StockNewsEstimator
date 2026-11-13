@@ -4,7 +4,7 @@
 
 **Blocked by:** 09, 10, 12
 
-**Status:** ready-for-agent
+**Status:** ready-for-agent — Q18(2026-11-13): 실시간 뉴스 = NAVER API HUB 검색 결과(저장·AI 입력 허락 받음). 사건 구성·라벨까지는 12 전에 진행 가능, 엔진 평가만 12 뒤
 
 - [ ] 실시간 사건 약 100건 구성(02와 같은 묶기·연결 규칙)
 - [ ] judge 라벨 + 엔진 1회 평가
