@@ -63,6 +63,23 @@ def test_sample_is_reproducible_with_the_fixed_seed():
     assert build_sample(labels)["seed"] == 20240701
 
 
+def test_claims_forced_to_unknown_by_code_are_left_out_of_the_population():
+    """전망·추정, 누적·합계 주장은 judge 라벨과 무관하게 코드가 판단불가로 고정 → 검수할 게 없다(Q18)."""
+    labels = synthetic_labels({"일치": 30, "불일치": 10, "정정 후 일치": 4, "판단불가": 20})
+    forced = {"전망·추정": 0, "누적·합계": 0}
+    for la in labels:
+        for v in la.verdicts:
+            if v.label == "판단불가" and int(v.claim.span.split("-")[1].rstrip("억원")) < 12:
+                v.claim.kind = "전망·추정" if len(v.claim.span) % 2 else "누적·합계"
+                forced[v.claim.kind] += 1
+    assert sum(forced.values()) == 12
+
+    sample = build_sample(labels, n=50)
+    assert all(it["claim"]["kind"] == "사실" for it in sample["items"])
+    assert sample["population"] == {"일치": 30, "불일치": 10, "정정 후 일치": 4, "판단불가": 8}
+    assert sample["excluded"] == {"forced_unknown": 12, "by_kind": forced}
+
+
 def test_small_label_sets_are_taken_whole():
     labels = synthetic_labels({"일치": 10, "불일치": 3, "정정 후 일치": 0, "판단불가": 5})
     assert build_sample(labels, n=50)["n"] == 18
