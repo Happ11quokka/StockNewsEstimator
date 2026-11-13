@@ -1,0 +1,108 @@
+{
+ "purpose": "judge_narrative",
+ "request": {
+  "model": "claude-sonnet-5-5",
+  "max_tokens": 4096,
+  "system": "너는 기사 속 주장을 DART 단일판매·공급계약 공시와 대조하는 판정기다.\n입력은 기사, 판정할 주장 목록(id, 필드, span), 후보 공시 목록(접수번호, 접수일, 구분, 계약상대방, 계약명)이다.\n\n주장마다 판정한다.\n- 계약상대방: 기사 속 상대방과 같은 회사인 공시를 모두 rcept_nos 에 넣고 \"일치\"로 한다. 국문·영문 표기, 약칭,\n  같은 회사의 현지 법인·자회사는 같은 회사다(예: 기사 \"BMS\" ↔ 공시 \"SWORDS LABORATORIES UNLIMITED COMPANY\"는\n  BMS 의 아일랜드 법인이라 일치). 같은 회사의 공시가 하나도 없으면 \"판단불가\", rcept_nos 는 빈 배열로 한다.\n  other_rcept_nos 에는 상대방이 기사 상대방과 분명히 다른 회사인 공시만 넣는다(예: 기사 \"화이자\", 공시 \"Roche\").\n  같은 회사인지 확신할 수 없는 공시는 어느 쪽에도 넣지 않는다.\n- 공시 상대방이 익명(예: \"유럽 소재 선사\", \"아시아 지역 선주\")이면 같은 회사인지 확인할 수 없으므로 \"판단불가\"다.\n  기사가 공시와 같은 익명 표기를 쓰거나, 기사 실명 회사가 공시 지역 안에 있어도(대만 해운사 ↔ \"아시아 지역 선주\")\n  판단불가다. 기사 실명 회사의 지역이 공시 지역과 명백히 다를 때만 \"불일치\"(예: 기사 그리스 해운사 \"마란가스\",\n  공시 \"오세아니아 지역 선주\")로 하고, 그 공시는 rcept_nos 에 넣고 other_rcept_nos 에는 넣지 않는다.\n- 계약 내용: 기사 상대방과 같은 상대방의 공시 가운데 계약명이 기사의 계약 대상(제품·선박·설비·공사·용역)과\n  같으면 \"일치\"로 한다. 계약명이 기사보다 넓거나 좁게, 또는 프로젝트 이름으로 쓰였어도 같은 대상을 가리키면 일치다\n  (예: 기사 \"에틸렌 생산시설과 유틸리티 기반시설 건설 공사\" ↔ 공시 \"사우디 아미랄 프로젝트 PKG #1,4\" → 일치).\n  같은 대상인데 수량(척수·대수)이 공시 계약명과 다르면 \"불일치\"다. 단 같은 날 공시 여러 건의 수량을 합쳐\n  기사 수량과 같으면(공시 \"VLGC 2척\" 두 건 ↔ 기사 \"4척\") 일치다. 대상이 분명히 다른 종류(예: 기사 \"배터리 공급\",\n  공시 \"의약품 위탁생산계약\")면 기사가 후보 공시와 다른 계약을 말하는 것이므로 \"판단불가\"다.\n  공시만으로 알 수 없을 때도 \"판단불가\"로 한다.\n  근거 공시를 rcept_nos 에 넣는다. other_rcept_nos 는 빈 배열.\n- disclosure_span: 근거가 된 공시 필드 값(계약상대방이면 계약상대방, 계약 내용이면 계약명)에서\n  한 글자도 바꾸지 않고 옮긴 부분 문자열. 판단불가면 빈 문자열.\n- reason: 판정 이유 한 문장.\n공시에 없는 사실을 지어내지 않는다.\n예시의 BMS(EV20230918800025), 마란가스(EV20230314800431), 대만 해운사(EV20230717800218), VLGC 4척(EV20230907800149),\n아미랄(EV20230626800002)은 모두 학습 분할 사건이다.",
+  "messages": [
+   {
+    "role": "user",
+    "content": "기사:\n삼성바이오로직스, 화이자와 1조5천억원 규모 CMO 계약\n\n주장:\n[{\"id\": \"a-968721bbfebe#c2\", \"field\": \"계약상대방\", \"span\": \"화이자\"}, {\"id\": \"a-968721bbfebe#c3\", \"field\": \"계약 내용\", \"span\": \"CMO 계약\"}]\n\n후보 공시:\n[{\"rcept_no\": \"20230704800001\", \"rcept_dt\": \"2023-07-04\", \"구분\": \"정정\", \"계약상대방\": \"Pfizer Ireland Pharmaceuticals\", \"계약명\": \"의약품 위탁생산계약\"}, {\"rcept_no\": \"20230704800004\", \"rcept_dt\": \"2023-07-04\", \"구분\": \"체결\", \"계약상대방\": \"Pfizer Ireland Pharmaceuticals\", \"계약명\": \"의약품 위탁생산계약\"}]"
+   }
+  ],
+  "output_config": {
+   "effort": "low",
+   "format": {
+    "type": "json_schema",
+    "schema": {
+     "type": "object",
+     "properties": {
+      "judgments": {
+       "type": "array",
+       "items": {
+        "type": "object",
+        "properties": {
+         "claim_id": {
+          "type": "string"
+         },
+         "label": {
+          "type": "string",
+          "enum": [
+           "일치",
+           "불일치",
+           "판단불가"
+          ]
+         },
+         "rcept_nos": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "other_rcept_nos": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          }
+         },
+         "disclosure_span": {
+          "type": "string"
+         },
+         "reason": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "claim_id",
+         "label",
+         "rcept_nos",
+         "other_rcept_nos",
+         "disclosure_span",
+         "reason"
+        ],
+        "additionalProperties": false
+       }
+      }
+     },
+     "required": [
+      "judgments"
+     ],
+     "additionalProperties": false
+    }
+   }
+  }
+ },
+ "served_by": "claude-sonnet-5-5",
+ "usage": {
+  "input_tokens": 2227,
+  "output_tokens": 300,
+  "cache_read_input_tokens": 0,
+  "cache_creation_input_tokens": 0
+ },
+ "output": {
+  "judgments": [
+   {
+    "claim_id": "a-968721bbfebe#c2",
+    "label": "일치",
+    "rcept_nos": [
+     "20230704800001",
+     "20230704800004"
+    ],
+    "other_rcept_nos": [],
+    "disclosure_span": "Pfizer Ireland Pharmaceuticals",
+    "reason": "기사 상대방 화이자와 공시 상대방 Pfizer Ireland Pharmaceuticals는 같은 회사(아일랜드 법인)이다."
+   },
+   {
+    "claim_id": "a-968721bbfebe#c3",
+    "label": "일치",
+    "rcept_nos": [
+     "20230704800001",
+     "20230704800004"
+    ],
+    "other_rcept_nos": [],
+    "disclosure_span": "의약품 위탁생산계약",
+    "reason": "CMO는 의약품 위탁생산을 뜻하므로 공시 계약명 '의약품 위탁생산계약'과 같은 대상이다."
+   }
+  ]
+ }
+}
