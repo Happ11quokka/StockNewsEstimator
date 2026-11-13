@@ -80,12 +80,13 @@ def outcome(case: dict, verdicts) -> dict:
     matched = [v for v in verdicts if v.claim.field == case["field"] and _overlaps(v.claim.span, case["targets"])]
     rows = [{"span": v.claim.span, "kind": v.claim.kind, "label": v.label, "reason": v.reason,
              "evidence": [e.rcept_no for e in v.evidence]} for v in matched]
+    claims = [{"field": v.claim.field, "span": v.claim.span, "kind": v.claim.kind, "label": v.label} for v in verdicts]
     if not matched:
-        return {"outcome": "missing", "passed": False, "pred": "missing", "matched": []}
+        return {"outcome": "missing", "passed": False, "pred": "missing", "matched": [], "claims": claims}
     labels = {v.label for v in matched}
     ok = labels == {case["expected"]}
     pred = matched[0].label if len(labels) == 1 else "mixed"
-    return {"outcome": "pass" if ok else "wrong", "passed": ok, "pred": pred, "matched": rows}
+    return {"outcome": "pass" if ok else "wrong", "passed": ok, "pred": pred, "matched": rows, "claims": claims}
 
 
 # ---------- 통계 ----------

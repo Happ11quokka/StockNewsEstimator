@@ -42,6 +42,8 @@ JO = 10**12
     ("12,000억원", 11500 * EOK, 13000 * EOK),
     ("21,500백만원", 214.5 * EOK, 216 * EOK),
     ("2천410억원", 2405 * EOK, 2420 * EOK),
+    # 억 아래 만 단위까지 쓴 표기는 통째로 하나(마지막 유효 자리 = 백만)
+    ("991억3200만원", 99_131_500_000, 99_133_000_000),
 ])
 def test_guide_range_follows_the_label_guide_rounding_or_truncation_rule(written, low, high):
     assert guide_range(written) == (low, high)
@@ -131,7 +133,19 @@ def test_amount_moved_outside_the_guide_range_expects_mismatch(events):
     assert {eok(c["targets"][0]) > 5111 for c in novartis} == {True, False}
 
 
-def test_same_value_in_another_unit_keeps_the_match(events):
+def test_a_mention_with_a_man_tail_is_rewritten_whole_never_leaving_the_tail(tmp_path, events):
+    """'5111억580만원' 을 '5111억' 으로 읽고 앞만 바꾸면 '…백만원580만원' 같은 깨진 표기가 생긴다."""
+    con = sqlite3.connect(tmp_path / "news.sqlite")
+    con.execute("UPDATE news SET sentences = ? WHERE url LIKE '%91000001'",
+                ("삼성바이오로직스가 Novartis Pharma AG와 5110억5800만원 규모의 의약품 위탁생산 계약을 맺었다.",))
+    con.commit(); con.close()
+    evs = [e for e in build_dataset(dart_db=events["dart_db"], news_db=tmp_path / "news.sqlite").events if e.articles]
+    cases = [c for c in build_cases(evs, dart_db=events["dart_db"], split="dev") if c["rcept_nos"] == [NOVARTIS]
+             and c["type"] in ("original", "unit_reexpress", "amount_out")]
+    texts = [c["article"]["text"] for c in cases]
+    assert any("5110억5800만원" in t for t in texts)  # original
+    assert all("5800만원" not in t or "5110억5800만원" in t for t in texts)
+    assert any("511,058백만원" in t for t in texts)  # 같은 값을 백만원으로
     novartis = [c for c in cases_of(events, "unit_reexpress") if c["rcept_nos"] == [NOVARTIS]]
     assert novartis and all(c["expected"] == "일치" for c in novartis)
     # 5111억 = 5천111억 = 511,100백만 (같은 값, 같은 유효 자리)
@@ -326,6 +340,9 @@ def test_failures_and_missing_claims_are_counted_per_type_and_saved(events, tmp_
         c["case_id"] for c in cases if c["type"] in ("amount_out", "period_change"))
     f = next(f for f in failures if f["type"] == "amount_out")
     assert f["outcome"] == "wrong" and f["matched"][0]["label"] == "일치" and f["article"]["text"]
+    miss = next(f for f in failures if f["type"] == "period_change")
+    assert miss["outcome"] == "missing" and miss["claims"] == []  # 엔진이 뽑은 주장 전부(진단용)
+    assert {c["field"] for c in f["claims"]} == {"계약금액", "계약 내용"}
 
 
 def test_test_split_cases_run_only_through_the_test_access_guard(events, tmp_path):

@@ -24,7 +24,7 @@ _AMOUNT = re.compile(
     rf"(?P<bm>{_NUM})\s*백만\s*원"
     rf"|(?P<jo>\d+(?:\.\d+)?)\s*조(?:\s*(?:(?P<jc>\d)\s*천\s*(?P<jcr>{_NUM})?|(?P<je>{_NUM}))\s*억)?"
     rf"|(?:(?P<ec>\d)\s*천\s*(?P<ecr>{_NUM})?|(?P<e>{_NUM}))\s*억"
-    r")(?P<won>\s*원)?(?P<q>\s*(?:대|이상|넘|돌파|초과))?"
+    r")(?:(?<=억)\s*(?P<man>\d,\d{3}|\d{1,4})\s*만)?(?P<won>\s*원)?(?P<q>\s*(?:대|이상|넘|돌파|초과))?"
 )
 _FOREIGN = re.compile(r"\s*(?:달러|유로|엔|위안|불|弗|파운드)")
 _LOWER_ONLY = ("이상", "넘", "돌파", "초과")
@@ -92,7 +92,9 @@ def find_amounts(text: str) -> list[Mention]:
             style, comma = "cheon", False
         else:
             value, style, comma = _d(g["e"]) * EOK, "eok", "," in g["e"]
-        if value <= 0:
+        if g["man"]:  # 억 아래 만 단위 꼬리("991억3200만원")까지 한 표기
+            value, style = value + _d(g["man"]) * 10**4, "eok_man"
+        if value <= 0 or re.match(r"\d", text[m.end():m.end() + 1]):
             continue
         q = (g["q"] or "").strip()
         q = "이상" if q in _LOWER_ONLY else q
@@ -124,6 +126,12 @@ def render(value: Decimal, style: str, *, comma: bool = False, won: bool = True)
         if bm == bm.to_integral_value() and bm > 0:
             return f"{num(int(bm))}백만원"
         return None
+    if style == "eok_man":
+        man = value / 10**4
+        if man != man.to_integral_value() or value < EOK:
+            return None
+        e, rest = divmod(int(man), 10**4)
+        return f"{num(e)}억" + (f"{rest}만" if rest else "") + ("원" if won else "")
     if eok != eok.to_integral_value() or eok <= 0:
         return None
     eok_i = int(eok)
