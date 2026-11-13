@@ -67,6 +67,9 @@ def build_parser() -> argparse.ArgumentParser:
     from xcheck.evaluate import cli as eval_cli
     eval_cli.add_parser(sub)
 
+    from xcheck.metamorphic import cli as metamorphic_cli
+    metamorphic_cli.add_parser(sub)
+
     from xcheck.audit import cli as audit_cli
     audit_cli.add_parser(sub)
 
