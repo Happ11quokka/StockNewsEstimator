@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from types import SimpleNamespace as NS
 
 import pytest
 
@@ -266,3 +267,248 @@ def test_cli_label_is_a_dry_run_by_default_and_sends_nothing(tmp_path, frozen, c
     out = capsys.readouterr().out
     assert "dry-run" in out and "judge 호출 1" in out
     assert not (tmp_path / "labels").exists()
+
+
+# ---------- Message Batches 경로(--batch) ----------
+
+class FakeAnthropic:
+    """Anthropic SDK 대역: messages.batches.create/retrieve/results + 동기 beta.messages.create.
+
+    answer(params, nth) → judge 출력 dict. nth 는 같은 요청 본문을 몇 번째로 받았는지(0부터) —
+    같은 입력을 두 번 물으면 서로 다른 답을 줄 수 있게 한다.
+    outcome(custom_id, params) → "succeeded" | "errored" | "expired" | "refusal" (기본 succeeded).
+    polls_before_end: 배치마다 retrieve 가 in_progress 를 돌려주는 횟수.
+    """
+
+    USAGE = dict(input_tokens=1000, output_tokens=500, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+
+    def __init__(self, answer, outcome=lambda cid, params: "succeeded", polls_before_end=0):
+        self.answer, self.outcome, self.polls_before_end = answer, outcome, polls_before_end
+        self.batches: dict[str, list[dict]] = {}
+        self.polls: dict[str, int] = {}
+        self.sync: list[dict] = []
+        self._seen: dict[str, int] = {}
+        self.messages = NS(batches=NS(create=self._create, retrieve=self._retrieve, results=self._results))
+        self.beta = NS(messages=NS(create=self._sync_create))
+
+    def _nth(self, params) -> int:
+        k = json.dumps(params, sort_keys=True, ensure_ascii=False)
+        self._seen[k] = self._seen.get(k, 0) + 1
+        return self._seen[k] - 1
+
+    def _message(self, params, nth, stop_reason="end_turn"):
+        text = json.dumps(self.answer(params, nth), ensure_ascii=False)
+        return NS(model=params["model"], stop_reason=stop_reason, stop_details=None, usage=NS(**self.USAGE),
+                  content=[NS(type="thinking", thinking=""), NS(type="text", text=text)])
+
+    def _create(self, requests):
+        bid = f"msgbatch_{len(self.batches) + 1:03d}"
+        reqs = [dict(r) for r in requests]
+        assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", r["custom_id"]) for r in reqs)
+        assert len({r["custom_id"] for r in reqs}) == len(reqs)
+        assert all("fallbacks" not in r["params"] and "betas" not in r["params"] for r in reqs)
+        for r in reqs:
+            r["nth"] = self._nth(r["params"])
+        self.batches[bid] = reqs
+        self.polls[bid] = 0
+        return NS(id=bid, processing_status="in_progress")
+
+    def _retrieve(self, bid):
+        self.polls[bid] += 1
+        done = self.polls[bid] > self.polls_before_end
+        return NS(id=bid, processing_status="ended" if done else "in_progress",
+                  request_counts=NS(processing=0 if done else len(self.batches[bid])))
+
+    def _results(self, bid):
+        for r in reversed(self.batches[bid]):  # 결과 순서는 요청 순서와 다를 수 있다
+            kind = self.outcome(r["custom_id"], r["params"])
+            if kind in ("succeeded", "refusal"):
+                msg = self._message(r["params"], r["nth"], "refusal" if kind == "refusal" else "end_turn")
+                res = NS(type="succeeded", message=msg)
+            elif kind == "errored":
+                res = NS(type="errored", error=NS(type="api_error"))
+            else:
+                res = NS(type=kind)
+            yield NS(custom_id=r["custom_id"], result=res)
+
+    def _sync_create(self, *, betas=None, fallbacks=None, **params):
+        self.sync.append(params)
+        return self._message(params, self._nth(params))
+
+    @property
+    def created(self) -> int:
+        return len(self.batches)
+
+
+def judge_answer(labels=("정정 후 일치", "일치")):
+    """같은 입력의 n 번째 답은 labels[n] 라벨(기사마다 금액 주장 하나)."""
+    def answer(params, nth):
+        ids = re.findall(r"article_id: (\S+)", params["messages"][0]["content"])
+        claim = amount_claim(label=labels[min(nth, len(labels) - 1)])
+        return {"articles": [{"article_id": i, "claims": [claim]} for i in ids]}
+    return answer
+
+
+def _llms(tmp_path, client, runs=2, offline=False):
+    from xcheck.llm import LLM
+    base = tmp_path / "llm_cache"
+    return [LLM(cache_dir=base if n == 1 else base / f"judge_run{n}", log_path=tmp_path / "llm_calls.jsonl",
+                offline=offline, _client=client) for n in range(1, runs + 1)]
+
+
+def _split_kw(frozen, out):
+    return dict(dart_db=frozen["dart_db"], news_db=frozen["news_db"], manifest_path=frozen["manifest_path"],
+                out_dir=out)
+
+
+NO_WAIT = {"poll_s": 0, "sleep": lambda s: None}
+
+
+def _files(out, split):
+    return {n: (out / f"{split}.run{n}.jsonl").read_text() for n in (1, 2)}
+
+
+def test_batch_labels_are_cached_so_a_sync_rerun_replays_identical_files(tmp_path, frozen):
+    client = FakeAnthropic(judge_answer())
+    out = tmp_path / "labels"
+    label_split(frozen["split"], llms=_llms(tmp_path, client), batch=True, batch_opts=NO_WAIT,
+                **_split_kw(frozen, out))
+    assert client.created == 1 and client.sync == []
+
+    # 같은 캐시로 --batch 없이 다시: 네트워크 없이(오프라인) 재생만으로 같은 라벨 파일
+    again = tmp_path / "labels_again"
+    label_split(frozen["split"], llms=_llms(tmp_path, FakeAnthropic(judge_answer()), offline=True),
+                **_split_kw(frozen, again))
+    assert _files(again, frozen["split"]) == _files(out, frozen["split"])
+
+
+def test_batch_cost_in_the_summary_is_half_the_sync_price(tmp_path, frozen):
+    # 요청마다 입력 1,000 · 출력 500 토큰: opus 5.5 정가 $0.004 + $0.010 = $0.014 → Batch $0.007, 2회면 $0.014
+    summary = label_split(frozen["split"], llms=_llms(tmp_path, FakeAnthropic(judge_answer())), batch=True,
+                          batch_opts=NO_WAIT, **_split_kw(frozen, tmp_path / "labels"))
+    assert summary["cost_usd"] == pytest.approx(0.014)
+    assert [c["cost_usd"] for c in summary["cost_by_run"]] == pytest.approx([0.007, 0.007])
+    assert [c["batch"] for c in summary["cost_by_run"]] == [1, 1]
+    assert summary["batch"]["batch_ids"] == ["msgbatch_001"] and summary["batch"]["failed"] == 0
+
+
+def test_two_batch_runs_ask_the_same_input_twice_and_keep_both_answers(tmp_path, frozen):
+    client = FakeAnthropic(judge_answer(("정정 후 일치", "일치")))
+    out = tmp_path / "labels"
+    summary = label_split(frozen["split"], llms=_llms(tmp_path, client), batch=True, batch_opts=NO_WAIT,
+                          **_split_kw(frozen, out))
+
+    [reqs] = client.batches.values()
+    assert len(reqs) == 2 and reqs[0]["params"] == reqs[1]["params"]  # 같은 본문을 두 번 묻는다
+    labels = {n: json.loads(t)["verdicts"][0]["label"] for n, t in _files(out, frozen["split"]).items()}
+    assert set(labels.values()) == {"정정 후 일치", "일치"}
+    assert summary["consistency"]["agreement"] == 0.0
+
+
+@pytest.mark.parametrize("failures", [("errored", "expired"), ("refusal", "canceled")])
+def test_failed_batch_requests_are_retried_synchronously_at_full_price(tmp_path, frozen, failures):
+    kinds = iter(failures)
+    client = FakeAnthropic(judge_answer(("일치",)), outcome=lambda cid, params: next(kinds))
+    out = tmp_path / "labels"
+    summary = label_split(frozen["split"], llms=_llms(tmp_path, client), batch=True, batch_opts=NO_WAIT,
+                          **_split_kw(frozen, out))
+
+    assert client.created == 1 and len(client.sync) == 2  # 실패 2건은 동기(정가)로 다시 묻는다
+    assert summary["batch"]["failed"] == 2 and summary["batch"]["succeeded"] == 0
+    assert all(json.loads(t)["verdicts"][0]["label"] == "일치" for t in _files(out, frozen["split"]).values())
+    assert summary["cost_usd"] == pytest.approx(0.028)  # 정가 $0.014 × 2
+
+
+def test_an_interrupted_batch_run_resumes_polling_instead_of_resubmitting(tmp_path, frozen):
+    client = FakeAnthropic(judge_answer(), polls_before_end=1)
+    out = tmp_path / "labels"
+
+    def interrupt(seconds):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        label_split(frozen["split"], llms=_llms(tmp_path, client), batch=True,
+                    batch_opts={"poll_s": 0, "sleep": interrupt}, **_split_kw(frozen, out))
+    state = json.loads((out / f"{frozen['split']}.batch.json").read_text())
+    assert [b["id"] for b in state["batches"]] == ["msgbatch_001"]
+
+    summary = label_split(frozen["split"], llms=_llms(tmp_path, client), batch=True, batch_opts=NO_WAIT,
+                          **_split_kw(frozen, out))
+    assert client.created == 1 and client.sync == []
+    assert summary["batch"]["batch_ids"] == ["msgbatch_001"] and summary["cost_usd"] == pytest.approx(0.014)
+
+    # 다 받은 뒤 다시 돌리면 아무것도 보내지 않는다
+    label_split(frozen["split"], llms=_llms(tmp_path, client), batch=True, batch_opts=NO_WAIT,
+                **_split_kw(frozen, out))
+    assert client.created == 1 and client.sync == []
+
+
+def test_requests_over_the_batch_limit_go_out_as_several_batches(tmp_path, frozen):
+    client = FakeAnthropic(judge_answer())
+    summary = label_split(frozen["split"], llms=_llms(tmp_path, client), batch=True,
+                          batch_opts={**NO_WAIT, "max_requests": 1}, **_split_kw(frozen, tmp_path / "labels"))
+    assert client.created == 2 and [len(r) for r in client.batches.values()] == [1, 1]
+    assert summary["batch"]["batch_ids"] == ["msgbatch_001", "msgbatch_002"]
+    assert summary["cost_usd"] == pytest.approx(0.014)
+
+
+def test_batch_mode_refuses_to_send_when_the_llm_is_offline(tmp_path, frozen):
+    from xcheck.llm import LLMCacheMiss
+    client = FakeAnthropic(judge_answer())
+    with pytest.raises(LLMCacheMiss):
+        label_split(frozen["split"], llms=_llms(tmp_path, client, offline=True), batch=True, batch_opts=NO_WAIT,
+                    **_split_kw(frozen, tmp_path / "labels"))
+    assert client.created == 0
+
+
+def test_submit_batch_only_submits_and_a_later_label_run_collects(tmp_path, frozen):
+    """여러 분할을 한 명령으로 돌릴 때: 먼저 분할마다 제출만 하고, 그다음 차례로 회수한다(대기 1번)."""
+    from xcheck.label import submit_batch
+
+    client = FakeAnthropic(judge_answer(), polls_before_end=5)
+    out = tmp_path / "labels"
+    ids = submit_batch(frozen["split"], llms=_llms(tmp_path, client), **_split_kw(frozen, out))
+    assert ids == ["msgbatch_001"] and client.polls["msgbatch_001"] == 0
+    assert not (out / f"{frozen['split']}.run1.jsonl").exists()
+
+    label_split(frozen["split"], llms=_llms(tmp_path, client), batch=True, batch_opts=NO_WAIT,
+                **_split_kw(frozen, out))
+    assert client.created == 1 and client.sync == []
+    assert (out / f"{frozen['split']}.run1.jsonl").exists()
+
+
+def test_dry_run_estimate_shows_the_batch_price_too(tmp_path, frozen, capsys):
+    from xcheck.cli import main
+    from xcheck.label import estimate
+
+    est = estimate(frozen["split"], dart_db=frozen["dart_db"], news_db=frozen["news_db"],
+                   manifest_path=frozen["manifest_path"], runs=2)
+    assert est["cost_usd_est_total_batch"] == pytest.approx(est["cost_usd_est_total"] / 2, abs=0.01)
+    # Batch 안 프롬프트 캐시 적중은 보장되지 않는다 → 캐시 없이 센 상한도 낸다
+    assert est["cost_usd_est_total_batch_nocache"] >= est["cost_usd_est_total_batch"]
+
+    assert main(["label", "--split", frozen["split"], "--batch", "--dart-db", str(frozen["dart_db"]),
+                 "--news-db", str(frozen["news_db"]), "--manifest", str(frozen["manifest_path"]),
+                 "--out", str(tmp_path / "labels")]) == 0
+    out = capsys.readouterr().out
+    assert "dry-run" in out and "Batch" in out
+    assert not (tmp_path / "labels").exists()
+
+
+def test_cli_send_batch_submits_one_batch_and_writes_labels(tmp_path, frozen, capsys, monkeypatch):
+    import anthropic
+    from xcheck.cli import main
+
+    client = FakeAnthropic(judge_answer())
+    monkeypatch.setattr(anthropic, "Anthropic", lambda *a, **k: client)
+    monkeypatch.setenv("XCHECK_LLM_CACHE", str(tmp_path / "llm_cache"))
+    monkeypatch.setenv("XCHECK_LLM_OFFLINE", "0")
+    monkeypatch.setattr("xcheck.llm_batch.POLL_S", 0)
+    out = tmp_path / "labels"
+    rc = main(["label", "--split", frozen["split"], "--send", "--batch", "--dart-db", str(frozen["dart_db"]),
+               "--news-db", str(frozen["news_db"]), "--manifest", str(frozen["manifest_path"]),
+               "--out", str(out)])
+    assert rc == 0 and client.created == 1 and client.sync == []
+    summary = json.loads((out / f"{frozen['split']}.summary.json").read_text())
+    assert summary["batch"]["batch_ids"] == ["msgbatch_001"] and summary["cost_usd"] == pytest.approx(0.014)
+    assert (tmp_path / "llm_cache" / "judge_run2").is_dir()  # 2회째는 별도 캐시(같은 입력을 실제로 다시 묻는다)
