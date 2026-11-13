@@ -37,6 +37,7 @@ QUERY_RULES = "v1"  # 아래 검색 규칙을 바꾸면 올린다(live manifest 
 GENERIC_KEYWORDS = ("공급계약", "수주")
 GENERIC_PAGES = 10  # 기업 단위 일반 질의는 정확도순 1~1000위(100건 × 10쪽). API 상한 start ≤ 1000
 DISPLAY = 100
+MAX_ARTICLES_PER_FILING_DAY = 3  # live 기사 선별: 사건 공시일마다 제목이 다른 앞선 3건(select_articles)
 
 # 기업 표기 변형(종목코드 기준). 기사 제목은 약칭·상장명·영문 표기를 쓴다.
 # query: 검색어로도 쓰는 이름, mention: 기사에 기업이 나왔는지 볼 때만 쓰는 약칭.
@@ -273,16 +274,67 @@ def index_responses(events: Sequence[Event], news_db: Path) -> int:
     return n
 
 
+_AMOUNT_SPAN = re.compile(r"\d[\d,]*(?:\.\d+)?\s*(?:조\s*(?:\d[\d,]*\s*[천백십]?\s*)?억?|[천백십]?\s*억)"
+                          r"(?:\s*원)?(?:대|\s*이상|\s*넘는)?")
+_TITLE_KEY = re.compile(r"[^0-9a-z가-힣]")
+
+
+def mentions_contract(text: str, disclosures) -> bool:
+    """기사(제목 + description)가 이 계약을 가리키는가: 공시 금액과 반올림 동치인 금액(verify.amounts 규칙)이나
+    공시 상대방 이름이 나온다. NAVER 는 여러 매체가 같은 기업의 다른 수주·주가 기사를 쏟아내서, 02 의 계약 키워드만으로는
+    이 계약 기사와 구분되지 않는다."""
+    from xcheck.verify.amounts import parse_amount
+
+    flat = re.sub(r"\s+", "", text or "")
+    found = [a for m in _AMOUNT_SPAN.finditer(text or "") if (a := parse_amount(m.group(0)))]
+    for d in disclosures:
+        if d.amount_krw and any(a.matches(d.amount_krw) for a in found):
+            return True
+        cp = _counterparty_keyword(d.counterparty)
+        if cp and cp.replace(" ", "") in flat:
+            return True
+    return False
+
+
+def select_articles(ev: Event) -> list:
+    """02 연결 기사 중 live 에 쓸 것: 이 계약을 언급하고(mentions_contract), 기준 공시일(기사 날짜 이전 가장 가까운
+    사건 공시일)마다 제목이 다른 앞선 MAX_ARTICLES_PER_FILING_DAY 건. 매경 데이터의 사건당 기사(약 2.9)와 규모를 맞춘다."""
+    days = sorted({d.rcept_dt for d in ev.disclosures})
+    kept, per_day, titles = [], {}, set()
+    for a in sorted(ev.articles, key=lambda a: (a.published_at, a.url)):
+        ymd = a.published_at[:10].replace("-", "")
+        anchor = max((d for d in days if d <= ymd), default=None)
+        if anchor is None:
+            continue
+        shown = [d for d in ev.disclosures if d.rcept_dt <= ymd]
+        if not mentions_contract(f"{a.title or ''} {a.sentences or ''}", shown):
+            continue
+        key = _TITLE_KEY.sub("", (a.title or "").lower())
+        if key in titles or per_day.get(anchor, 0) >= MAX_ARTICLES_PER_FILING_DAY:
+            continue
+        titles.add(key)
+        per_day[anchor] = per_day.get(anchor, 0) + 1
+        kept.append(a)
+    return kept
+
+
 def build_live(*, dart_db: Path, news_db: Path):
     """합친 DART DB + news 표 → 사건(02 묶기) + 기사(02 연결: 같은 종목, 공시일 0~+3일 KST, 계약 키워드,
-    한 기사는 가장 가까운 앞 공시의 사건 하나에만). 최초 공시일 2026-01-01 이후이고 기사가 붙은 사건 = live."""
+    한 기사는 가장 가까운 앞 공시의 사건 하나에만) → live 선별(select_articles).
+    최초 공시일 2026-01-01 이후이고 선별 뒤 기사가 남은 사건 = live. 규칙별 기사 수는 links 에 news_* 로 남긴다."""
     from . import Dataset
     from .events import attach_news, group_events
 
     events, links = group_events(dart_db)
     attach_news(events, news_db)
     for ev in events:
-        ev.split = LIVE if ev.start_date >= LIVE_START and ev.articles else None
+        if ev.start_date < LIVE_START:
+            ev.split = None
+            continue
+        links["news_02_rule"] += len(ev.articles)
+        ev.articles = select_articles(ev)
+        links["news_selected"] += len(ev.articles)
+        ev.split = LIVE if ev.articles else None
     return Dataset(events, links)
 
 
@@ -296,6 +348,8 @@ def live_rules() -> dict:
     return {"start_from": LIVE_START, "news_window_days": NEWS_WINDOW_DAYS, "keywords": list(KEYWORDS),
             "grouping": RULES["grouping"], "news_source": "naver_api_hub", "article_text": "title+description",
             "query_rules": QUERY_RULES, "generic_keywords": list(GENERIC_KEYWORDS), "generic_pages": GENERIC_PAGES,
+            "select": {"mentions_contract": "amount_round_equiv|counterparty",
+                       "max_articles_per_filing_day": MAX_ARTICLES_PER_FILING_DAY, "dedupe": "title"},
             "name_variants_sha256": hashlib.sha256(variants.encode("utf-8")).hexdigest()}
 
 
@@ -375,6 +429,7 @@ def summarize_live(ds) -> dict:
     hosts = Counter(re.sub(r"^https?://(www\.)?", "", a.url).split("/")[0] for a in arts)
     return {
         "candidates": len(cands), "events": len(live), "articles": len(arts),
+        "articles_02_rule": ds.links.get("news_02_rule", 0),
         "disclosures": sum(len(e.disclosures) for e in live),
         "articles_per_event": _dist([len(e.articles) for e in live]),
         "companies": len({e.stock_code for e in live}), "companies_candidates": len({e.stock_code for e in cands}),
@@ -395,7 +450,8 @@ def summary_lines(s: dict) -> list[str]:
     d, t = s["description_chars"], s["title_chars"]
     ape = s["articles_per_event"]
     lines = [f"live 사건 {s['events']} / 후보 {s['candidates']} · 기사 {s['articles']} · 공시 {s['disclosures']}"
-             f" · 기업 {s['companies']}/{s['companies_candidates']}",
+             f" · 기업 {s['companies']}/{s['companies_candidates']}"
+             f" (02 규칙 연결 {s['articles_02_rule']} → 계약 언급·공시일당 {MAX_ARTICLES_PER_FILING_DAY}건 선별)",
              f"사건 최초 공시일 {s['event_start_range'][0]} ~ {s['event_start_range'][1]}, "
              f"기사 {s['article_date_range'][0]} ~ {s['article_date_range'][1]}"]
     if ape.get("n"):

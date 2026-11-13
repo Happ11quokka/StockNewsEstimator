@@ -203,6 +203,18 @@ ROUTES = {
         # 다른 기업 기사 → 기업 이름이 없으니 연결 안 함
         naver_item("효성중공업, 변압기 수주", "효성중공업이 한전 변압기를 수주했다.",
                    "Fri, 10 Apr 2026 18:00:00 +0900", "https://news.example.com/a/6"),
+        # 02 규칙(계약 키워드)은 통과하지만 이 계약의 금액·상대방이 없다 → live 에서는 빼기
+        naver_item("LS일렉트릭, 美 데이터센터 수주 기대감에 강세", "LS일렉트릭 주가가 수주 기대감에 올랐다.",
+                   "Sat, 11 Apr 2026 08:00:00 +0900", "https://news.example.com/a/8"),
+        # 같은 계약 기사가 여러 매체에 → 공시일마다 제목이 다른 앞선 기사 3건만
+        naver_item("LS일렉트릭, 한전과 523억 변압기 <b>공급계약</b>", "같은 제목 다른 매체.",
+                   "Fri, 10 Apr 2026 18:00:00 +0900", "https://news.example.com/a/12"),
+        naver_item("LS일렉트릭 523억 수주", "LS일렉트릭이 한전 변압기를 수주했다.",
+                   "Sat, 11 Apr 2026 09:00:00 +0900", "https://news.example.com/a/9"),
+        naver_item("LS일렉트릭, 한국전력공사 변압기 계약", "계약금액은 523억원이다. LS일렉트릭 발표.",
+                   "Sat, 11 Apr 2026 10:00:00 +0900", "https://news.example.com/a/10"),
+        naver_item("LS일렉트릭, 523억 규모 변압기 공급", "LS일렉트릭 공급 계약.",
+                   "Sun, 12 Apr 2026 10:00:00 +0900", "https://news.example.com/a/11"),
     ],
     # 2023 원계약의 2026 정정 기사 → 2023 사건에 붙고 live 에는 들어가지 않는다
     "삼성바이오 공급계약": [
@@ -232,11 +244,21 @@ def test_live_split_is_2026_events_with_articles_linked_by_the_02_rules(built):
     assert bio.articles[0].published_at == "2026-01-06T09:10:00+09:00"
     # 같은 사건의 정정(04-13) 기준 +3일 기사도 붙는다. originallink 가 비면 네이버 link
     ls = live["EV20260410800003"]
-    assert [a.url for a in ls.articles] == ["https://n.news.naver.com/4", "https://news.example.com/a/5"]
+    assert "https://news.example.com/a/5" in [a.url for a in ls.articles]
+    assert "https://n.news.naver.com/4" in [a.url for a in ls.articles]
 
     old = next(e for e in ds.events if "20260120800002" in {d.rcept_no for d in e.disclosures})
     assert old.start_date < "20260101" and old.split is None
     assert [a.url for a in old.articles] == ["https://news.example.com/a/7"]
+
+
+def test_live_keeps_articles_naming_this_contracts_amount_or_counterparty_three_distinct_titles_per_filing_day(
+        built):
+    ls = next(e for e in built["ds"].split("live") if e.event_id == "EV20260410800003")
+    # 04-10 공시 몫: 금액·상대방이 나온 기사 중 제목이 다른 앞선 3건(a/12 는 a/4 와 같은 제목, a/11 은 4번째)
+    # 04-13 정정 몫: 정정 금액 550억이 나온 a/5. a/8 은 계약 키워드만 있고 이 계약 언급이 없어 빠진다
+    assert [a.url for a in ls.articles] == ["https://n.news.naver.com/4", "https://news.example.com/a/9",
+                                            "https://news.example.com/a/10", "https://news.example.com/a/5"]
 
 
 def test_article_text_for_engine_and_judge_is_title_plus_naver_description_only(built):
@@ -261,7 +283,7 @@ def test_linked_articles_are_stored_with_links_kst_time_and_the_query_that_found
                        "https://news.example.com/a/1", "삼성바이오, 노바티스와 3000억 위탁생산 계약",
                        "삼성바이오로직스는 5일 노바티스와 3000억원 규모 위탁생산 계약을 맺었다고 공시했다.",
                        "2026-01-06T09:10:00+09:00", "삼성바이오로직스 Novartis")
-    assert len(rows) == 3
+    assert len(rows) == 5
 
 
 def test_building_without_cached_responses_refuses_instead_of_calling_naver(live_events, tmp_path):
@@ -354,7 +376,7 @@ def test_cli_live_build_send_freezes_and_a_rerun_makes_no_new_calls(cli_paths, c
     out = capsys.readouterr().out
     sent = len(cli_paths["fake"].requests)
     assert sent > 0
-    assert "live 사건 2" in out and "기사 3" in out and "설명 길이" in out
+    assert "live 사건 2" in out and "기사 5" in out and "설명 길이" in out
     frozen = cli_paths["manifest"].read_text(encoding="utf-8")
 
     assert main(cli_paths["args"] + ["--send", "--freeze"]) == 0
@@ -373,13 +395,13 @@ def test_label_and_eval_take_the_live_split_as_a_dry_run_without_the_test_access
     paths = ["--dart-db", str(cli_paths["live_dart"]), "--news-db", str(cli_paths["news_db"]),
              "--manifest", str(cli_paths["manifest"])]
     assert main(["label", "--split", "live", *paths]) == 0
-    assert "[dry-run] live: 사건 2 · 기사 3" in capsys.readouterr().out
+    assert "[dry-run] live: 사건 2 · 기사 5" in capsys.readouterr().out
 
     access = cli_paths["tmp"] / "test_access.jsonl"
     assert main(["eval", "--split", "live", *paths, "--labels", str(cli_paths["tmp"] / "labels"),
                  "--access-log", str(access)]) == 0
     out = capsys.readouterr().out
-    assert "[dry-run] live: 사건 2 · 기사 3" in out and "테스트 접근" not in out
+    assert "[dry-run] live: 사건 2 · 기사 5" in out and "테스트 접근" not in out
     assert not access.exists()
 
 
