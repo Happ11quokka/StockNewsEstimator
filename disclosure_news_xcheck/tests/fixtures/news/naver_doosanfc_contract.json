@@ -1,0 +1,29 @@
+{
+  "lastBuildDate": "Fri, 13 Nov 2026 00:45:45 +0900",
+  "total": 3,
+  "start": 1,
+  "display": 3,
+  "items": [
+    {
+      "title": "<b>두산퓨얼셀</b>, 한국종합기술과 304억 연료전지 <b>공급계약</b> &quot;체결&quot;",
+      "originallink": "https://news.example.com/a/1001",
+      "link": "https://n.news.naver.example/article/1001",
+      "description": "<b>두산퓨얼셀</b>은 19일 한국종합기술과 304억원 규모 연료전지 시스템 <b>공급계약</b>을 체결했다고 공시했다.",
+      "pubDate": "Thu, 19 Mar 2026 16:20:00 +0900"
+    },
+    {
+      "title": "<b>두산퓨얼셀</b>, 중국 시장 진출 확정",
+      "originallink": "https://news.example.com/a/0001",
+      "link": "https://news.example.com/a/0001",
+      "description": "<b>두산퓨얼셀</b>이 중국 시장에 진출한다.",
+      "pubDate": "Tue, 22 Nov 2022 09:00:00 +0900"
+    },
+    {
+      "title": "[오늘의 주요공시] <b>두산퓨얼셀</b> 등",
+      "originallink": "",
+      "link": "https://n.news.naver.example/article/1002",
+      "description": "<b>두산퓨얼셀</b>이 연료전지 <b>공급계약</b>을 공시했다.",
+      "pubDate": "Sun, 22 Mar 2026 23:59:00 +0900"
+    }
+  ]
+}
