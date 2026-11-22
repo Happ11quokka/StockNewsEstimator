@@ -1,6 +1,6 @@
 # StockNewsEstimator — Can ChatGPT Forecast Returns in the Korean Stock Market?
 
-**GPT 뉴스 감성 기반 한국 주식 롱숏 전략 연구 — 그리고 후속 파이프라인에 숨어 있던 룩어헤드(look-ahead) 버그를 찾아 정량적으로 정정한 기록.**
+**GPT 뉴스 감성 기반 한국 주식 롱숏 전략 연구, 후속 파이프라인의 룩어헤드(look-ahead) 버그를 찾아 정정한 기록, 그리고 그 경험을 이어 "뉴스가 말한 것을 공시로 확인하는" 교차검증 에이전트(진행 중).**
 
 <p align="center">
   <img src="https://img.shields.io/badge/APAF_2025-Accepted-007EC6?style=flat-square" alt="APAF 2025" />
@@ -11,18 +11,24 @@
   <img src="https://img.shields.io/badge/tests-12%20passing-2CA02C?style=flat-square" alt="tests passing" />
   <img src="https://img.shields.io/badge/Baseline_Return-%2B11.91%25-2CA02C?style=flat-square" alt="Return" />
   <img src="https://img.shields.io/badge/vs_KOSPI-%E2%88%9214.43%25-D62728?style=flat-square" alt="vs KOSPI" />
+  <br/>
+  <img src="https://img.shields.io/badge/xcheck-v1_in_progress-F2A900?style=flat-square" alt="xcheck v1 in progress" />
+  <img src="https://img.shields.io/badge/Model-Claude_Sonnet_5.5_%7C_Opus_5.5-D97757?style=flat-square&logo=anthropic&logoColor=white" alt="Claude" />
+  <img src="https://img.shields.io/badge/xcheck_tests-325%20passing-2CA02C?style=flat-square" alt="xcheck tests passing" />
+  <img src="https://img.shields.io/badge/test_macro--F1-0.849-2CA02C?style=flat-square" alt="test macro-F1" />
 </p>
 
 ---
 
 ## Overview
 
-이 레포는 두 층으로 구성됩니다.
+이 레포는 세 층으로 구성됩니다.
 
 1. **2025 논문** — *"Can ChatGPT Forecast Returns in the Korean Stock Market?"* (Park·Lim·Kang, APAF 2025 accepted / KAFE 2025 submitted). GPT-4.1 Nano로 매일경제 뉴스(약 50만 건, 2022.01–2025.03)의 감성을 분류하고, FnGuide 일별 주가와 결합해 뉴스 발행 시점(PRE/IN/AFTER/DAY-OFF)별로 분화된 롱-숏 전략을 백테스트했습니다. 결과: **누적수익률 +11.91%(Sharpe 0.38) vs KOSPI −14.43%**.
 2. **2026 후속 감사 (`followup_2025_lookahead_audit/`)** — 후속 파이프라인이 비정상적으로 높은 수익률(+640%~+2,183%)을 보고하면서 시작된 **버그 진단·정정·검증 프로젝트**입니다. 원인은 뉴스 발행시각의 **타임존 버그(KST→UTC, −9시간)** 로, 아직 공개되지 않은 뉴스의 가격반응을 미리 포착하는 룩어헤드 편향이었습니다. 정정 후 수익률은 **+12.78%로 정상화**되어 2025 논문과 정합합니다. 이어서 팀원이 제출한 "선반영(Pre-emption) 필터" 최종보고서도 코드 레벨로 재감사해, ISIN 조인 버그와 순위(rank) 계산의 룩어헤드를 발견·정정하고 통계적으로 재검증했습니다.
+3. **2026 공시·뉴스 교차검증 에이전트 (`disclosure_news_xcheck/`, 진행 중)** — 정정 엔진 기준 세그먼트 알파가 모두 유의하지 않았으므로, 질문을 "뉴스로 수익률을 맞힌다"에서 **"뉴스가 말한 것을 공시로 확인한다"** 로 바꿨습니다. 기사와 기준일을 넣으면 기사 속 계약금액·상대방·기간 주장을 기준일까지 공개된 DART 공시와 대조해 **일치 / 불일치 / 정정 후 일치 / 판단불가**로 판정하고 근거 접수번호를 붙입니다. 감사에서 얻은 원칙(KST 시각, 종목코드 6자리 문자열 조인, 미래 정보 혼입 금지)을 하드 규칙으로 가져왔고, 시간 분할한 테스트에서 **규칙 숫자 정답 macro-F1 0.849 · 판정 정밀도 0.995 · as-of 위반 0** 을 기록했습니다(중간 테스트, 접근 1/2). 상세: [`disclosure_news_xcheck/README.md`](disclosure_news_xcheck/README.md)
 
-> 이 프로젝트는 "GPT 감성이 알파를 만드는가"라는 질문에서 출발해, **"그 알파가 진짜인가(버그의 산물이 아닌가)"를 검증하는 데이터 정합성 감사**로 확장된 사례입니다.
+> 이 레포는 "GPT 감성이 알파를 만드는가"라는 질문에서 출발해, **"그 알파가 진짜인가(버그의 산물이 아닌가)"를 검증하는 데이터 정합성 감사**로 확장됐고, 다시 **"뉴스 속 사실이 진짜인가(공시와 맞는가)"를 검증하는 에이전트**로 이어지고 있습니다.
 
 ---
 
@@ -56,6 +62,14 @@
 
 전체 흐름은 3단계입니다 — **① 2025 논문 파이프라인 → ② 2026 후속 파이프라인의 룩어헤드 버그 진단·정정·세그먼트 분석 → ③ 팀원의 선반영 필터 코드에 대한 감사·정정·3자 재현 검증**. 색상: 파랑=입력/데이터, 주황=처리/감사/정정, 보라=GPT/외부 LLM 호출, 빨강=버그/실패 상태, 초록=정정·검증된 결과, 노랑=최종 산출물/보고서. (draw.io 원본: [`docs/architecture.drawio`](docs/architecture.drawio) · 논문 원본 파이프라인 다이어그램은 [`pipeline.png`](pipeline.png)로 계속 보존)
 
+### 2026 공시·뉴스 교차검증 에이전트 — 목표 구조 (발표자료 기준)
+
+<p align="center">
+  <img src="disclosure_news_xcheck/docs/presentation/target_pipeline.png" alt="공시·뉴스 리서치 에이전트 목표 파이프라인" width="900" />
+</p>
+
+발표자료([PDF](disclosure_news_xcheck/docs/presentation/발표자료_공시뉴스_교차검증_에이전트.pdf))에서 제시한 최종 그림입니다. OpenDART·뉴스·시세를 매일 밤 수집해 근거 저장소에 쌓고, LangGraph 에이전트가 공시 Agent와 뉴스 Agent로 근거를 모읍니다. 그 근거로 교차 검증 → 리스크 분석 → 리포트 작성을 거치고, 마지막 인용·숫자 검증(as-of 게이트)을 통과한 리포트만 내보냅니다. **v1은 이 중 파란 테두리의 핵심 노드인 "교차 검증"을 엔진으로 먼저 만들고**, 그 판정이 처음 보는 데이터에서도 맞는지 독립 지표로 증명하는 데 집중했습니다. v1 실제 구조(mermaid)와 평가 설계는 [`disclosure_news_xcheck/README.md#architecture`](disclosure_news_xcheck/README.md#architecture)에 있습니다.
+
 ---
 
 ## My Role — 팀 프로젝트 내 본인(임동현) vs 팀원(이재혁) 기여 구분
@@ -71,6 +85,8 @@
 | "선반영(Pre-emption) 필터" 아이디어·구현·최종보고서(`최종보고서_선반영필터_이재혁_2022020237.docx`) | **팀원 이재혁** | `codes_latest_최종본/README_안내.md`: "이재혁 제공", 문서명 자체에 팀원 학번 명시 |
 | 팀원 필터 코드에 대한 감사: ISIN 조인 zero-padding 버그, rank 계산의 룩어헤드 발견·정정(`isin_utils.py`, causal expanding rank), 단위테스트(`test_causal_rank.py`, `test_isin_utils.py`) | **본인 (임동현)** | 커밋 `907d4be` (fix: 최종 백테스트 ISIN 조인 및 룩어헤드 검증) |
 | 3자 비교 재현 엔진(`repro_filter/repro_engine.py`), 통계 재검정(t-test, Jobson–Korkie Sharpe test), 자체완결형 HTML 보고서 2건 | **본인 (임동현)** | 커밋 `3eeb098`, `b2f52c1`, `768893e`, `cebcfc0` |
+
+| 2026 공시·뉴스 교차검증 에이전트(`disclosure_news_xcheck/`) — 기획·발표, 스펙·티켓 설계, 엔진·평가 구현(Claude Code 에이전트와 함께 작업) | **본인 (임동현)** 단독 | 금융인공지능실무 개인 프로젝트, `disclosure_news_xcheck/` 커밋 이력 |
 
 **요약**: 원 논문의 리서치 디자인과 데이터 파이프라인은 팀 공동 작업(본인 2저자)이며, 2026년의 "선반영 필터" 아이디어와 최초 후속 파이프라인 구현은 팀원 이재혁의 것입니다. **본인이 실제로 수행한 것은 두 파이프라인 모두에서 나온 비정상적으로 높은 수익률의 근본원인을 통계적으로 진단하고, 코드를 정정하고, 독립적인 재현 엔진으로 검증한 감사(audit) 작업**입니다 — 버그 진단(타임존), 세그먼트 분석 엔진 신규 구현, 팀원 코드 감사(ISIN 조인 + look-ahead rank), 3자 재현·통계검정·보고서 작성까지 전 과정을 단독으로 수행했습니다.
 
@@ -115,6 +131,20 @@
 
 전체 근거: [`REPORT_수익률_원인분석.md`](followup_2025_lookahead_audit/REPORT_수익률_원인분석.md) · [`REPORT_세그먼트_분석.md`](followup_2025_lookahead_audit/REPORT_세그먼트_분석.md) · [`진행보고_2026_StockNewsEstimator_3자비교.html`](진행보고_2026_StockNewsEstimator_3자비교.html) · [`진행보고_2026_필터정정_3자비교.html`](진행보고_2026_필터정정_3자비교.html)
 
+### 4) 2026 공시·뉴스 교차검증 에이전트 (`disclosure_news_xcheck/`, 진행 중)
+
+사건 336개(원공시+정정+해지+매경 기사)를 2024-07-01 기준으로 시간 분할했습니다(train 140 · dev 35 · test 161). 판정은 사람 검수나 다른 회사 모델 없이 **엔진과 독립된 지표**로 쟀습니다. 기준은 LLM을 쓰지 않는 규칙 숫자 정답, 정답이 구성상 정해진 변형 테스트, DART DB 기계 대조 세 가지입니다. test는 최대 2회만 열 수 있게 잠가 두었습니다.
+
+| 지표 (독립) | test (접근 1/2) | 95% CI |
+|---|---:|---|
+| 규칙 숫자 정답 macro-F1 | **0.849** | 0.758–0.892 |
+| 숫자 판정 정밀도 | **0.995** | 0.988–1.000 |
+| 변형 테스트 통과율 (443건) | 0.953 | 0.919–0.980 |
+| 인용 유효성 / as-of 위반 | 1.000 / **0** | |
+
+- 외부 벤치마크 **FinDVer test(전문가 정답 1,700문항)** 에서 엔진은 **62.7%** 로, 같은 모델에 논문 CoT 프롬프트만 준 대조군(76.9%)과 GPT-4o(76.2%)보다 낮았습니다. 한국 공급계약용 판정 규칙이 일반 재무 주장에는 지나치게 엄격했기 때문이고, 다음 개선 대상으로 기록해 두었습니다. 정답 라벨용 Opus judge는 판정한 문항의 84.5%를 사람 정답과 맞혔습니다.
+- 남은 일: 최종 테스트(접근 2/2)와 재튜닝, 2026 실시간 공시·NAVER 기사 검증(186사건 동결 완료), 데모 3종과 결과 리포트. 마감 2026-12-13.
+
 ### 한계 (정직하게 명시)
 
 - 위 수치는 모두 **거래비용·슬리피지·상한가 체결불가를 반영하지 않은 총수익(gross)** 입니다.
@@ -131,6 +161,9 @@
 | **pandas / numpy / scipy** | 뉴스 30만+ 행 × 주가 100만+ 행의 조인·리샘플링과 t-test/Jobson–Korkie Sharpe 검정 등 통계 계산 |
 | **pykrx** | KRX 공식 데이터 소스 기반 무료 시가총액·OHLCV 수집 — 유료 데이터 벤더 없이 재현 가능한 파이프라인 구성 |
 | **pytest 기반 회귀 테스트(TDD)** | 룩어헤드/ISIN 조인처럼 "조용히 틀리는" 버그는 사후 육안 검증으로 못 잡음 → `test_causal_rank.py`, `test_isin_utils.py`, `test_segment_engine.py` 등으로 회귀 방지 |
+| **Claude Sonnet(추출·서술 판정) + 결정론 규칙(금액·기간·as-of)** — xcheck | LLM은 숫자를 토큰 조각으로 다뤄 금액·단위 비교에서 틀리기 쉬움 → 문장 이해만 LLM, 숫자와 시점은 코드가 판정. LLM 판정도 공시 원문 span이 실제로 있어야 인정 |
+| **시간 분할 + manifest 해시 동결 + 테스트 접근 2회 잠금** — xcheck | 결과를 보고 분할·기준을 바꾸는 것을 코드로 막음. 통과 기준 변경은 `runs/gate.json`에 사유와 함께 기록 |
+| **uv · FastAPI · pytest 녹화 픽스처** — xcheck | 네트워크·API 키 없이 325개 테스트가 돎. CLI와 API가 같은 `verify` 경로를 공유 |
 | **자체완결형 단일 HTML 보고서** | 서버/빌드 없이 브라우저로 바로 열리는 감사 보고서 — 팀/지도교수 공유용 |
 | **spec/plan 문서화(`docs/superpowers/`)** | 세그먼트 분석·3자 재현처럼 다단계 검증이 필요한 작업은 설계안(spec) → 구현계획(plan) → 코드 순으로 문서화해 재현성과 리뷰 가능성 확보 |
 
@@ -176,6 +209,19 @@ pytest -q codes_latest_최종본/tests codes/tests   # 12 passing
 
 > ⚠️ **보안**: `codes/sentiment.py`의 OpenAI API 키는 환경변수로 치환되어 있습니다(`export OPENAI_API_KEY="sk-..."`). 과거 하드코딩되어 있던 키는 폐기/재발급되었습니다.
 
+### 5. 공시·뉴스 교차검증 에이전트 (`disclosure_news_xcheck/`)
+
+```bash
+cd disclosure_news_xcheck
+uv sync
+uv run pytest -q                                   # 325 passed (오프라인, 녹화 응답)
+bash scripts/setup-keys.sh                         # ANTHROPIC / DART / NAVER HUB 키 → .env
+uv run xcheck verify --as-of 2023-07-04 --file article.txt
+uv run uvicorn xcheck.api:app                      # POST /verify · GET /health
+```
+
+실데이터 실행에는 DART 공시 DB(3.2GB, 레포 미포함 — `.env`의 `XCHECK_DART_DB`)와 `git lfs pull`로 받는 뉴스 xlsx가 필요합니다. 상세: [`disclosure_news_xcheck/README.md`](disclosure_news_xcheck/README.md#getting-started)
+
 ---
 
 ## Repository Contents
@@ -188,6 +234,7 @@ pytest -q codes_latest_최종본/tests codes/tests   # 12 passing
 | [`Session 2_1.PARK.pdf`](Session%202_1.PARK.pdf) | 학회 세션 발표 자료 |
 | `StockNewsEstimator/` | 2025 논문 코드 및 결과 그래프 |
 | `followup_2025_lookahead_audit/` | 2026 후속 감사: 원인분석·세그먼트·선반영필터 감사 보고서·코드·산출물 |
+| [`disclosure_news_xcheck/`](disclosure_news_xcheck/) | 2026 공시·뉴스 교차검증 에이전트(진행 중): 엔진·평가 코드, 스펙·티켓(`.scratch/`), 발표자료·아키텍처(`docs/presentation/`) |
 | [`진행보고_2026_StockNewsEstimator_3자비교.html`](진행보고_2026_StockNewsEstimator_3자비교.html) | 논문·정정본·팀원docx 3자 비교 자체완결형 보고서 |
 | [`진행보고_2026_필터정정_3자비교.html`](진행보고_2026_필터정정_3자비교.html) | 선반영 필터 룩어헤드 정정 3자 비교 자체완결형 보고서 |
 

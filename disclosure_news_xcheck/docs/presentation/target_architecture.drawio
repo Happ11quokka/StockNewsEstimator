@@ -1,0 +1,276 @@
+<mxfile host="localhost" pages="2">
+  <diagram id="472pxh9z-ya3e" name="리서치 파이프라인">
+    <mxGraphModel dx="817" dy="1232" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;fontSize=16;fontColor=#202124;whiteSpace=wrap;html=1;" value="&lt;b&gt;공시·뉴스 리서치 에이전트&lt;/b&gt; — 파이프라인" vertex="1">
+          <mxGeometry height="28" width="520" x="10" y="4" as="geometry" />
+        </mxCell>
+        <mxCell id="src" parent="1" style="rounded=1;arcSize=4;fillColor=none;strokeColor=#9AA0A6;dashed=1;verticalAlign=top;align=left;spacingLeft=8;fontSize=11;fontStyle=1;fontColor=#5F6368;container=1;collapsible=0;whiteSpace=wrap;html=1;" value="외부 데이터" vertex="1">
+          <mxGeometry height="210" width="155" x="10" y="70" as="geometry" />
+        </mxCell>
+        <mxCell id="s1" parent="src" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/account_balance/v6/24px.svg;html=1;" value="&lt;b&gt;OpenDART&lt;/b&gt;&lt;br&gt;공시 원문·재무" vertex="1">
+          <mxGeometry height="46" width="130" x="12" y="32" as="geometry" />
+        </mxCell>
+        <mxCell id="s2" parent="src" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/feed/v6/24px.svg;html=1;" value="&lt;b&gt;뉴스&lt;/b&gt;&lt;br&gt;BigKinds·검색 API" vertex="1">
+          <mxGeometry height="46" width="130" x="12" y="92" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" parent="src" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/trending_up/v6/24px.svg;html=1;" value="&lt;b&gt;주가&lt;/b&gt;&lt;br&gt;KRX 일별 시세" vertex="1">
+          <mxGeometry height="46" width="130" x="12" y="152" as="geometry" />
+        </mxCell>
+        <mxCell id="user" parent="1" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/person/v6/24px.svg;html=1;" value="&lt;b&gt;사용자&lt;/b&gt;&lt;br&gt;질문·워치리스트" vertex="1">
+          <mxGeometry height="56" width="130" x="22" y="305" as="geometry" />
+        </mxCell>
+        <mxCell id="panel" parent="1" style="rounded=1;arcSize=2;fillColor=#F1F3F4;strokeColor=none;verticalAlign=top;align=left;spacingLeft=12;spacingTop=4;fontSize=12;fontStyle=1;fontColor=#5F6368;container=1;collapsible=0;whiteSpace=wrap;html=1;" value="로컬 런타임 · 개인 에이전트" vertex="1">
+          <mxGeometry height="540" width="610" x="180" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="rowA" parent="panel" style="text;fontSize=11;fontColor=#1A73E8;fontStyle=1;whiteSpace=wrap;html=1;" value="① 수집·적재 — 매일 밤 배치" vertex="1">
+          <mxGeometry height="22" width="260" x="20" y="32" as="geometry" />
+        </mxCell>
+        <mxCell id="a1" parent="panel" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/download/v6/24px.svg;html=1;" value="&lt;b&gt;수집기&lt;/b&gt;&lt;br&gt;API 수집·증분" vertex="1">
+          <mxGeometry height="50" width="130" x="20" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="a2" parent="panel" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/folder/v6/24px.svg;html=1;" value="&lt;b&gt;원문 보관&lt;/b&gt;&lt;br&gt;XML·기사·시세" vertex="1">
+          <mxGeometry height="50" width="130" x="170" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="a3" parent="panel" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/tune/v6/24px.svg;html=1;" value="&lt;b&gt;파싱·정규화&lt;/b&gt;&lt;br&gt;KST·코드·엔티티" vertex="1">
+          <mxGeometry height="50" width="130" x="320" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="a4" parent="panel" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/inventory_2/v6/24px.svg;html=1;" value="&lt;b&gt;근거 저장소&lt;/b&gt;&lt;br&gt;SQL·FTS5·벡터" vertex="1">
+          <mxGeometry height="50" width="130" x="470" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="sch" parent="panel" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/schedule/v6/24px.svg;html=1;" value="&lt;b&gt;스케줄러&lt;/b&gt;&lt;br&gt;밤 수집·아침 브리핑" vertex="1">
+          <mxGeometry height="50" width="130" x="20" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="llm" parent="panel" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/psychology/v6/24px.svg;html=1;" value="&lt;b&gt;LLM API&lt;/b&gt;&lt;br&gt;추출·판정·작성" vertex="1">
+          <mxGeometry height="50" width="130" x="20" y="320" as="geometry" />
+        </mxCell>
+        <mxCell id="graph" parent="panel" style="rounded=1;arcSize=3;fillColor=#FFFFFF;strokeColor=#DADCE0;verticalAlign=top;align=left;spacingLeft=10;spacingTop=2;fontSize=11;fontStyle=1;fontColor=#1A73E8;container=1;collapsible=0;whiteSpace=wrap;html=1;" value="② 에이전트 그래프 (LangGraph)" vertex="1">
+          <mxGeometry height="300" width="410" x="190" y="200" as="geometry" />
+        </mxCell>
+        <mxCell id="q" parent="graph" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/search/v6/24px.svg;html=1;" value="&lt;b&gt;질의 분석&lt;/b&gt;&lt;br&gt;기업·기간·가드" vertex="1">
+          <mxGeometry height="46" width="115" x="10" y="70" as="geometry" />
+        </mxCell>
+        <mxCell id="d" parent="graph" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/description/v6/24px.svg;html=1;" value="&lt;b&gt;공시 Agent&lt;/b&gt;&lt;br&gt;장부·섹션 검색" vertex="1">
+          <mxGeometry height="46" width="115" x="150" y="35" as="geometry" />
+        </mxCell>
+        <mxCell id="n" parent="graph" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/feed/v6/24px.svg;html=1;" value="&lt;b&gt;뉴스 Agent&lt;/b&gt;&lt;br&gt;검색·주장 추출" vertex="1">
+          <mxGeometry height="46" width="115" x="150" y="115" as="geometry" />
+        </mxCell>
+        <mxCell id="x" parent="graph" style="shape=label;rounded=1;arcSize=12;fillColor=#E8F0FE;strokeColor=#1A73E8;strokeWidth=1.5;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/fact_check/v6/24px.svg;html=1;" value="&lt;b&gt;교차 검증&lt;/b&gt;&lt;br&gt;5개 판정" vertex="1">
+          <mxGeometry height="46" width="115" x="290" y="75" as="geometry" />
+        </mxCell>
+        <mxCell id="r" parent="graph" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/warning_amber/v6/24px.svg;html=1;" value="&lt;b&gt;리스크 분석&lt;/b&gt;&lt;br&gt;규칙·시장 반응" vertex="1">
+          <mxGeometry height="46" width="115" x="290" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="w" parent="graph" style="shape=label;rounded=1;arcSize=12;fillColor=#FFFFFF;strokeColor=#DADCE0;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/edit_note/v6/24px.svg;html=1;" value="&lt;b&gt;리포트 작성&lt;/b&gt;&lt;br&gt;문장별 근거 ID" vertex="1">
+          <mxGeometry height="46" width="115" x="150" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="v" parent="graph" style="shape=label;rounded=1;arcSize=12;fillColor=#E8F0FE;strokeColor=#1A73E8;strokeWidth=1.5;fontSize=11;fontColor=#202124;align=left;spacingLeft=34;imageWidth=22;imageHeight=22;imageAlign=left;image=https://fonts.gstatic.com/s/i/materialicons/verified/v6/24px.svg;html=1;" value="&lt;b&gt;인용·숫자 검증&lt;/b&gt;&lt;br&gt;as-of 게이트" vertex="1">
+          <mxGeometry height="46" width="115" x="10" y="210" as="geometry" />
+        </mxCell>
+        <mxCell id="e_src" edge="1" parent="1" source="src" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;exitX=1;exitY=0.262;entryX=0;entryY=0.5;html=1;" target="a1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="a1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#F1F3F4;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="a2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e23" edge="1" parent="1" source="a2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#F1F3F4;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="a3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e34" edge="1" parent="1" source="a3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#F1F3F4;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="a4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sch" edge="1" parent="1" source="sch" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#F1F3F4;dashed=1;exitX=0.5;exitY=0;entryX=0.5;entryY=1;html=1;" target="a1" value="매일 밤">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sch2" edge="1" parent="1" source="sch" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;dashed=1;exitX=1;exitY=0.5;entryX=0;entryY=0.083;html=1;" target="graph">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_store" edge="1" parent="1" source="a4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#F1F3F4;startArrow=block;startSize=6;exitX=0.5;exitY=1;entryX=0.841;entryY=0;html=1;" target="graph" value="도구 호출 · 근거">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_llm" edge="1" parent="1" source="llm" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;startArrow=block;startSize=6;exitX=1;exitY=0.5;entryX=0;entryY=0.483;html=1;" target="graph">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_user" edge="1" parent="1" source="user" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#F1F3F4;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="q" value="질문">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_out" edge="1" parent="1" source="v" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#1A73E8;endArrow=block;endSize=6;fontSize=10;fontColor=#1A73E8;labelBackgroundColor=#F1F3F4;exitX=0;exitY=0.5;entryX=0.5;entryY=1;html=1;" target="user" value="근거 달린 리포트">
+          <mxGeometry relative="1" x="-0.45" as="geometry">
+            <Array as="points">
+              <mxPoint x="87" y="473" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_qd" edge="1" parent="1" source="q" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.3;entryX=0;entryY=0.5;html=1;" target="d">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_qn" edge="1" parent="1" source="q" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.7;entryX=0;entryY=0.5;html=1;" target="n">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_dx" edge="1" parent="1" source="d" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.3;html=1;" target="x">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_nx" edge="1" parent="1" source="n" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.7;html=1;" target="x">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_xd" edge="1" parent="1" source="x" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#1A73E8;dashed=1;endArrow=block;endSize=6;fontSize=10;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=0;entryX=0.5;entryY=0;html=1;" target="d" value="근거 부족 → 재검색 (≤3회)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="717" y="264" />
+              <mxPoint x="577" y="264" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_xr" edge="1" parent="1" source="x" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="r" value="판정 결과">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_rw" edge="1" parent="1" source="r" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="w">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_wv" edge="1" parent="1" source="w" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#5F6368;endArrow=block;endSize=6;fontSize=10;fontColor=#3C4043;labelBackgroundColor=#FFFFFF;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="v">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_vw" edge="1" parent="1" source="v" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#1A73E8;dashed=1;endArrow=block;endSize=6;fontSize=10;fontColor=#1A73E8;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=1;html=1;" target="w" value="실패 → 재작성 (1회)">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="437" y="522" />
+              <mxPoint x="577" y="522" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="sm0h8piw-41yg" name="서비스 아키텍처">
+    <mxGraphModel dx="817" dy="1232" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="U" parent="1" style="rounded=0;align=left;spacingLeft=8;spacingTop=2;fontSize=11;fontStyle=1;container=1;collapsible=0;fillColor=none;strokeColor=#232F3E;fontColor=#232F3E;verticalAlign=bottom;spacingBottom=4;whiteSpace=wrap;html=1;" value="사용자 · 개인 기기" vertex="1">
+          <mxGeometry height="270" width="140" x="10" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="u_noti" parent="U" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/smartphone/v6/24px.svg;html=1;" value="&lt;b&gt;알림 수신&lt;/b&gt;&lt;br&gt;메일·메신저" vertex="1">
+          <mxGeometry height="44" width="44" x="68" y="45" as="geometry" />
+        </mxCell>
+        <mxCell id="u_web" parent="U" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/computer/v6/24px.svg;html=1;" value="&lt;b&gt;웹 UI · CLI&lt;/b&gt;&lt;br&gt;질문·리포트 열람" vertex="1">
+          <mxGeometry height="44" width="44" x="68" y="155" as="geometry" />
+        </mxCell>
+        <mxCell id="S" parent="1" style="rounded=0;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=11;fontStyle=1;container=1;collapsible=0;fillColor=none;strokeColor=#147EBA;dashed=1;fontColor=#147EBA;whiteSpace=wrap;html=1;" value="데이터 소스" vertex="1">
+          <mxGeometry height="255" width="140" x="10" y="330" as="geometry" />
+        </mxCell>
+        <mxCell id="dart" parent="S" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/account_balance/v6/24px.svg;html=1;" value="&lt;b&gt;OpenDART&lt;/b&gt;&lt;br&gt;공시·재무" vertex="1">
+          <mxGeometry height="36" width="36" x="72" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="news" parent="S" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/feed/v6/24px.svg;html=1;" value="&lt;b&gt;뉴스&lt;/b&gt;&lt;br&gt;BigKinds·검색 API" vertex="1">
+          <mxGeometry height="36" width="36" x="72" y="105" as="geometry" />
+        </mxCell>
+        <mxCell id="px" parent="S" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/trending_up/v6/24px.svg;html=1;" value="&lt;b&gt;주가&lt;/b&gt;&lt;br&gt;KRX 일별 시세" vertex="1">
+          <mxGeometry height="36" width="36" x="72" y="180" as="geometry" />
+        </mxCell>
+        <mxCell id="R" parent="1" style="rounded=0;verticalAlign=top;align=left;fontStyle=1;container=1;collapsible=0;fillColor=none;strokeColor=#232F3E;strokeWidth=1.5;fontSize=12;fontColor=#232F3E;spacingLeft=10;spacingTop=4;whiteSpace=wrap;html=1;" value="에이전트 런타임 · Docker Compose (개인 PC / 홈서버)" vertex="1">
+          <mxGeometry height="545" width="450" x="170" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="A" parent="R" style="rounded=0;verticalAlign=bottom;align=right;spacingRight=8;spacingBottom=2;fontSize=11;fontStyle=1;container=1;collapsible=0;fillColor=#F2F6E8;strokeColor=#7AA116;fontColor=#248814;whiteSpace=wrap;html=1;" value="앱 계층" vertex="1">
+          <mxGeometry height="115" width="420" x="15" y="30" as="geometry" />
+        </mxCell>
+        <mxCell id="api" parent="A" style="image;aspect=fixed;image=https://fonts.gstatic.com/s/i/materialicons/dns/v6/24px.svg;verticalLabelPosition=top;verticalAlign=bottom;align=center;fontSize=11;fontColor=#232F3E;html=1;" value="&lt;b&gt;FastAPI&lt;/b&gt; · API·알림 발송" vertex="1">
+          <mxGeometry height="44" width="44" x="190" y="45" as="geometry" />
+        </mxCell>
+        <mxCell id="G" parent="R" style="rounded=0;verticalAlign=bottom;align=right;spacingRight=8;spacingBottom=2;fontSize=11;fontStyle=1;container=1;collapsible=0;fillColor=#E6F6F7;strokeColor=#00A4A6;fontColor=#147EBA;whiteSpace=wrap;html=1;" value="에이전트 계층" vertex="1">
+          <mxGeometry height="120" width="420" x="15" y="160" as="geometry" />
+        </mxCell>
+        <mxCell id="lg" parent="G" style="image;aspect=fixed;image=https://fonts.gstatic.com/s/i/materialicons/account_tree/v6/24px.svg;labelPosition=left;verticalLabelPosition=middle;align=right;verticalAlign=middle;spacingRight=6;fontSize=11;fontColor=#232F3E;html=1;" value="&lt;b&gt;LangGraph 에이전트&lt;/b&gt;&lt;br&gt;공시·뉴스·교차 검증" vertex="1">
+          <mxGeometry height="44" width="44" x="190" y="25" as="geometry" />
+        </mxCell>
+        <mxCell id="D" parent="R" style="rounded=0;verticalAlign=bottom;align=right;spacingRight=8;spacingBottom=2;fontSize=11;fontStyle=1;container=1;collapsible=0;fillColor=#F4F0FF;strokeColor=#8C4FFF;fontColor=#6B3FD4;whiteSpace=wrap;html=1;" value="데이터 계층 · 로컬 저장" vertex="1">
+          <mxGeometry height="130" width="420" x="15" y="295" as="geometry" />
+        </mxCell>
+        <mxCell id="db" parent="D" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/grid_view/v6/24px.svg;html=1;" value="&lt;b&gt;장부&lt;/b&gt;&lt;br&gt;SQLite" vertex="1">
+          <mxGeometry height="36" width="36" x="20" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="idx" parent="D" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/manage_search/v6/24px.svg;html=1;" value="&lt;b&gt;검색 인덱스&lt;/b&gt;&lt;br&gt;FTS5·벡터" vertex="1">
+          <mxGeometry height="36" width="36" x="100" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="raw" parent="D" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/folder/v6/24px.svg;html=1;" value="&lt;b&gt;원문 보관&lt;/b&gt;&lt;br&gt;XML·기사·시세" vertex="1">
+          <mxGeometry height="36" width="36" x="180" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="mem" parent="D" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/bookmark/v6/24px.svg;html=1;" value="&lt;b&gt;개인 메모리&lt;/b&gt;&lt;br&gt;워치리스트" vertex="1">
+          <mxGeometry height="36" width="36" x="260" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="rep" parent="D" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/article/v6/24px.svg;html=1;" value="&lt;b&gt;리포트·로그&lt;/b&gt;&lt;br&gt;근거·trace" vertex="1">
+          <mxGeometry height="36" width="36" x="340" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="B" parent="R" style="rounded=0;verticalAlign=bottom;align=right;spacingRight=8;spacingBottom=2;fontSize=11;fontStyle=1;container=1;collapsible=0;fillColor=#FFF4E5;strokeColor=#D86613;fontColor=#B35000;whiteSpace=wrap;html=1;" value="배치 계층" vertex="1">
+          <mxGeometry height="95" width="420" x="15" y="440" as="geometry" />
+        </mxCell>
+        <mxCell id="col" value="&lt;b&gt;수집 워커&lt;/b&gt;&lt;br&gt;API 수집·파싱·적재" style="image;aspect=fixed;image=https://fonts.gstatic.com/s/i/materialicons/sync/v6/24px.svg;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;html=1;" vertex="1" parent="B">
+          <mxGeometry x="40" y="20" width="36" height="36" as="geometry" />
+        </mxCell>
+        <mxCell id="sch" parent="B" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/schedule/v6/24px.svg;html=1;" value="&lt;b&gt;스케줄러&lt;/b&gt;&lt;br&gt;밤 수집·아침 브리핑" vertex="1">
+          <mxGeometry height="36" width="36" x="194" y="20" as="geometry" />
+        </mxCell>
+        <mxCell id="X" parent="1" style="rounded=0;verticalAlign=top;align=left;spacingLeft=8;spacingTop=2;fontSize=11;fontStyle=1;container=1;collapsible=0;fillColor=none;strokeColor=#7D8998;dashed=1;fontColor=#5A6C86;whiteSpace=wrap;html=1;" value="외부 서비스" vertex="1">
+          <mxGeometry height="290" width="150" x="640" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="chan" parent="X" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/chat/v6/24px.svg;html=1;" value="&lt;b&gt;알림 채널&lt;/b&gt;&lt;br&gt;메일·메신저 봇" vertex="1">
+          <mxGeometry height="44" width="44" x="53" y="75" as="geometry" />
+        </mxCell>
+        <mxCell id="llm" parent="X" style="image;aspect=fixed;verticalLabelPosition=bottom;verticalAlign=top;align=center;fontSize=11;fontColor=#232F3E;spacingTop=-2;image=https://fonts.gstatic.com/s/i/materialicons/psychology/v6/24px.svg;html=1;" value="&lt;b&gt;LLM API&lt;/b&gt;&lt;br&gt;어댑터로 교체 가능" vertex="1">
+          <mxGeometry height="44" width="44" x="53" y="185" as="geometry" />
+        </mxCell>
+        <mxCell id="title" parent="1" style="text;fontSize=13;fontColor=#232F3E;whiteSpace=wrap;html=1;" value="&lt;b&gt;공시·뉴스&lt;br&gt;리서치 에이전트&lt;/b&gt;&lt;br&gt;서비스 아키텍처&lt;br&gt;(개인 에이전트)" vertex="1">
+          <mxGeometry height="80" width="150" x="640" y="350" as="geometry" />
+        </mxCell>
+        <mxCell id="e_web" edge="1" parent="1" source="u_web" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;fontSize=10;fontColor=#232F3E;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="api">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="160" y="217" />
+              <mxPoint x="160" y="137" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_run" edge="1" parent="1" source="api" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;fontSize=10;fontColor=#232F3E;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="lg" value="리서치 실행">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_llm" edge="1" parent="1" source="lg" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;fontSize=10;fontColor=#232F3E;labelBackgroundColor=#FFFFFF;startArrow=block;startSize=6;exitX=1;exitY=0.3;entryX=0;entryY=0.3;html=1;" target="llm" value="추론 요청">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_noti" edge="1" parent="1" source="api" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;fontSize=10;fontColor=#232F3E;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="chan" value="브리핑 알림">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_push" edge="1" parent="1" source="chan" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;fontSize=10;fontColor=#232F3E;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0.5;entryY=0;html=1;" target="u_noti" value="메일·메신저">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="778" y="137" />
+              <mxPoint x="778" y="22" />
+              <mxPoint x="100" y="22" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_db" edge="1" parent="1" source="lg" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;fontSize=10;fontColor=#232F3E;labelBackgroundColor=#FFFFFF;startArrow=block;startSize=6;exitX=0.5;exitY=1;entryX=0.505;entryY=0;html=1;" target="D" value="조회·기록">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_src" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;exitX=1;exitY=0.737;entryX=0;entryY=0.5;html=1;" edge="1" parent="1" source="S" target="col">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_load" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;exitX=0.5;exitY=0;entryX=0.138;entryY=1;html=1;" edge="1" parent="1" source="col" target="D">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_night" edge="1" parent="1" source="sch" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;fontSize=10;fontColor=#232F3E;labelBackgroundColor=#FFFFFF;dashed=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="col" value="매일 밤">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_brief" edge="1" parent="1" source="sch" style="edgeStyle=orthogonalEdgeStyle;rounded=0;strokeColor=#545B64;endArrow=block;endSize=6;fontSize=10;fontColor=#232F3E;labelBackgroundColor=#FFFFFF;dashed=1;exitX=1;exitY=0.5;entryX=1;entryY=0.8;html=1;" target="lg">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="612" y="518" />
+              <mxPoint x="612" y="260" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
