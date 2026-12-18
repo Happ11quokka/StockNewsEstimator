@@ -152,3 +152,18 @@ def test_chat_answer_with_fake_client(live, tmp_path, monkeypatch):
     assert out["usage"]["input_tokens"] == 200 and out["cost_usd"] > 0
     assert seen["fallbacks"] == "default" and seen["model"] == chat.MODEL
     assert json.loads((tmp_path / "calls.jsonl").read_text())["purpose"] == "web_chat"
+
+
+def test_password_gate(client, monkeypatch):
+    monkeypatch.setenv("XCHECK_WEB_PASSWORD", "s3cret")
+    assert client.get("/api/stats").status_code == 401
+    assert client.get("/api/stats", auth=("anyone", "wrong")).status_code == 401
+    assert client.get("/api/stats", auth=("anyone", "s3cret")).status_code == 200
+    monkeypatch.delenv("XCHECK_WEB_PASSWORD")
+    assert client.get("/api/stats").status_code == 200
+
+
+def test_llm_routes_off_without_key(client, monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert client.post("/api/chat", json={"messages": [{"role": "user", "content": "x"}]}).status_code == 503
+    assert client.post("/api/news/a1/engine").status_code == 503

@@ -4,12 +4,15 @@
 """
 from __future__ import annotations
 
+import base64
+import os
+import secrets
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
 import anthropic
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
@@ -23,6 +26,26 @@ STATIC = Path(__file__).parent / "static"
 
 app = FastAPI(title="xcheck live", description="공시·뉴스 교차검증 — 실시간 화면")
 app.include_router(api_app.router)
+
+
+@app.middleware("http")
+async def password_gate(request: Request, call_next):
+    """XCHECK_WEB_PASSWORD 가 있으면 HTTP Basic 인증(사용자 이름은 아무거나)을 요구한다. /health 는 열어 둔다.
+    공개 주소에 올릴 때 챗봇·엔진 재검증이 남의 호출로 API 비용을 쓰지 않게 하려는 것."""
+    password = os.environ.get("XCHECK_WEB_PASSWORD")
+    if password and request.url.path != "/health":
+        auth = request.headers.get("authorization", "")
+        ok = False
+        if auth.startswith("Basic "):
+            try:
+                _, _, given = base64.b64decode(auth[6:]).decode("utf-8").partition(":")
+                ok = secrets.compare_digest(given.encode(), password.encode())
+            except (ValueError, UnicodeDecodeError):
+                ok = False
+        if not ok:
+            return Response("인증이 필요합니다", status_code=401,
+                            headers={"WWW-Authenticate": 'Basic realm="xcheck", charset="UTF-8"'})
+    return await call_next(request)
 
 
 @lru_cache(maxsize=1)
@@ -58,6 +81,8 @@ def article(article_id: str) -> dict:
 @app.post("/api/news/{article_id}/engine")
 def engine_verify(article_id: str) -> dict:
     """xcheck 엔진(verify)으로 이 기사를 지금 다시 판정한다. 같은 입력은 LLM 캐시로 재생돼 비용이 들지 않는다."""
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise HTTPException(503, "엔진 재검증이 꺼져 있습니다: 서버에 ANTHROPIC_API_KEY 가 없습니다")
     d = data()
     raw, a = d.raw_articles.get(article_id), d.article(article_id)
     if raw is None or a is None:
@@ -90,6 +115,8 @@ class ChatRequest(BaseModel):
 
 @app.post("/api/chat")
 def post_chat(req: ChatRequest) -> dict:
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        raise HTTPException(503, "챗봇이 꺼져 있습니다: 서버에 ANTHROPIC_API_KEY 가 없습니다")
     if req.messages[-1].role != "user":
         raise HTTPException(400, "마지막 메시지는 질문이어야 합니다")
     try:
