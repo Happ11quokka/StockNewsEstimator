@@ -413,7 +413,7 @@ function drawAnalysis(a, running){
 /* ---------------- 챗봇 (기업 분석 화면 오른쪽) ---------------- */
 /* 챗 요청에 지금 화면의 기업(company: stock_code·corp_code)을 실어 보내면 서버가 그 기업의 저장된 분석 요약을 맥락으로 넣는다.
    기업을 바꾸면 대화를 비운다. 챗봇은 분석을 시작하지 않는다(분석은 왼쪽 검색창). */
-const SUGGEST = ["공시와 불일치한 기사는 어떤 것들이 있어?","분석된 기업 목록을 보여줘",
+const SUGGEST = ["공시와 불일치한 기사는 어떤 것들이 있어?","분석된 기업 목록을 보여줘","지금 새 공시 갱신해줘",
   "계약금액이 가장 큰 공시 5개는?","정정 공시가 많은 기업은 어디야?"];
 const SUGGEST_CO = ["이 기업 기사 중 불일치한 건 왜 불일치야?","판정 결과를 한눈에 요약해줘",
   "계약금액이 가장 큰 공시와 그 기사 판정은?","사후 정정이 있는 공시가 있어?"];
@@ -484,6 +484,7 @@ async function send(){
   try{
     const r = await api("/api/chat", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
     const tools = [...new Set(r.tools)];
+    if (tools.includes("start_refresh")) followRefresh();
     reply = {role:"assistant", content:r.text, meta:`${co?co.corp_name+" 기준 · ":""}조회: ${tools.join(", ")||"없음"} · ${r.model||""}`};
   }catch(err){
     reply = {role:"assistant", content:`오류: ${err.message}`, error:true};
@@ -497,6 +498,23 @@ async function send(){
 }
 
 /* ---------------- 갱신 상태 ---------------- */
+// 챗봇이 수동 갱신을 시작했으면 끝날 때까지 상단 상태 줄을 따라 고친다(5초 간격, 최대 10분)
+async function followRefresh(){
+  if (state.followingRefresh) return;
+  state.followingRefresh = true;
+  try{
+    for (let i = 0; i < 120; i++){
+      const f = await api("/api/refresh");
+      state.stats = {...(state.stats || await api("/api/stats")), refresh: f};
+      $("#snap").textContent = snapText(state.stats);
+      if (i > 0 && !f.running) break;
+      await new Promise(r => setTimeout(r, 5000));
+    }
+    state.stats = await api("/api/stats");  // 새 공시 기간까지 다시
+    $("#snap").textContent = snapText(state.stats);
+  }catch(_){ /* 상태 줄은 다음 화면 이동 때 다시 읽는다 */ }
+  finally{ state.followingRefresh = false; }
+}
 function hm(iso){ return iso ? iso.slice(5,16).replace("T"," ") : ""; }
 function snapText(st){
   const r = st.disclosures.date_range, f = st.refresh || {};
