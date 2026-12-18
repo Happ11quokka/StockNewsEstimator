@@ -141,6 +141,18 @@ def test_missing_keys_skip_steps_without_failing(state):
     assert res["skipped"] == ["DART: DART_API_KEY 없음"] and not res.get("error")
 
 
+def test_refresh_repairs_an_unreadable_corp_list(state, monkeypatch):
+    monkeypatch.setattr(rf, "update_dart", lambda p, t, c: {"new_filings": []})
+    paths = Paths(state["data"])
+    paths.corp_list.write_text("{not json", encoding="utf-8")
+    dart = FakeDartClient()
+
+    res = rf.refresh_once(state["data"], clients=Clients(lambda: dart, must_not_be_called, must_not_be_called),
+                          today=date(2026, 12, 18))
+
+    assert not res.get("error") and res["corp_list"]["listed"] == 1 and dart.corp_list_calls == 1
+
+
 def test_corp_list_is_downloaded_once_a_day_and_new_listings_are_found_next_search(state, monkeypatch):
     from xcheck.web.analyze import find_company
     from xcheck.web.company_search import Found

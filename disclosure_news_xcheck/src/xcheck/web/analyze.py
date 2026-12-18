@@ -135,15 +135,19 @@ Result = Candidates | NotFound | Analysis
 # ---------- 1. 기업 찾기 ----------
 
 def load_finder(paths: Paths, dart=None) -> CompanyFinder:
-    """상장사 목록을 읽는다. 볼륨에 없으면 dart 로 받아 저장한다(dart 가 없으면 AnalysisError)."""
-    if not paths.corp_list.exists():
+    """상장사 목록을 읽는다. 볼륨에 없거나 깨졌으면 dart 로 받아 저장한다(dart 가 없으면 AnalysisError)."""
+    listing = load_corp_list(paths.corp_list)
+    if listing is None:
         if dart is None:
-            raise AnalysisError("company", "상장사 목록이 없고 DART 클라이언트도 없습니다")
+            raise AnalysisError("company", "상장사 목록이 없고(또는 읽을 수 없고) DART 클라이언트도 없습니다")
         try:
             update_corp_list(dart, paths.corp_list)
         except Exception as e:
             raise AnalysisError("company", f"상장사 목록 받기 실패: {type(e).__name__}: {e}") from e
-    entries, _ = load_corp_list(paths.corp_list)
+        listing = load_corp_list(paths.corp_list)
+        if listing is None:
+            raise AnalysisError("company", "받은 상장사 목록을 읽을 수 없습니다")
+    entries, _ = listing
     by_stock, by_corp = default_aliases(paths.dart_db)
     return CompanyFinder(entries, by_stock, by_corp)
 

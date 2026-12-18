@@ -129,6 +129,41 @@ def test_corp_list_keeps_only_listed_companies_and_downloads_from_opendart(tmp_p
     assert load_corp_list(tmp_path / "corp.json") == (entries, "2026-11-13T07:00:00+09:00")
 
 
+def test_concurrent_corp_list_writers_leave_a_readable_list(tmp_path):
+    import threading
+
+    entries = parse_corp_codes(CORP_XML)
+    path, errors = tmp_path / "corp.json", []
+    start = threading.Barrier(8)
+
+    def save(i):
+        start.wait()
+        try:
+            for _ in range(20):
+                save_corp_list(path, entries, fetched_at=f"2026-11-13T07:00:0{i}+09:00")
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=save, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert load_corp_list(path)[0] == entries
+    assert [f.name for f in tmp_path.iterdir()] == ["corp.json"]  # 임시 파일이 남지 않는다
+
+
+def test_unreadable_corp_list_is_downloaded_again(fake_dart, paths):
+    paths.corp_list.write_text('{"fetched_at": "2026-11-13T07:00:00+09:00", "compa', encoding="utf-8")  # 쓰다 끊김
+    assert load_corp_list(paths.corp_list) is None
+
+    found = az.find_company("삼성중공업", data_dir=paths.data_dir, dart=fake_dart)
+
+    assert isinstance(found, az.Found) and fake_dart.corp_downloads == 1
+    assert load_corp_list(paths.corp_list)[0] == parse_corp_codes(CORP_XML)
+
+
 # ---------- 기업 찾기 ----------
 
 @pytest.mark.parametrize("query", ["삼성중공업", "  삼성 중공업 ", "(주)삼성중공업", "010140", "10140",

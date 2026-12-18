@@ -109,11 +109,13 @@ def update_dart(paths: Paths, today: date, client) -> dict:
 
 
 def update_corp_list_daily(paths: Paths, now: datetime, client) -> dict:
-    """상장사 목록이 오늘(KST) 받은 것이 아니면 다시 받는다. 기업 찾기는 검색마다 파일을 읽으므로 다음 검색부터 반영된다."""
+    """상장사 목록이 오늘(KST) 받은 것이 아니면(없거나 깨졌어도) 다시 받는다. 기업 찾기는 검색마다 파일을 읽으므로
+    다음 검색부터 반영된다."""
     from xcheck.dart_api.corp_codes import load_corp_list, update_corp_list
 
-    if paths.corp_list.exists():
-        _, fetched_at = load_corp_list(paths.corp_list)
+    listing = load_corp_list(paths.corp_list)
+    if listing is not None:
+        _, fetched_at = listing
         if fetched_at and fetched_at[:10] >= now.date().isoformat():
             return {"skipped": "오늘 이미 받음"}
     return update_corp_list(client, paths.corp_list, now=now)
