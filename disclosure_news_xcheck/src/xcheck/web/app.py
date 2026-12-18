@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from xcheck.api import app as api_app
 from xcheck import config
+from xcheck.timeutil import now_kst
 from xcheck.verify import Article, verify
 from xcheck.verify.disclosures import DartStore
 from xcheck.web import analyze
@@ -27,7 +28,6 @@ from xcheck.web import chat
 from xcheck.web.cost_ledger import CostLedger
 from xcheck.web.live_data import LiveData
 from xcheck.web.refresh import Refresher, seed_state
-from xcheck.timeutil import now_kst
 from xcheck.web.runtime import Clients
 
 STATIC = Path(__file__).parent / "static"
@@ -234,8 +234,8 @@ def analyze_start(req: AnalyzeRequest) -> dict:
     ledger = cost_ledger()
     job, joined = jobs.start_or_join(
         co.corp_code, co.to_json(),
-        lambda job: analyze.analyze_company(co, as_of, job, data_dir=data_dir, clients=pinned_clients, on_partial=job.set_partial,
-                                       ledger=ledger),
+        lambda job: analyze.analyze_company(co, as_of, job, data_dir=data_dir, clients=pinned_clients,
+                                            on_partial=job.set_partial, ledger=ledger),
         on_done=data.cache_clear)
     return {"kind": "job", "job_id": job.id, "company": co.to_json(), "status": job.status, "joined": joined}
 
