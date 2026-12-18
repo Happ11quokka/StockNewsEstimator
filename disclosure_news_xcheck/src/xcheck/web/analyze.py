@@ -24,6 +24,8 @@
 새 판정을 건너뛰고(캐시 판정은 보여 줌) skipped 에 남긴다. 공시 카드는 그대로 나온다.
 진행 보고: progress(stage, info) — "company" {corp_code, stock_code, corp_name} → "filings" {filings, new_filings}
 → "articles" {articles, cards} → "verdicts" {done, total, judged, cached, skipped, failed, unjudged}(기사마다).
+부분 결과: on_partial(Analysis JSON) — 공시 카드가 나온 뒤, 기사를 찾은 뒤, 그리고 카드 하나의 기사가 모두 판정될
+때마다. 아직 판정이 남은 카드는 pending=True (판정은 카드와 상관없이 최신 기사부터라 카드가 끝나는 순서도 그 순서).
 실패하면 AnalysisError(stage, message, partial=그때까지의 Analysis). 백그라운드 실행·조회는 Jobs.
 """
 from __future__ import annotations
@@ -48,6 +50,7 @@ ANALYSIS_DAYS = 90       # 분석 기간: 기준일 - 90일 ~ 기준일
 MAX_RECENT_FILINGS = 20  # 공급계약 공시가 없을 때 보여 줄 최근 공시 수
 
 Progress = Callable[[str, dict], None]
+Partial = Callable[[dict], None]
 
 
 class AnalysisError(RuntimeError):
@@ -74,6 +77,7 @@ class FilingCard:
     filings: list[dict] = field(default_factory=list)
     # 기사마다 {url, title, description, published_at, link, as_of, judgments: [{source, source_label, …}]}
     articles: list[dict] = field(default_factory=list)
+    pending: bool = False  # 기사 판정이 아직 남음(진행 중 부분 결과에서만 True)
     source_filings: list = field(default_factory=list, repr=False, compare=False)  # 기사 검색용 Filing
 
     def to_json(self) -> dict:
@@ -234,9 +238,11 @@ def recent_filings(dart, corp_code: str, since: date, as_of: date) -> list[dict]
 # ---------- 주 경계 ----------
 
 def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | None = None, *,
-                    data_dir: Path, clients: Clients | None = None, allow: Allow | None = None) -> Result:
+                    data_dir: Path, clients: Clients | None = None, allow: Allow | None = None,
+                    on_partial: Partial | None = None) -> Result:
     """기업 하나를 분석한다. query 는 기업명·종목코드·별칭, 또는 이미 고른 CorpEntry.
-    allow(기사) → False 면 그 기사는 판정하지 않고 생략으로 센다(최신 기사부터 묻는다, 티켓 04 비용 장부 자리)."""
+    allow(기사) → False 면 그 기사는 판정하지 않고 생략으로 센다(최신 기사부터 묻는다, 티켓 04 비용 장부 자리).
+    on_partial(결과 JSON) 은 공시 카드별 부분 결과를 받는다(Jobs 가 작업 조회에 싣는다)."""
     paths = Paths(Path(data_dir))
     clients = clients or Clients.from_env()
     report = progress or (lambda _stage, _info: None)
@@ -267,14 +273,26 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
                        "new_filings": len(sync["new_filings"])})
     result = Analysis(company, as_of, since, cards, recent, sync)
     if cards:
-        add_verdicts(result, paths, clients, report, allow)
+        for c in cards:
+            c.pending = True
+        emit = (lambda: on_partial(result.to_json())) if on_partial else (lambda: None)
+        emit()
+        add_verdicts(result, paths, clients, report, allow, emit)
     return result
 
 
 # ---------- 4~5. 기사 · 판정 ----------
 
-def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progress, allow: Allow | None) -> None:
-    """카드마다 기사를 찾아 엔진 판정을 붙인다(result 를 고친다). 실패하면 result 를 partial 로 담아 AnalysisError."""
+def card_article(article, judgment: dict | None) -> dict:
+    """카드에 싣는 기사 JSON. judgments 는 출처별 판정 목록(지금은 엔진 하나, 아직이면 빈 목록)."""
+    return {**article.to_json(), "judgments": [judgment] if judgment is not None else []}
+
+
+def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progress, allow: Allow | None,
+                 emit: Callable[[], None] = lambda: None) -> None:
+    """카드마다 기사를 찾아 엔진 판정을 붙인다(result 를 고친다). 실패하면 result 를 partial 로 담아 AnalysisError.
+    판정 순서는 카드와 상관없이 최신 기사부터(judge_articles). 카드 하나의 기사가 모두 끝나면 그 카드의
+    pending 을 풀고 emit() 으로 부분 결과를 낸다."""
     from xcheck.verify.disclosures import DartStore
     from xcheck.web.article_search import company_event, find_card_articles
     from xcheck.web.verdicts import VerdictCache, cache_path, judge_articles
@@ -283,6 +301,8 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
     naver = clients.naver()
     if naver is None:
         result.skipped.append("기사: NAVER_HUB_CLIENT_ID/SECRET 없음")
+        for c in cards:
+            c.pending = False
         return
     ev = company_event(co.corp_code, co.stock_code, co.corp_name, [f for c in cards for f in c.source_filings])
     try:
@@ -291,18 +311,37 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
         raise AnalysisError("articles", f"{type(e).__name__}: {e}", partial=result) from e
     items = [a for arts in picked for a in arts]
     report("articles", {"articles": len(items), "cards": sum(1 for arts in picked if arts)})
+    card_of: dict[str, FilingCard] = {}
+    for card, arts in zip(cards, picked):
+        card.articles = [card_article(a, None) for a in arts]
+        card.pending = bool(arts)
+        card_of.update((a.url, card) for a in arts)
+    emit()
 
-    llm = clients.llm() if items else None
+    def on_judged(item, judgment: dict) -> None:
+        card = card_of[item.url]
+        for art in card.articles:
+            if art["url"] == item.url:
+                art["judgments"] = [judgment]
+        if all(art["judgments"] for art in card.articles):
+            card.pending = False
+            emit()
+
+    try:
+        llm = clients.llm() if items else None
+    except Exception as e:
+        raise AnalysisError("verdicts", f"LLM 클라이언트: {type(e).__name__}: {e}", partial=result) from e
     if items and llm is None:
         result.skipped.append("판정: ANTHROPIC_API_KEY 없음")
     try:
         judged, counts = judge_articles(items, stock_code=co.stock_code, llm=llm, store=DartStore(paths.dart_db),
                                         cache=VerdictCache(cache_path(paths.data_dir)), allow=allow,
-                                        report=lambda c: report("verdicts", c))
+                                        report=lambda c: report("verdicts", c), on_judged=on_judged)
     except Exception as e:
         raise AnalysisError("verdicts", f"{type(e).__name__}: {e}", partial=result) from e
     for card, arts in zip(cards, picked):
-        card.articles = [{**a.to_json(), "judgments": [judged[a.url]]} for a in arts]
+        card.articles = [card_article(a, judged[a.url]) for a in arts]
+        card.pending = False
     result.cost_usd = counts.pop("cost_usd")
     result.articles = counts
 
@@ -311,6 +350,8 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
 
 @dataclass
 class Job:
+    """작업 하나. 그 자체가 Progress 다: job(stage, info). 부분 결과는 job.set_partial(JSON).
+    조회(to_json): status running 이면 result 는 부분 결과(카드별 pending), done 이면 최종, error 면 그때까지."""
     id: str
     key: str                  # 같은 기업 작업을 찾는 열쇠(corp_code)
     company: dict
@@ -321,14 +362,28 @@ class Job:
     error: dict | None = None  # {stage, message}
     started_at: str = ""
     finished_at: str | None = None
+    steps: list = field(default_factory=list)  # [{stage, info}] 단계마다 마지막 info, 온 순서대로
+    requests: int = 1  # 이 작업에 붙은 요청 수(같은 기업 공유)
 
     def progress(self, stage: str, info: dict) -> None:
-        self.stage, self.info = stage, dict(info)
+        info = dict(info)
+        steps = list(self.steps)
+        if steps and steps[-1]["stage"] == stage:
+            steps[-1] = {"stage": stage, "info": info}
+        else:
+            steps.append({"stage": stage, "info": info})
+        self.steps, self.stage, self.info = steps, stage, info  # 조회 스레드가 읽으므로 통째로 바꾼다
+
+    __call__ = progress
+
+    def set_partial(self, snapshot: dict) -> None:
+        if self.status == "running":
+            self.result = snapshot
 
     def to_json(self) -> dict:
         return {"job_id": self.id, "status": self.status, "company": self.company, "stage": self.stage,
-                "info": self.info, "result": self.result, "error": self.error,
-                "started_at": self.started_at, "finished_at": self.finished_at}
+                "info": self.info, "steps": self.steps, "result": self.result, "error": self.error,
+                "requests": self.requests, "started_at": self.started_at, "finished_at": self.finished_at}
 
 
 class Jobs:
@@ -342,12 +397,19 @@ class Jobs:
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
-    def start(self, key: str, company: dict, run: Callable[[Progress], Result],
+    def start(self, key: str, company: dict, run: Callable[[Job], Result],
               on_done: Callable[[], None] = lambda: None) -> Job:
+        return self.start_or_join(key, company, run, on_done)[0]
+
+    def start_or_join(self, key: str, company: dict, run: Callable[[Job], Result],
+                      on_done: Callable[[], None] = lambda: None) -> tuple[Job, bool]:
+        """(작업, 이미 돌던 작업에 붙었는지). run(job) 의 job 은 Progress 로 넘기면 되고,
+        job.set_partial 을 analyze_company(on_partial=…) 에 주면 부분 결과가 조회에 실린다."""
         with self._lock:
             for j in self._jobs.values():
                 if j.key == key and j.status == "running":
-                    return j
+                    j.requests += 1
+                    return j, True
             job = Job(uuid.uuid4().hex[:12], key, company, started_at=datetime.now(KST).isoformat(timespec="seconds"))
             self._jobs[job.id] = job
             for old in list(self._jobs)[:-self._keep]:
@@ -356,12 +418,12 @@ class Jobs:
 
         def work():
             try:
-                job.result = run(job.progress).to_json()
-                job.status = "done"
+                result = run(job).to_json()
+                job.result, job.status = result, "done"
             except AnalysisError as e:
-                job.error, job.status = {"stage": e.stage, "message": e.message}, "error"
-                if e.partial is not None:  # 그때까지 나온 결과
+                if e.partial is not None:  # 그때까지 나온 결과(없으면 마지막 부분 결과를 둔다)
                     job.result = e.partial.to_json()
+                job.error, job.status = {"stage": e.stage, "message": e.message}, "error"
             except Exception as e:
                 job.error = {"stage": job.stage or "unknown", "message": f"{type(e).__name__}: {e}",
                              "trace": traceback.format_exc()[-2000:]}
@@ -374,4 +436,4 @@ class Jobs:
                     pass
 
         threading.Thread(target=work, name=f"xcheck-analyze-{job.id}", daemon=True).start()
-        return job
+        return job, False

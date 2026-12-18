@@ -197,15 +197,17 @@ def analyze_start(req: AnalyzeRequest) -> dict:
     if not isinstance(found, az.Found):
         return found.to_json()
     co = found.company
-    job = jobs.start(co.corp_code, co.to_json(),
-                     lambda progress: az.analyze_company(co, as_of, progress, data_dir=data_dir, clients=fixed),
-                     on_done=data.cache_clear)
-    return {"kind": "job", "job_id": job.id, "company": co.to_json(), "status": job.status}
+    job, joined = jobs.start_or_join(
+        co.corp_code, co.to_json(),
+        lambda job: az.analyze_company(co, as_of, job, data_dir=data_dir, clients=fixed, on_partial=job.set_partial),
+        on_done=data.cache_clear)
+    return {"kind": "job", "job_id": job.id, "company": co.to_json(), "status": job.status, "joined": joined}
 
 
 @app.get("/api/analyze/{job_id}")
 def analyze_job(job_id: str) -> dict:
-    """작업 상태: running / done(result) / error(error.stage, error.message)."""
+    """작업 상태: running(stage·info·steps, result=공시 카드별 부분 결과, 카드마다 pending) /
+    done(result=최종) / error(error.stage, error.message, result=그때까지의 부분 결과)."""
     job = jobs.get(job_id)
     if job is None:
         raise HTTPException(404, "작업 없음")
