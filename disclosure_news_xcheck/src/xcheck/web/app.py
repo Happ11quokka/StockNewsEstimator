@@ -1,4 +1,4 @@
-"""웹 화면: 기업 분석 · 실시간 뉴스 · 실시간 공시 · 질문 챗봇.  실행: uv run xcheck web  (기본 http://127.0.0.1:8000)
+"""웹 화면: 기업 분석(+ 그 기업에 대해 묻는 챗봇) · 실시간 뉴스 · 실시간 공시.  실행: uv run xcheck web  (기본 http://127.0.0.1:8000)
 
 기존 HTTP API(POST /verify, GET /health)도 같은 서버에 붙는다.
 """
@@ -153,8 +153,16 @@ class ChatMessage(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
 
 
+class ChatCompany(BaseModel):
+    """화면에 떠 있는 기업(기업 분석 화면). 둘 중 하나 이상. corp_name 은 분석 전 기업을 부를 때만 쓴다."""
+    stock_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+    corp_code: str | None = Field(default=None, pattern=r"^\d{8}$")
+    corp_name: str | None = Field(default=None, max_length=100)
+
+
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=40)
+    company: ChatCompany | None = None  # 있으면 그 기업의 저장된 분석 요약을 맥락으로 넣는다(09)
 
 
 CHAT_CAP_NOTICE = "오늘 비용 상한에 닿아 챗봇이 쉬고 있습니다. 내일(KST 자정 이후) 다시 물어보세요."
@@ -172,7 +180,9 @@ def post_chat(req: ChatRequest) -> dict:
     """챗봇(Sonnet 5.5, 조회 전용). 오늘 남은 금액(예약 포함)이 답 하나 예약(CHAT_ESTIMATE_USD)보다 적으면
     LLM 을 부르지 않고 안내(refused="daily_cap")를 돌려준다. 부를 때는 그만큼 장부에 예약하고, 응답마다 실제 비용을
     kind="chat", note=실제로 답한 모델로 적으며 그만큼 예약을 줄인다(도는 동안 겹쳐 세지 않고, 루프가 중간에 실패해도
-    쓴 만큼은 남는다). 쓴 비용이 예약에 닿으면 도구 루프를 멈추고(stopped="budget"), 끝나면 남은 예약을 푼다."""
+    쓴 만큼은 남는다). 쓴 비용이 예약에 닿으면 도구 루프를 멈추고(stopped="budget"), 끝나면 남은 예약을 푼다.
+    company(선택, 화면의 현재 기업): 그 기업의 저장된 분석 요약(get_company_analysis 와 같은 요약)을 시스템 프롬프트 뒤에
+    붙인다. 저장본이 없으면 '아직 분석 안 됨', 그 기업 분석 작업이 돌고 있으면 '진행 중'을 알린다. 분석은 시작하지 않는다."""
     if not os.environ.get("ANTHROPIC_API_KEY"):
         raise HTTPException(503, "챗봇이 꺼져 있습니다: 서버에 ANTHROPIC_API_KEY 가 없습니다")
     if req.messages[-1].role != "user":
@@ -184,8 +194,14 @@ def post_chat(req: ChatRequest) -> dict:
         return {"text": CHAT_CAP_NOTICE, "tools": [], "usage": {}, "cost_usd": 0.0, "model": None,
                 "refused": "daily_cap", "cost": ledger.status()}
     try:
+        context = None
+        if req.company and (req.company.stock_code or req.company.corp_code):
+            co = req.company
+            context = chat.company_context(
+                config.DATA_DIR, stock_code=co.stock_code, corp_code=co.corp_code, corp_name=co.corp_name,
+                running=jobs.running_for(corp_code=co.corp_code, stock_code=co.stock_code) is not None)
         return chat.answer(data(), [m.model_dump() for m in req.messages], client=chat_client(),
-                           data_dir=config.DATA_DIR, budget_usd=reservation,
+                           data_dir=config.DATA_DIR, budget_usd=reservation, context=context,
                            on_cost=lambda cost, model: ledger.draw(hold, cost, kind="chat", note=model))
     except anthropic.AuthenticationError as e:
         raise HTTPException(401, "Anthropic 인증 실패: .env 의 ANTHROPIC_API_KEY 를 확인하세요") from e

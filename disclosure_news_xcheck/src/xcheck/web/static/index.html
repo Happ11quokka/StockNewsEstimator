@@ -98,13 +98,21 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dots::after{content:"···";animation:blink 1s infinite}
 @keyframes blink{50%{opacity:.3}}
 .empty{color:var(--muted);text-align:center;padding:40px}
+/* 기업 분석 + 챗봇 한 화면: 왼쪽 분석, 오른쪽 챗 (좁으면 아래로) */
+.split{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:18px;align-items:start}
+.chatbox.side{position:sticky;top:76px;height:calc(100vh - 100px);min-height:420px}
+.chathead{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.chathead b{font-size:14px} .chathead .note{margin:0} .chathead .btn{margin-left:auto;padding:4px 10px;font-size:12px}
+.chatbox.side .msgs{padding:14px} .chatbox.side .msg.user{max-width:85%} .chatbox.side .suggest{padding:0 14px 10px}
+.chatbox.side .msg.bot table{display:block;overflow-x:auto}
 @media (max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
+@media (max-width:980px){.split{grid-template-columns:1fr}.chatbox.side{position:static;height:560px}}
 </style>
 </head>
 <body>
 <header><div class="bar">
   <div class="logo">x<span>check</span> · 공시·뉴스 교차검증</div>
-  <nav><a href="#analyze" data-p="analyze">기업 분석</a><a href="#news" data-p="news">실시간 뉴스</a><a href="#disclosures" data-p="disclosures">실시간 공시</a><a href="#chat" data-p="chat">질문하기</a></nav>
+  <nav><a href="#analyze" data-p="analyze">기업 분석</a><a href="#news" data-p="news">실시간 뉴스</a><a href="#disclosures" data-p="disclosures">실시간 공시</a></nav>
   <div class="snap" id="snap"></div>
 </div></header>
 <main id="view"><div class="empty dots">불러오는 중</div></main>
@@ -126,7 +134,7 @@ function won(v){
 const dartLink = r => `<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${esc(r)}" target="_blank" rel="noopener">${esc(r)}</a>`;
 async function api(path, opt){ const r = await fetch(path, opt); if(!r.ok){ let m; try{m=(await r.json()).detail}catch{m=r.statusText} throw new Error(m) } return r.json(); }
 
-const state = {stats:null, news:null, disc:null, chat:[], newsFilter:{company:"",label:"",q:""}, discFilter:{company:"",status:"",q:""}};
+const state = {stats:null, news:null, disc:null, chat:[], company:null, chatGen:0, newsFilter:{company:"",label:"",q:""}, discFilter:{company:"",status:"",q:""}};
 
 function stackBar(counts){
   const total = LABELS.reduce((a,k)=>a+(counts[k]||0),0) || 1;
@@ -301,14 +309,19 @@ function toggleFiling(tr){
 function renderAnalyze(){
   $("#view").innerHTML = `
   <h1>기업 분석</h1>
-  <p class="lead">기업명, 종목코드, 약칭·영문명으로 상장사를 찾아 최근 90일 단일판매·공급계약 공시(정정 포함)를 보여 줍니다. 처음 묻는 기업은 OpenDART에서 바로 받아 옵니다.</p>
-  <form class="tools" id="analyze-form">
-    <input type="search" id="analyze-q" placeholder="예: 삼성중공업, 010140, 삼바" value="${esc(state.analyzeQ||"")}" style="flex:1;min-width:240px">
-    <button class="chip on" type="submit">분석</button>
-  </form>
-  <div id="analyze-out">${state.analyzeHtml||""}</div>`;
+  <p class="lead">기업명, 종목코드, 약칭·영문명으로 상장사를 찾아 최근 90일 단일판매·공급계약 공시(정정 포함)를 보여 줍니다. 처음 묻는 기업은 OpenDART에서 바로 받아 옵니다. 오른쪽 챗봇에는 지금 보고 있는 기업에 대해 바로 물을 수 있습니다.</p>
+  <div class="split">
+    <section>
+      <form class="tools" id="analyze-form">
+        <input type="search" id="analyze-q" placeholder="예: 삼성중공업, 010140, 삼바" value="${esc(state.analyzeQ||"")}" style="flex:1;min-width:240px">
+        <button class="chip on" type="submit">분석</button>
+      </form>
+      <div id="analyze-out">${state.analyzeHtml||""}</div>
+    </section>
+    <aside class="chatbox side" id="chat-panel">${chatPanel()}</aside>
+  </div>`;
   $("#analyze-form").onsubmit = ev => { ev.preventDefault(); startAnalyze($("#analyze-q").value.trim()); };
-  bindPicks();
+  bindPicks(); bindChat();
 }
 function setAnalyze(html){ state.analyzeHtml = html; const o = $("#analyze-out"); if (o) o.innerHTML = html; bindPicks(); }
 function bindPicks(){ document.querySelectorAll("#analyze-out [data-pick]").forEach(b => b.onclick = () => startAnalyze(b.dataset.pick)); }
@@ -327,6 +340,7 @@ async function startAnalyze(q){
     setAnalyze(`<div class="card"><h3>'${esc(q)}'에 맞는 상장사를 찾을 수 없습니다.</h3>${r.similar.length?`<p class="note">비슷한 이름:</p><div class="tools">${r.similar.map(coBtn).join("")}</div>`:`<p class="note">이름이나 종목코드를 확인해 주세요.</p>`}</div>`); return;
   }
   const co = r.company, job = r.job_id;
+  setChatCompany(co);
   setAnalyze(`<div class="empty dots">${esc(co.corp_name)} 공시를 받는 중${r.joined?" (진행 중인 분석에 붙음)":""}</div>`);
   while (true){
     await new Promise(res => setTimeout(res, 1000));
@@ -396,9 +410,13 @@ function drawAnalysis(a, running){
   </div>`).join("");
 }
 
-/* ---------------- 질문하기 ---------------- */
-const SUGGEST = ["삼성중공업의 2026년 공급계약 공시를 정리해줘","공시와 불일치한 기사는 어떤 것들이 있어?",
-  "계약금액이 가장 큰 공시 5개는?","정정 공시가 많은 기업은 어디야?","한화오션 기사들의 교차검증 결과는?"];
+/* ---------------- 챗봇 (기업 분석 화면 오른쪽) ---------------- */
+/* 챗 요청에 지금 화면의 기업(company: stock_code·corp_code)을 실어 보내면 서버가 그 기업의 저장된 분석 요약을 맥락으로 넣는다.
+   기업을 바꾸면 대화를 비운다. 챗봇은 분석을 시작하지 않는다(분석은 왼쪽 검색창). */
+const SUGGEST = ["공시와 불일치한 기사는 어떤 것들이 있어?","분석된 기업 목록을 보여줘",
+  "계약금액이 가장 큰 공시 5개는?","정정 공시가 많은 기업은 어디야?"];
+const SUGGEST_CO = ["이 기업 기사 중 불일치한 건 왜 불일치야?","판정 결과를 한눈에 요약해줘",
+  "계약금액이 가장 큰 공시와 그 기사 판정은?","사후 정정이 있는 공시가 있어?"];
 function md(t){
   const lines = esc(t).split("\n"); let html = "", i = 0;
   const inline = s => s.replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`(.+?)`/g,"<code>$1</code>")
@@ -417,22 +435,38 @@ function md(t){
   }
   return html;
 }
-function renderChat(){
-  $("#view").innerHTML = `
-  <h1>질문하기</h1>
-  <p class="lead">2026년 공급계약 공시와 기사 교차검증 데이터에 대해 물어보세요. 답에는 근거 공시 접수번호가 붙습니다.</p>
-  <div class="chatbox"><div class="msgs" id="msgs"></div>
-    <div class="suggest" id="sug">${SUGGEST.map(q=>`<button class="chip">${esc(q)}</button>`).join("")}</div>
-    <div class="composer"><textarea id="q" placeholder="예: HD현대중공업이 올해 수주한 LNG운반선 계약은?"></textarea><button class="btn" id="send">보내기</button></div>
-  </div>`;
-  drawChat();
+function chatPanel(){
+  const co = state.company;
+  const who = co ? `<b>${esc(co.corp_name)}</b><span class="note">${esc(co.stock_code)} 에 대해 묻기</span>`
+                 : `<b>질문하기</b><span class="note">기업을 고르면 그 기업 기준으로 답합니다</span>`;
+  const sug = co ? SUGGEST_CO : SUGGEST;
+  return `<div class="chathead">${who}<button class="btn ghost" id="chat-clear" type="button">대화 지우기</button></div>
+    <div class="msgs" id="msgs"></div>
+    <div class="suggest" id="sug">${sug.map(q=>`<button class="chip" type="button">${esc(q)}</button>`).join("")}</div>
+    <div class="composer"><textarea id="q" placeholder="${co?`예: 이 기사 왜 불일치야?`:`예: HD현대중공업이 올해 수주한 LNG운반선 계약은?`}"></textarea><button class="btn" id="send" type="button">보내기</button></div>`;
+}
+function bindChat(){
+  const panel = $("#chat-panel"); if (!panel) return;
+  drawChat(state.chatPending);
   $("#send").onclick = send;
+  $("#send").disabled = !!state.chatPending;
   $("#q").onkeydown = ev => { if (ev.key==="Enter" && !ev.shiftKey && !ev.isComposing){ ev.preventDefault(); send(); } };
   document.querySelectorAll("#sug .chip").forEach(b => b.onclick = () => { $("#q").value = b.textContent; send(); });
+  $("#chat-clear").onclick = () => resetChat();
+}
+function resetChat(){
+  state.chat = []; state.chatPending = false; state.chatGen++;  // 진행 중이던 답은 버린다
+  const panel = $("#chat-panel"); if (panel){ panel.innerHTML = chatPanel(); bindChat(); }
+}
+function setChatCompany(co){
+  /* 다른 기업으로 바뀌면 대화를 비운다(앞 기업 대화가 섞이지 않게) */
+  const same = state.company && co && state.company.corp_code === co.corp_code;
+  state.company = co ? {corp_code:co.corp_code, stock_code:co.stock_code, corp_name:co.corp_name} : null;
+  if (!same) resetChat();
 }
 function drawChat(pending){
   const box = $("#msgs"); if (!box) return;
-  box.innerHTML = (state.chat.length ? "" : `<div class="empty">무엇이든 물어보세요.</div>`) + state.chat.map(m => m.role==="user"
+  box.innerHTML = (state.chat.length ? "" : `<div class="empty">${state.company?`${esc(state.company.corp_name)}의 분석 결과에 대해 물어보세요.`:"무엇이든 물어보세요."}</div>`) + state.chat.map(m => m.role==="user"
     ? `<div class="msg user">${esc(m.content)}</div>`
     : `<div class="msg bot">${md(m.content)}${m.meta?`<div class="meta">${esc(m.meta)}</div>`:""}</div>`).join("")
     + (pending ? `<div class="msg bot"><span class="dots">데이터를 조회하는 중</span></div>` : "");
@@ -440,19 +474,26 @@ function drawChat(pending){
   $("#sug").style.display = state.chat.length ? "none" : "";
 }
 async function send(){
-  const q = $("#q").value.trim(); if (!q || $("#send").disabled) return;
+  const q = $("#q").value.trim(); if (!q || state.chatPending) return;
   $("#q").value = ""; $("#send").disabled = true;
-  state.chat.push({role:"user", content:q}); drawChat(true);
+  const gen = state.chatGen, co = state.company;
+  state.chat.push({role:"user", content:q}); state.chatPending = true; drawChat(true);
+  const body = {messages: state.chat.filter(m=>!m.error).map(({role,content})=>({role,content}))};
+  if (co) body.company = {stock_code:co.stock_code, corp_code:co.corp_code, corp_name:co.corp_name};
+  let reply;
   try{
-    const r = await api("/api/chat", {method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({messages: state.chat.filter(m=>!m.error).map(({role,content})=>({role,content}))})});
+    const r = await api("/api/chat", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
     const tools = [...new Set(r.tools)];
-    state.chat.push({role:"assistant", content:r.text, meta:`조회: ${tools.join(", ")||"없음"} · ${r.model||""}`});
+    reply = {role:"assistant", content:r.text, meta:`${co?co.corp_name+" 기준 · ":""}조회: ${tools.join(", ")||"없음"} · ${r.model||""}`};
   }catch(err){
-    state.chat.push({role:"assistant", content:`오류: ${err.message}`, error:true});
-    state.chat = state.chat.filter((m,i,a)=>!(i===a.length-2 && m.role==="user"));
+    reply = {role:"assistant", content:`오류: ${err.message}`, error:true};
   }
-  $("#send").disabled = false; drawChat();
+  if (gen !== state.chatGen) return;  // 그 사이 기업이 바뀌었거나 대화를 지움
+  state.chat.push(reply);
+  if (reply.error) state.chat = state.chat.filter((m,i,a)=>!(i===a.length-2 && m.role==="user"));
+  state.chatPending = false;
+  const btn = $("#send"); if (btn) btn.disabled = false;
+  drawChat();
 }
 
 /* ---------------- 갱신 상태 ---------------- */
@@ -470,12 +511,13 @@ function snapText(st){
 
 /* ---------------- 라우팅 ---------------- */
 async function route(){
-  const p = (location.hash.slice(1) || "news");
+  let p = (location.hash.slice(1) || "news");
+  if (p === "chat"){ history.replaceState(null, "", "#analyze"); p = "analyze"; }  // 예전 질문하기 탭 주소
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.p===p));
   try{
     state.stats ??= await api("/api/stats");
     $("#snap").textContent = snapText(state.stats);
-    if (p==="analyze") renderAnalyze(); else if (p==="disclosures") await renderDisc(); else if (p==="chat") renderChat(); else await renderNews();
+    if (p==="analyze") renderAnalyze(); else if (p==="disclosures") await renderDisc(); else await renderNews();
   }catch(err){ $("#view").innerHTML = `<div class="empty">불러오기 실패: ${esc(err.message)}</div>`; }
   window.scrollTo(0,0);
 }

@@ -650,6 +650,15 @@ class Jobs:
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
+    def running_for(self, *, corp_code: str | None = None, stock_code: str | None = None) -> Job | None:
+        """이 기업(corp_code 또는 stock_code)의 돌고 있는 작업. 챗봇이 '분석 진행 중'을 알리는 데 쓴다."""
+        for j in list(self._jobs.values()):
+            if j.status != "running":
+                continue
+            if (corp_code and j.key == corp_code) or (stock_code and (j.company or {}).get("stock_code") == stock_code):
+                return j
+        return None
+
     def start_or_join(self, key: str, company: dict, run: Callable[[Job], Result],
                       on_done: Callable[[], None] = lambda: None) -> tuple[Job, bool]:
         """(작업, 이미 돌던 작업에 붙었는지). run(job) 의 job 은 Progress 로 넘기면 되고,
