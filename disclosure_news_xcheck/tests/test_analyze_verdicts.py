@@ -196,6 +196,33 @@ def test_the_same_article_is_judged_separately_for_each_company(tmp_path, monkey
     assert cache.get(item.url, "267250", engine.ENGINE_VERSION) is not None
 
 
+def test_repeat_question_within_six_hours_reuses_the_article_search(world):
+    from datetime import datetime, timedelta
+
+    from xcheck.web.runtime import KST
+
+    now = [datetime(2026, 11, 13, 9, 0, tzinfo=KST)]
+    clients = Clients(dart=lambda: world["dart"], naver=lambda: world["naver"].client(), llm=lambda: world["llm"])
+
+    def again():
+        return az.analyze_company("삼성중공업", AS_OF, data_dir=world["paths"].data_dir, clients=clients,
+                                  clock=lambda: now[0]).to_json()
+
+    first = again()
+    searched = len(world["naver"].requests)
+    assert searched > 0
+
+    now[0] += timedelta(hours=5, minutes=59)
+    second = again()
+    assert len(world["naver"].requests) == searched  # 6시간 안: NAVER 를 부르지 않는다
+    urls = lambda r: [[a["url"] for a in c["articles"]] for c in r["filings"]]  # noqa: E731
+    assert urls(second) == urls(first) and second["articles"]["cached"] == JUDGED
+
+    now[0] += timedelta(minutes=2)
+    again()
+    assert len(world["naver"].requests) == 2 * searched  # 6시간이 지나면 다시 찾는다
+
+
 def test_one_failing_article_does_not_stop_the_others_and_is_not_cached(world, tmp_path):
     world["llm"] = FakeEngineLLM(tmp_path / "log.jsonl", fail_on="VLGC")
 

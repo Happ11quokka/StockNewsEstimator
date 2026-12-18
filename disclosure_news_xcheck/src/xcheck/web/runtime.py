@@ -69,6 +69,11 @@ class Paths:
         return self.data_dir / "live" / "company_fetch.sqlite"
 
     @property
+    def article_search_cache(self) -> Path:
+        """기사 검색 결과 6시간 캐시. xcheck.web.article_search.ArticleSearchCache"""
+        return self.data_dir / "live" / "article_search_cache.sqlite"
+
+    @property
     def analyses(self) -> Path:
         """기업마다 마지막으로 끝난 분석 결과(Analysis JSON, <종목코드>.json). 챗봇이 읽는다. xcheck.web.analyze"""
         return self.data_dir / "live" / "analyses"

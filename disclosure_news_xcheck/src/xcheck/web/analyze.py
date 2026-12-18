@@ -18,6 +18,7 @@
             기간 안 정정·해지의 원공시가 기간보다 오래됐으면 공시 DB 에서 찾아 카드 앞에 붙이고(before_window),
             DB 에도 없으면 카드에 "원공시 90일 이전" 표시(original_note). OpenDART 를 더 부르지는 않는다.
 4. articles 카드마다 공시일 0~+3일 NAVER 기사(계약 관련, 카드당 5건) — xcheck.web.article_search.
+            같은 기업·카드 공시·기준일의 검색 결과는 6시간 캐시(live/article_search_cache.sqlite, NAVER 안 부름).
 5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 종목코드, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
             카드의 기사마다 judgments: [{source: "engine", source_label: "엔진", status, verdicts, …}].
             ledger(비용 장부, xcheck.web.cost_ledger)가 있으면 기사마다(최신 기사부터) 질문당·하루 남은 예산이
@@ -276,11 +277,13 @@ def recent_filings(dart, corp_code: str, since: date, as_of: date) -> list[dict]
 
 def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | None = None, *,
                     data_dir: Path, clients: Clients | None = None, allow: Allow | None = None,
-                    on_partial: Partial | None = None, ledger: CostLedger | None = None) -> Result:
+                    on_partial: Partial | None = None, ledger: CostLedger | None = None,
+                    clock: Callable[[], datetime] | None = None) -> Result:
     """기업 하나를 분석한다. query 는 기업명·종목코드·별칭, 또는 이미 고른 CorpEntry.
     allow(기사) → False 면 그 기사는 판정하지 않고 생략으로 센다(최신 기사부터 묻는다).
     on_partial(결과 JSON) 은 공시 카드별 부분 결과를 받는다(Jobs 가 작업 조회에 싣는다).
-    ledger: 비용 장부(질문당·하루 상한). None 이면 상한 없음(테스트·CLI)."""
+    ledger: 비용 장부(질문당·하루 상한). None 이면 상한 없음(테스트·CLI).
+    clock: 기사 검색 캐시(6시간)의 시계. 기본은 KST 지금."""
     paths = Paths(Path(data_dir))
     clients = clients or Clients.from_env()
     report = progress or (lambda _stage, _info: None)
@@ -316,7 +319,7 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
         emit = (lambda: on_partial(result.to_json())) if on_partial else (lambda: None)
         emit()
         try:
-            add_verdicts(result, paths, clients, report, allow, emit, ledger)
+            add_verdicts(result, paths, clients, report, allow, emit, ledger, clock or now_kst)
         finally:  # 실패해도 partial 에 이전 판정을 붙인다
             add_prior_labels(result, paths)
     save_analysis(paths, result.to_json())
@@ -378,12 +381,13 @@ def card_article(article, judgment: dict | None) -> dict:
 
 
 def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progress, allow: Allow | None,
-                 emit: Callable[[], None] = lambda: None, ledger: CostLedger | None = None) -> None:
+                 emit: Callable[[], None] = lambda: None, ledger: CostLedger | None = None,
+                 clock: Callable[[], datetime] = now_kst) -> None:
     """카드마다 기사를 찾아 엔진 판정을 붙인다(result 를 고친다). 실패하면 result 를 partial 로 담아 AnalysisError.
     판정 순서는 카드와 상관없이 최신 기사부터(judge_articles). 카드 하나의 기사가 모두 끝나면 그 카드의
     pending 을 풀고 emit() 으로 부분 결과를 낸다. ledger 가 있으면 예산 안에서만 판정하고 실제 비용을 적는다."""
     from xcheck.verify.disclosures import DartStore
-    from xcheck.web.article_search import company_event, find_card_articles
+    from xcheck.web.article_search import ArticleSearchCache, company_event, find_card_articles
     from xcheck.web.verdicts import VerdictCache, cache_path, judge_articles
 
     co, cards = result.company, result.filings
@@ -394,8 +398,14 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
             c.pending = False
         return
     search_event = company_event(co.corp_code, co.stock_code, co.corp_name, [f for c in cards for f in c.source_filings])
+    card_filings = [c.source_filings for c in cards]
     try:
-        picked, _stats = find_card_articles(naver, search_event, [c.source_filings for c in cards], result.as_of)
+        searches = ArticleSearchCache(paths.article_search_cache)
+        search_key = searches.key(co.stock_code, result.as_of, card_filings)
+        picked = searches.get(search_key, clock())  # 6시간 안의 같은 질문이면 NAVER 를 부르지 않는다
+        if picked is None:
+            picked, _stats = find_card_articles(naver, search_event, card_filings, result.as_of)
+            searches.put(search_key, co.stock_code, picked, clock())
     except Exception as e:
         raise AnalysisError("articles", f"{type(e).__name__}: {e}", partial=result) from e
     items = [a for arts in picked for a in arts]

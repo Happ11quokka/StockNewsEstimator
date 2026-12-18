@@ -12,14 +12,21 @@
 - 그날까지 나온 카드 공시의 금액이나 상대방을 언급한다(mentions_contract: 다른 계약·주가 기사 거르기)
 - 한 기사는 가장 가까운 앞 공시의 카드 하나에만, 카드마다 제목이 다른 이른 기사부터 5건
 기사 본문은 제목 + NAVER description 만 쓴다(xcheck.dataset.live 의 데이터 이용 범위).
+
+검색 결과 캐시(ArticleSearchCache, 데이터 폴더 live/article_search_cache.sqlite): 같은 기업·같은 카드 공시 묶음·같은
+기준일의 고른 기사를 SEARCH_TTL(6시간) 동안 다시 쓴다. 그 안의 재질문은 NAVER 를 부르지 않는다.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+import sqlite3
 import time
-from dataclasses import dataclass
-from datetime import date, timedelta
+from contextlib import closing
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from xcheck.dataset.events import KEYWORDS, NEWS_WINDOW_DAYS, Disclosure, Event
 from xcheck.dataset.live import (DISPLAY, GENERIC_KEYWORDS, SearchRequest, _contract_keyword, mention_names,
@@ -31,6 +38,7 @@ MAX_ARTICLES_PER_CARD = 5
 DATE_PAGES = 2        # 기업 단위 최신순 질의 쪽수(100건 × 2)
 NAVER_DELAY = 0.12    # NAVER 호출 사이 쉬는 초(호출 한도 보호)
 RETRIES = 4           # 429 재시도
+SEARCH_TTL = timedelta(hours=6)  # 기사 검색 결과를 다시 쓰는 시간
 _TITLE_KEY = re.compile(r"[^0-9a-z가-힣]")
 
 
@@ -143,3 +151,37 @@ def find_card_articles(client, ev: Event, cards: list[list[Filing]], as_of: date
         picked[ci].append(a)
     return picked, {"requests": len(reqs), "candidates": len(seen), "found": sum(map(len, picked))}
 
+
+
+class ArticleSearchCache:
+    """고른 기사(카드별 FoundArticle 목록)를 (종목코드, 기준일, 카드별 공시 접수번호) 키로 SEARCH_TTL 동안 둔다."""
+
+    def __init__(self, path: Path, ttl: timedelta = SEARCH_TTL):
+        self.path, self.ttl = Path(path), ttl
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(self._con()) as con:
+            con.execute("create table if not exists searches(key TEXT PRIMARY KEY, stock_code TEXT NOT NULL,"
+                        " searched_at REAL NOT NULL, picked TEXT NOT NULL)")
+            con.commit()
+
+    def _con(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path, timeout=30)
+
+    @staticmethod
+    def key(stock_code: str, as_of: date, cards: list[list[Filing]]) -> str:
+        cards_key = ";".join(",".join(f.rcept_no for f in fs) for fs in cards)
+        return hashlib.sha256(f"{stock_code}|{as_of.isoformat()}|{cards_key}".encode()).hexdigest()
+
+    def get(self, key: str, now: datetime) -> list[list[FoundArticle]] | None:
+        with closing(self._con()) as con:
+            row = con.execute("select searched_at, picked from searches where key=?", (key,)).fetchone()
+        if row is None or now.timestamp() - row[0] >= self.ttl.total_seconds():
+            return None
+        return [[FoundArticle(**a) for a in arts] for arts in json.loads(row[1])]
+
+    def put(self, key: str, stock_code: str, picked: list[list[FoundArticle]], now: datetime) -> None:
+        with closing(self._con()) as con:
+            con.execute("insert or replace into searches values (?,?,?,?)",
+                        (key, stock_code, now.timestamp(),
+                         json.dumps([[asdict(a) for a in arts] for arts in picked], ensure_ascii=False)))
+            con.commit()
