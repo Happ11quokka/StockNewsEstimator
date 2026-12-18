@@ -51,7 +51,8 @@ from xcheck.dart_api.corp_codes import CorpEntry, load_corp_list, update_corp_li
 from xcheck.web.cost_ledger import DAILY_CAP_NOTICE, CostLedger
 from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
 from xcheck.web.live_data import dart_url
-from xcheck.web.refresh import DART_OVERLAP_DAYS, KST, Clients, Paths
+from xcheck.web.refresh import DART_OVERLAP_DAYS
+from xcheck.web.runtime import Clients, Paths, atomic_write_text, now_kst
 from xcheck.web.verdicts import Allow
 
 ANALYSIS_DAYS = 90       # 분석 기간: 기준일 - 90일 ~ 기준일
@@ -174,7 +175,7 @@ def mark_fetched(paths: Paths, corp_code: str, start: date, until: date) -> None
         con.execute("insert into company_fetch values (?,?,?,?) on conflict(corp_code) do update set"
                     " fetched_from=min(fetched_from, excluded.fetched_from),"
                     " fetched_until=max(fetched_until, excluded.fetched_until), fetched_at=excluded.fetched_at",
-                    (corp_code, start.isoformat(), until.isoformat(), datetime.now(KST).isoformat(timespec="seconds")))
+                    (corp_code, start.isoformat(), until.isoformat(), now_kst().isoformat(timespec="seconds")))
         con.commit()
 
 
@@ -309,11 +310,8 @@ def _analysis_file(paths: Paths, stock_code: str) -> Path:
 def save_analysis(paths: Paths, result: dict) -> Path:
     """기업의 마지막 분석 결과(Analysis JSON)를 덮어쓴다(saved_at 을 더함). 원자적으로 바꾼다."""
     path = _analysis_file(paths, result["company"]["stock_code"])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    rec = {**result, "saved_at": datetime.now(KST).isoformat(timespec="seconds")}
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str), encoding="utf-8")
-    tmp.replace(path)
+    rec = {**result, "saved_at": now_kst().isoformat(timespec="seconds")}
+    atomic_write_text(path, json.dumps(rec, ensure_ascii=False, default=str))
     return path
 
 
@@ -373,9 +371,9 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
         for c in cards:
             c.pending = False
         return
-    ev = company_event(co.corp_code, co.stock_code, co.corp_name, [f for c in cards for f in c.source_filings])
+    search_event = company_event(co.corp_code, co.stock_code, co.corp_name, [f for c in cards for f in c.source_filings])
     try:
-        picked, _stats = find_card_articles(naver, ev, [c.source_filings for c in cards], result.as_of)
+        picked, _stats = find_card_articles(naver, search_event, [c.source_filings for c in cards], result.as_of)
     except Exception as e:
         raise AnalysisError("articles", f"{type(e).__name__}: {e}", partial=result) from e
     items = [a for arts in picked for a in arts]
@@ -431,7 +429,7 @@ def _with_budget(result: Analysis, ledger: CostLedger, llm, allow: Allow | None)
     result.budget = {"estimate_per_article_usd": round(budget.estimate_usd, 6),
                      "question_cap_usd": ledger.question_cap_usd, "daily_cap_usd": ledger.daily_cap_usd}
     if hasattr(llm, "tag"):  # 기존 LLM 호출 로그에서 이 분석의 호출(과 비용)을 골라낼 수 있게
-        llm.tag = f"live-analysis:{result.company.stock_code}:{datetime.now(KST).isoformat(timespec='seconds')}"
+        llm.tag = f"live-analysis:{result.company.stock_code}:{now_kst().isoformat(timespec='seconds')}"
     corp = result.company.stock_code
 
     def allow_with_budget(item) -> bool:
@@ -491,10 +489,6 @@ class Jobs:
     def get(self, job_id: str) -> Job | None:
         return self._jobs.get(job_id)
 
-    def start(self, key: str, company: dict, run: Callable[[Job], Result],
-              on_done: Callable[[], None] = lambda: None) -> Job:
-        return self.start_or_join(key, company, run, on_done)[0]
-
     def start_or_join(self, key: str, company: dict, run: Callable[[Job], Result],
                       on_done: Callable[[], None] = lambda: None) -> tuple[Job, bool]:
         """(작업, 이미 돌던 작업에 붙었는지). run(job) 의 job 은 Progress 로 넘기면 되고,
@@ -504,7 +498,7 @@ class Jobs:
                 if j.key == key and j.status == "running":
                     j.requests += 1
                     return j, True
-            job = Job(uuid.uuid4().hex[:12], key, company, started_at=datetime.now(KST).isoformat(timespec="seconds"))
+            job = Job(uuid.uuid4().hex[:12], key, company, started_at=now_kst().isoformat(timespec="seconds"))
             self._jobs[job.id] = job
             for old in list(self._jobs)[:-self._keep]:
                 if self._jobs[old].status != "running":
@@ -523,7 +517,7 @@ class Jobs:
                              "trace": traceback.format_exc()[-2000:]}
                 job.status = "error"
             finally:
-                job.finished_at = datetime.now(KST).isoformat(timespec="seconds")
+                job.finished_at = now_kst().isoformat(timespec="seconds")
                 try:
                     on_done()
                 except Exception:

@@ -20,7 +20,7 @@ from xcheck.dart_api.corp_codes import load_corp_list, parse_corp_codes, save_co
 from xcheck.verify.disclosures import DartStore
 from xcheck.web import analyze as az
 from xcheck.web import app as web_app
-from xcheck.web.refresh import Clients, Paths
+from xcheck.web.runtime import Clients, Paths
 
 SHI_CORP = "00126478"
 SEC_CORP = "00126380"

@@ -16,7 +16,7 @@ from xcheck.verify import engine
 from xcheck.verify import verify
 from xcheck.verify.disclosures import DartStore
 from xcheck.web import analyze as az
-from xcheck.web.refresh import Clients
+from xcheck.web.runtime import Clients
 
 LNG = "20261002800245"   # LNG운반선 2척, 아시아 지역 선주, 6722억 (10-02)
 VLGC = "20260930800054"  # VLGC 2척, 버뮤다 지역 선주, 3074억 (09-30)
@@ -259,8 +259,8 @@ def test_job_error_keeps_the_partial_result(world):
 
     jobs = az.Jobs()
     clients = Clients(dart=lambda: world["dart"], naver=lambda: Broken(), llm=lambda: world["llm"])
-    job = jobs.start(SHI_CORP, {}, lambda p: az.analyze_company("삼성중공업", AS_OF, p,
-                                                                 data_dir=world["paths"].data_dir, clients=clients))
+    job, _joined = jobs.start_or_join(SHI_CORP, {}, lambda p: az.analyze_company(
+        "삼성중공업", AS_OF, p, data_dir=world["paths"].data_dir, clients=clients))
     import time
     for _ in range(500):
         if job.status != "running":

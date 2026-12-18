@@ -22,11 +22,12 @@ from xcheck.api import app as api_app
 from xcheck import config
 from xcheck.verify import Article, verify
 from xcheck.verify.disclosures import DartStore
-from xcheck.web import analyze as az
+from xcheck.web import analyze
 from xcheck.web import chat
 from xcheck.web.cost_ledger import CostLedger
 from xcheck.web.live_data import LiveData
-from xcheck.web.refresh import Clients, Refresher, now_kst, seed_state
+from xcheck.web.refresh import Refresher, seed_state
+from xcheck.web.runtime import Clients, now_kst
 
 STATIC = Path(__file__).parent / "static"
 refresher: Refresher | None = None
@@ -171,14 +172,14 @@ def post_chat(req: ChatRequest) -> dict:
         raise HTTPException(503, "챗봇이 꺼져 있습니다: 서버에 ANTHROPIC_API_KEY 가 없습니다")
     if req.messages[-1].role != "user":
         raise HTTPException(400, "마지막 메시지는 질문이어야 합니다")
-    led = cost_ledger()
-    if led.remaining() <= 0:
+    ledger = cost_ledger()
+    if ledger.remaining() <= 0:
         return {"text": CHAT_CAP_NOTICE, "tools": [], "usage": {}, "cost_usd": 0.0, "model": None,
-                "refused": "daily_cap", "cost": led.status()}
+                "refused": "daily_cap", "cost": ledger.status()}
     try:
         out = chat.answer(data(), [m.model_dump() for m in req.messages], client=chat_client(),
                           data_dir=config.DATA_DIR)
-        led.record(out.get("cost_usd") or 0.0, kind="chat", note=out.get("model") or "")
+        ledger.record(out.get("cost_usd") or 0.0, kind="chat", note=out.get("model") or "")
         return out
     except anthropic.AuthenticationError as e:
         raise HTTPException(401, "Anthropic 인증 실패: .env 의 ANTHROPIC_API_KEY 를 확인하세요") from e
@@ -189,7 +190,7 @@ def post_chat(req: ChatRequest) -> dict:
 # ---------- 기업별 실시간 분석 ----------
 
 analysis_clients: Callable[[], Clients] = Clients.from_env  # 테스트에서 대역으로 바꾼다
-jobs = az.Jobs()
+jobs = analyze.Jobs()
 
 
 def cost_ledger() -> CostLedger:
@@ -213,20 +214,20 @@ def analyze_start(req: AnalyzeRequest) -> dict:
     dart = clients.dart()
     if dart is None:
         raise HTTPException(503, "기업 분석이 꺼져 있습니다: 서버에 DART_API_KEY 가 없습니다")
-    fixed = Clients(dart=lambda: dart, naver=clients.naver, llm=clients.llm)
+    pinned_clients = Clients(dart=lambda: dart, naver=clients.naver, llm=clients.llm)
     data_dir, as_of = config.DATA_DIR, today_kst()
     try:
-        found = az.find_company(req.query, data_dir=data_dir, dart=dart)
-    except az.AnalysisError as e:
+        found = analyze.find_company(req.query, data_dir=data_dir, dart=dart)
+    except analyze.AnalysisError as e:
         raise HTTPException(502, str(e)) from e
-    if not isinstance(found, az.Found):
+    if not isinstance(found, analyze.Found):
         return found.to_json()
     co = found.company
-    led = cost_ledger()
+    ledger = cost_ledger()
     job, joined = jobs.start_or_join(
         co.corp_code, co.to_json(),
-        lambda job: az.analyze_company(co, as_of, job, data_dir=data_dir, clients=fixed, on_partial=job.set_partial,
-                                       ledger=led),
+        lambda job: analyze.analyze_company(co, as_of, job, data_dir=data_dir, clients=pinned_clients, on_partial=job.set_partial,
+                                       ledger=ledger),
         on_done=data.cache_clear)
     return {"kind": "job", "job_id": job.id, "company": co.to_json(), "status": job.status, "joined": joined}
 

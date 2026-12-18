@@ -78,16 +78,16 @@ def analysis_brief(a: dict) -> dict:
 def find_analysis(data_dir: Path, query: str) -> dict:
     """질의(기업명·종목코드·별칭) → 저장된 분석 요약, 또는 {analyzed: False, message: 검색창 안내, company?, candidates?}.
     이름 풀이는 기업 찾기(상장사 목록 + 별칭 표, LLM 없음)를 먼저 쓰고, 목록이 없으면 저장된 분석의 이름만 본다."""
-    from xcheck.web import analyze as az
+    from xcheck.web import analyze
     from xcheck.web.company_search import Candidates, Found, normalize
-    from xcheck.web.refresh import Paths
+    from xcheck.web.runtime import Paths
 
     paths = Paths(Path(data_dir))
     q = (query or "").strip()
     stocks: list[str] = []
     company = None
     try:
-        found = az.load_finder(paths).find(q)
+        found = analyze.load_finder(paths).find(q)
     except Exception:
         found = None
     if isinstance(found, Found):
@@ -95,7 +95,7 @@ def find_analysis(data_dir: Path, query: str) -> dict:
         stocks = [found.company.stock_code]
     elif isinstance(found, Candidates):
         stocks = [e.stock_code for e in found.candidates]
-    saved = az.list_analyses(paths)
+    saved = analyze.list_analyses(paths)
     key = normalize(q)
     if not stocks and q:
         stocks = [a["company"]["stock_code"] for a in saved
@@ -183,13 +183,13 @@ def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
     @beta_tool
     def list_analyzed_companies() -> str:
         """검색창으로 분석된 기업 목록: 기업, 분석 기준일, 공급계약 공시 카드 수, 판정한 기사 수."""
-        from xcheck.web import analyze as az
-        from xcheck.web.refresh import Paths
+        from xcheck.web import analyze
+        from xcheck.web.runtime import Paths
 
         rows = [{**a["company"], "as_of": a.get("as_of"), "saved_at": a.get("saved_at"),
                  "cards": len(a.get("filings") or []),
                  "articles": sum(len(c.get("articles") or []) for c in a.get("filings") or [])}
-                for a in az.list_analyses(Paths(Path(data_dir)))]
+                for a in analyze.list_analyses(Paths(Path(data_dir)))]
         return dump({"total": len(rows), "companies": rows})
 
     @beta_tool

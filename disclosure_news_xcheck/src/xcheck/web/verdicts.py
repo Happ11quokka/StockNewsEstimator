@@ -24,10 +24,10 @@ from typing import Callable
 from xcheck.verify import engine
 from xcheck.web.article_search import FoundArticle
 from xcheck.web.live_data import dart_url
-from xcheck.web.refresh import KST
+from xcheck.web.cost_ledger import ENGINE_PURPOSES
+from xcheck.web.runtime import now_kst
 
 SOURCE, SOURCE_LABEL = "engine", "엔진"
-ENGINE_PURPOSES = ("extract_claims", "judge_narrative")  # 엔진이 LLM 을 부르는 호출(비용 로그 purpose)
 STATUSES = ("judged", "cached", "skipped", "failed", "unjudged")
 
 Allow = Callable[[FoundArticle], bool]
@@ -155,7 +155,7 @@ def judge_articles(items: list[FoundArticle], *, stock_code: str, llm, store, ca
         if on_cost is not None:
             on_cost(c)
         verdicts = [verdict_json(v) for v in vs]
-        at = datetime.now(KST).isoformat(timespec="seconds")
+        at = now_kst().isoformat(timespec="seconds")
         cache.put(item.url, version, as_of=item.as_of, judged_at=at, cost_usd=c, verdicts=verdicts)
         done(item, _judgment("judged", version, item, verdicts=verdicts, judged_at=at, cost_usd=c))
     if not items:

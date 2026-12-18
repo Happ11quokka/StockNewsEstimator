@@ -11,6 +11,7 @@ from xcheck.dart_api import CompanyRef, fetch_company_filings, register_company
 from xcheck.verify import verify
 from xcheck.verify.disclosures import DartStore
 from xcheck.web import refresh as rf
+from xcheck.web.runtime import Paths
 
 SHI = CompanyRef("00126478", "010140", "삼성중공업")
 SAMSUNG_BIO_CO = CompanyRef("00877059", "207940", "삼성바이오로직스")
@@ -95,7 +96,7 @@ def test_refetch_does_not_duplicate_and_downloads_only_missing_filings(dart_clie
 
 def test_refresh_update_dart_uses_the_company_fetch_for_every_company_in_the_table(dart_client, tmp_path, monkeypatch):
     data = tmp_path / "vol"
-    paths = rf.Paths(data)
+    paths = Paths(data)
     paths.dart_db.parent.mkdir(parents=True)
     db = empty_companies(build_dart_db(paths.dart_db))
     register_company(db, SHI)

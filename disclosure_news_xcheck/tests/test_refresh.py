@@ -10,7 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from test_live import LS_ELECTRIC, add_contract, sources  # noqa: F401 (픽스처)
+from xcheck.dart_api.sync import merge_new_filings
 from xcheck.web import refresh as rf
+from xcheck.web.runtime import Clients, Paths
 from xcheck.web.live_data import LiveData
 
 OCT = "20261013800005"
@@ -42,10 +44,10 @@ def state(sources):
 
 
 def test_merge_adds_only_filings_the_db_does_not_have(state):
-    dart = rf.Paths(state["data"]).dart_db
+    dart = Paths(state["data"]).dart_db
     assert rf.last_filing_date(dart) == "20261013"
-    assert rf.merge_new_filings(dart, state["fetched"]) == [DEC]
-    assert rf.merge_new_filings(dart, state["fetched"]) == []
+    assert merge_new_filings(dart, state["fetched"]) == [DEC]
+    assert merge_new_filings(dart, state["fetched"]) == []
     with sqlite3.connect(dart) as con:
         row = con.execute("select counterparty, amount_krw from contract_events where rcept_no=?", (DEC,)).fetchone()
     assert row == ("Google LLC", 80_000_000_000.0)
@@ -76,18 +78,18 @@ def must_not_be_called():
 
 
 def merge_fetched(state):
-    return lambda p, t, c: {"new_filings": rf.merge_new_filings(p.dart_db, state["fetched"])}
+    return lambda p, t, c: {"new_filings": merge_new_filings(p.dart_db, state["fetched"])}
 
 
 def test_refresh_merges_new_filings_and_never_touches_naver_or_the_llm(state, monkeypatch):
     monkeypatch.setattr(rf, "update_dart", merge_fetched(state))
-    clients = rf.Clients(dart=lambda: FakeDartClient(), naver=must_not_be_called, llm=must_not_be_called)
+    clients = Clients(dart=lambda: FakeDartClient(), naver=must_not_be_called, llm=must_not_be_called)
 
     res = rf.refresh_once(state["data"], clients=clients, today=date(2026, 12, 18))
 
     assert res["dart"]["new_filings"] == [DEC] and not res.get("error") and res["skipped"] == []
     assert not {"news", "judge", "events"} & set(res)
-    paths = rf.Paths(state["data"])
+    paths = Paths(state["data"])
     assert paths.labels.read_text(encoding="utf-8").count("\n") == 1  # 라벨 파일은 그대로
     live = LiveData(dart_db=paths.dart_db, news_db=paths.news_db, labels_path=paths.labels).load()
     assert len(live.articles) == 1
@@ -98,16 +100,16 @@ def test_a_failing_dart_step_is_recorded_and_does_not_move_last_success(state, m
         raise RuntimeError("OpenDART 020")
 
     monkeypatch.setattr(rf, "update_dart", broken)
-    res = rf.refresh_once(state["data"], clients=rf.Clients(lambda: FakeDartClient(), must_not_be_called,
+    res = rf.refresh_once(state["data"], clients=Clients(lambda: FakeDartClient(), must_not_be_called,
                                                             must_not_be_called), today=date(2026, 12, 18))
     assert "dart" not in res and res["error"].startswith("DART: RuntimeError") and "020" in res["error"]
     assert res["corp_list"]["listed"] == 1  # 상장사 목록 단계는 따로 돈다
-    st = rf.write_state(rf.Paths(state["data"]).state, res)
+    st = rf.write_state(Paths(state["data"]).state, res)
     assert "last_success_at" not in st
 
 
 def test_missing_keys_skip_steps_without_failing(state):
-    res = rf.refresh_once(state["data"], clients=rf.Clients(lambda: None, must_not_be_called, must_not_be_called),
+    res = rf.refresh_once(state["data"], clients=Clients(lambda: None, must_not_be_called, must_not_be_called),
                           today=date(2026, 12, 18))
     assert res["skipped"] == ["DART: DART_API_KEY 없음"] and not res.get("error")
 
@@ -118,7 +120,7 @@ def test_corp_list_is_downloaded_once_a_day_and_new_listings_are_found_next_sear
 
     monkeypatch.setattr(rf, "update_dart", lambda p, t, c: {"new_filings": []})
     dart = FakeDartClient()
-    clients = rf.Clients(lambda: dart, must_not_be_called, must_not_be_called)
+    clients = Clients(lambda: dart, must_not_be_called, must_not_be_called)
     data = state["data"]
 
     first = rf.refresh_once(data, clients=clients, today=date(2026, 12, 17))
@@ -146,12 +148,12 @@ def test_dart_window_starts_from_the_last_refresh_not_from_an_on_demand_filing(s
         return sync.SyncResult(str(corp), since, until)
 
     monkeypatch.setattr(sync, "fetch_company_filings", fake_fetch)
-    paths = rf.Paths(state["data"])
+    paths = Paths(state["data"])
     paths.work.mkdir(parents=True, exist_ok=True)
 
     first = rf.update_dart(paths, date(2026, 11, 13), FakeDartClient())  # 기록 없음: DB 마지막 공시일(10-13) - 3일
     assert first["window"] == ["2026-10-10", "2026-11-13"]
-    rf.merge_new_filings(paths.dart_db, state["fetched"])  # 즉석 수집이 12-15 공시를 넣음
+    merge_new_filings(paths.dart_db, state["fetched"])  # 즉석 수집이 12-15 공시를 넣음
     assert rf.last_filing_date(paths.dart_db) == "20261215"
 
     windows.clear()
@@ -163,7 +165,7 @@ def test_dart_window_starts_from_the_last_refresh_not_from_an_on_demand_filing(s
 def test_dart_cursor_moves_only_after_every_company_was_fetched(state, monkeypatch):
     import xcheck.dart_api.sync as sync
 
-    paths = rf.Paths(state["data"])
+    paths = Paths(state["data"])
     paths.work.mkdir(parents=True, exist_ok=True)
     rf.write_state(paths.state, {"finished_at": "x", "dart": {"window": ["2026-11-01", "2026-11-20"]}})
     assert rf.dart_fetched_through(paths) == date(2026, 11, 20)  # 기록 키가 없던 배포: 마지막 성공 실행의 창 끝

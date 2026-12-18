@@ -24,19 +24,14 @@ import time
 import traceback
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from xcheck.dart_api.sync import merge_new_filings  # noqa: F401 (예전 이름 유지: rf.merge_new_filings)
+from xcheck.web.runtime import Clients, Paths, atomic_write_text, now_kst
 
-KST = timezone(timedelta(hours=9))
 DART_OVERLAP_DAYS = 3       # 마지막 공시일보다 며칠 앞에서부터 다시 받나(늦게 올라온 정정 대비)
 HISTORY = 30
-
-
-def now_kst() -> datetime:
-    return datetime.now(KST)
 
 
 def _ymd(d: date) -> str:
@@ -45,46 +40,6 @@ def _ymd(d: date) -> str:
 
 def _date(ymd: str) -> date:
     return date(int(ymd[:4]), int(ymd[4:6]), int(ymd[6:8]))
-
-
-@dataclass
-class Paths:
-    data_dir: Path
-
-    @property
-    def dart_db(self) -> Path:
-        return self.data_dir / "live" / "dart_2026.sqlite"
-
-    @property
-    def news_db(self) -> Path:
-        return self.data_dir / "live" / "naver_news.sqlite"
-
-    @property
-    def labels(self) -> Path:
-        return self.data_dir / "labels" / "live.run1.jsonl"
-
-    @property
-    def state(self) -> Path:
-        return self.data_dir / "live" / "refresh_state.json"
-
-    @property
-    def work(self) -> Path:
-        return self.data_dir / "live" / "refresh_work"
-
-    @property
-    def corp_list(self) -> Path:
-        """상장사 목록(OpenDART 기업 고유번호 목록 중 종목코드 있는 것). xcheck.dart_api.corp_codes"""
-        return self.data_dir / "live" / "corp_list.json"
-
-    @property
-    def company_fetch(self) -> Path:
-        """기업별 실시간 분석이 공시를 마지막으로 받은 날(기업마다). xcheck.web.analyze"""
-        return self.data_dir / "live" / "company_fetch.sqlite"
-
-    @property
-    def analyses(self) -> Path:
-        """기업마다 마지막으로 끝난 분석 결과(Analysis JSON, <종목코드>.json). 챗봇이 읽는다. xcheck.web.analyze"""
-        return self.data_dir / "live" / "analyses"
 
 
 def seed_state(seed_dir: Path, data_dir: Path) -> list[str]:
@@ -165,46 +120,15 @@ def update_corp_list_daily(paths: Paths, now: datetime, client) -> dict:
 
 # ---------- 한 번 갱신 ----------
 
-@dataclass
-class Clients:
-    """외부 클라이언트 생성기. 테스트에서 대역으로 바꾼다. None 을 돌려주면 그 단계를 건너뛴다."""
-    dart: Callable[[], object | None]
-    naver: Callable[[], object | None]
-    llm: Callable[[], object | None]
-
-    @classmethod
-    def from_env(cls) -> "Clients":
-        def dart():
-            if not os.environ.get("DART_API_KEY"):
-                return None
-            from xcheck.dart_api.client import DartClient
-            return DartClient(os.environ["DART_API_KEY"])
-
-        def naver():
-            if not (os.environ.get("NAVER_HUB_CLIENT_ID") and os.environ.get("NAVER_HUB_CLIENT_SECRET")):
-                return None
-            from xcheck.news_api import NaverHubNewsClient
-            return NaverHubNewsClient.from_env()
-
-        def llm():
-            if not os.environ.get("ANTHROPIC_API_KEY"):
-                return None
-            from xcheck.llm import LLM
-            return LLM.from_env()
-
-        return cls(dart, naver, llm)
-
-
 def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date | None = None) -> dict:
     """한 번 갱신: 공시 병합 + 상장사 목록(하루 1회). clients.naver / clients.llm 은 부르지 않는다."""
     paths = Paths(Path(data_dir))
     paths.work.mkdir(parents=True, exist_ok=True)
     clients = clients or Clients.from_env()
-    now = now_kst()
-    if today is not None:
-        now = datetime.combine(today, now.timetz())
+    started = now_kst()
+    now = datetime.combine(today, started.timetz()) if today is not None else started
     today = now.date()
-    res: dict = {"started_at": now_kst().isoformat(timespec="seconds"), "skipped": []}
+    res: dict = {"started_at": started.isoformat(timespec="seconds"), "skipped": []}
 
     errors = res["errors"] = []
     dart = clients.dart()
@@ -245,9 +169,7 @@ def write_state(path: Path, result: dict) -> dict:
 
 
 def _write_json(path: Path, obj: dict) -> None:
-    tmp = Path(path).with_suffix(".tmp")
-    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_text(path, json.dumps(obj, ensure_ascii=False, indent=1))
 
 
 def parse_times(spec: str) -> list[tuple[int, int]]:

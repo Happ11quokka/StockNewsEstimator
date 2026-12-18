@@ -13,7 +13,7 @@ from test_analyze_verdicts import JUDGED, LNG, ROUTES, VLGC, FakeEngineLLM, _no_
 from test_live import FakeNaver
 from xcheck.web import analyze as az
 from xcheck.web import app as web_app
-from xcheck.web.refresh import Clients
+from xcheck.web.runtime import Clients
 
 
 def run_with_partials(world, **kw):

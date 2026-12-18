@@ -24,13 +24,13 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Callable
 
-from xcheck.web.refresh import KST
+from xcheck.web.runtime import KST
 
 QUESTION_CAP_USD = 0.30   # 질문 하나(기업 분석 한 번)
 DAILY_CAP_USD = 5.0       # KST 하루 전체(분석 + 챗봇)
 DEFAULT_ARTICLE_COST_USD = 0.02  # 로그에 엔진 호출이 없을 때 기사 1건 예상 비용
 RECENT_LOG_BYTES = 512 * 1024    # 예상 비용은 로그 끝부분(최근 호출)만 본다
-ENGINE_PURPOSES = ("extract_claims", "judge_narrative")
+ENGINE_PURPOSES = ("extract_claims", "judge_narrative")  # 엔진이 LLM 을 부르는 호출(비용 로그 purpose)
 EPS = 1e-9  # 부동소수 오차
 DAILY_CAP_NOTICE = "오늘 비용 상한에 닿아 캐시된 판정만 보여 줍니다. 새 판정은 내일 가능합니다."
 
