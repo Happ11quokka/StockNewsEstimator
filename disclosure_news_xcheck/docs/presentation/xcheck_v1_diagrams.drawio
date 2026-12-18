@@ -1,0 +1,289 @@
+<mxfile host="localhost" pages="3">
+  <diagram id="zh4rfv3w-dyix" name="1. 판정 흐름">
+    <mxGraphModel dx="1694" dy="784" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;fontSize=16;fontColor=#1a1a1a;verticalAlign=middle;whiteSpace=wrap;html=1;" value="&lt;b&gt;공시·뉴스 교차검증 엔진 (xcheck v1)&lt;/b&gt; — verify(기사, 기준일) 판정 흐름" vertex="1">
+          <mxGeometry height="30" width="560" x="20" y="8" as="geometry" />
+        </mxCell>
+        <mxCell id="leg1" parent="1" style="rounded=1;arcSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="LLM (Claude Sonnet)" vertex="1">
+          <mxGeometry height="24" width="120" x="20" y="48" as="geometry" />
+        </mxCell>
+        <mxCell id="leg2" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="결정론 코드" vertex="1">
+          <mxGeometry height="24" width="90" x="150" y="48" as="geometry" />
+        </mxCell>
+        <mxCell id="leg3" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="입력·출력" vertex="1">
+          <mxGeometry height="24" width="80" x="250" y="48" as="geometry" />
+        </mxCell>
+        <mxCell id="db" parent="1" style="shape=cylinder3;boundedLbl=1;size=8;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;DART 공급계약 DB&lt;/b&gt;&lt;br&gt;체결 · 정정 · 해지 (70개사)" vertex="1">
+          <mxGeometry height="64" width="160" x="600" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="in" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;입력&lt;/b&gt;&lt;br&gt;기사(제목·본문)&lt;br&gt;+ 기준일 (KST)" vertex="1">
+          <mxGeometry height="70" width="140" x="20" y="140" as="geometry" />
+        </mxCell>
+        <mxCell id="s1" parent="1" style="rounded=1;arcSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;① 주장 추출&lt;/b&gt;&lt;br&gt;JSON 스키마 · 원문 span 필수&lt;br&gt;사실 / 전망 / 추정 구분" vertex="1">
+          <mxGeometry height="70" width="160" x="190" y="140" as="geometry" />
+        </mxCell>
+        <mxCell id="s2" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;② 기업 식별&lt;/b&gt;&lt;br&gt;종목코드 6자리 · 별칭" vertex="1">
+          <mxGeometry height="70" width="150" x="380" y="140" as="geometry" />
+        </mxCell>
+        <mxCell id="fail" parent="1" style="rounded=1;arcSize=10;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;fontColor=#333333;whiteSpace=wrap;html=1;" value="식별 실패 → 모든 주장 판단불가" vertex="1">
+          <mxGeometry height="40" width="150" x="380" y="250" as="geometry" />
+        </mxCell>
+        <mxCell id="s3" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;③ 후보 공시 조회 (as-of 게이트)&lt;/b&gt;&lt;br&gt;같은 기업 · 공시일 ~ +3일&lt;br&gt;기준일 이후 접수 공시 제외" vertex="1">
+          <mxGeometry height="70" width="200" x="560" y="140" as="geometry" />
+        </mxCell>
+        <mxCell id="s4" parent="1" style="rounded=1;arcSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;④ 서술 판정&lt;/b&gt;&lt;br&gt;계약상대방 · 계약 내용&lt;br&gt;공시 span 기계 검사 통과해야 인정" vertex="1">
+          <mxGeometry height="70" width="200" x="560" y="290" as="geometry" />
+        </mxCell>
+        <mxCell id="s5" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;⑤ 계약 고정 · 상대방 좁히기&lt;/b&gt;&lt;br&gt;기사 금액이 가리키는 공시 고정&lt;br&gt;실명 다른 상대방 → 불일치" vertex="1">
+          <mxGeometry height="70" width="200" x="300" y="290" as="geometry" />
+        </mxCell>
+        <mxCell id="s6" parent="1" style="swimlane;startSize=26;rounded=1;arcSize=4;fillColor=#f4f8fd;strokeColor=#6c8ebf;fontStyle=1;fontSize=12;whiteSpace=wrap;html=1;" value="⑥ 필드별 판정기 (JUDGES)" vertex="1">
+          <mxGeometry height="150" width="500" x="20" y="410" as="geometry" />
+        </mxCell>
+        <mxCell id="c1" parent="s6" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;숫자 판정&lt;/b&gt;&lt;br&gt;계약금액 · 매출액 대비 비율 · 계약기간&lt;br&gt;정정 재검색 1회 · 같은 날 합산&lt;br&gt;표기 정밀도 반올림·절사, 억·조 환산" vertex="1">
+          <mxGeometry height="100" width="210" x="10" y="38" as="geometry" />
+        </mxCell>
+        <mxCell id="c2" parent="s6" style="rounded=1;arcSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;서술 판정 반영&lt;/b&gt;&lt;br&gt;상대방 · 계약 내용&lt;br&gt;(④ 결과 사용)" vertex="1">
+          <mxGeometry height="100" width="130" x="230" y="38" as="geometry" />
+        </mxCell>
+        <mxCell id="c3" parent="s6" style="rounded=1;arcSize=10;fillColor=#f5f5f5;strokeColor=#666666;fontSize=11;fontColor=#333333;whiteSpace=wrap;html=1;" value="&lt;b&gt;사실 아님&lt;/b&gt;&lt;br&gt;전망 · 추정&lt;br&gt;→ 판단불가" vertex="1">
+          <mxGeometry height="100" width="120" x="370" y="38" as="geometry" />
+        </mxCell>
+        <mxCell id="s7" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;⑦ 사후 정정 플래그&lt;/b&gt;&lt;br&gt;기준일 이후 정정 공시 조회&lt;br&gt;(판정은 안 바꾸고 표시만)" vertex="1">
+          <mxGeometry height="70" width="200" x="560" y="450" as="geometry" />
+        </mxCell>
+        <mxCell id="out" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="&lt;b&gt;판정&lt;/b&gt; 일치 / 불일치 / 정정 후 일치 / 판단불가&lt;br&gt;+ 근거 접수번호 · 사유 → CLI · FastAPI" vertex="1">
+          <mxGeometry height="50" width="240" x="540" y="540" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="in" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="s1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="s1" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="s2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="s2" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="s3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="s2" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;dashed=1;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="fail">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="db" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;entryX=0.6;entryY=0;html=1;" target="s3" value="공시 원문">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" edge="1" parent="1" source="s3" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="s4" value="후보 공시">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" edge="1" parent="1" source="s4" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="s5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="s5" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;entryX=0.76;entryY=0;html=1;" target="s6">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9" edge="1" parent="1" source="s6" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="s7">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="s7" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="out">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="efv2apxu-7wng" name="2. 평가 구조">
+    <mxGraphModel dx="1694" dy="784" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;fontSize=16;fontColor=#1a1a1a;verticalAlign=middle;whiteSpace=wrap;html=1;" value="&lt;b&gt;평가 구조&lt;/b&gt; — run_eval(분할)과 통과 기준" vertex="1">
+          <mxGeometry height="30" width="500" x="20" y="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg1" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="독립 지표 (통과 판정에 씀)" vertex="1">
+          <mxGeometry height="24" width="150" x="460" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="lg2" parent="1" style="rounded=1;arcSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="참고치 (독립 아님)" vertex="1">
+          <mxGeometry height="24" width="110" x="620" y="12" as="geometry" />
+        </mxCell>
+        <mxCell id="ds" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;사건 336개&lt;/b&gt;&lt;br&gt;원공시+정정+해지+기사&lt;br&gt;2024-07-01 시간 분할&lt;br&gt;train 140 · dev 35 · test 161" vertex="1">
+          <mxGeometry height="70" width="180" x="20" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="mf" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;manifest 동결&lt;/b&gt;&lt;br&gt;사건 ID + SHA-256&lt;br&gt;바뀌면 실행 거부" vertex="1">
+          <mxGeometry height="70" width="170" x="230" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="run" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;fontColor=#1a1a1a;fontSize=12;whiteSpace=wrap;html=1;" value="&lt;b&gt;run_eval(분할)&lt;/b&gt;&lt;br&gt;엔진으로 기사 판정" vertex="1">
+          <mxGeometry height="70" width="140" x="430" y="60" as="geometry" />
+        </mxCell>
+        <mxCell id="lock" value="&lt;b&gt;test 잠금&lt;/b&gt; (test 분할만)&lt;br&gt;접근 최대 2회 (현재 1/2)&lt;br&gt;runs/test_access.jsonl" style="rounded=1;arcSize=10;fillColor=#f8cecc;strokeColor=#b85450;fontSize=11;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+          <mxGeometry x="610" y="60" width="170" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="l1" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;규칙 숫자 정답&lt;/b&gt;&lt;br&gt;정규식 + 규칙, LLM 없음&lt;br&gt;엔진 코드 미사용&lt;br&gt;macro-F1 · 정밀도 · 추출 재현율" vertex="1">
+          <mxGeometry height="90" width="175" x="20" y="190" as="geometry" />
+        </mxCell>
+        <mxCell id="l2" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;변형(메타모픽) 테스트&lt;/b&gt;&lt;br&gt;정답이 구성상 정해진 사례&lt;br&gt;금액 바꾸기 · 상대방 바꾸기 등&lt;br&gt;전체 · 유형별 통과율" vertex="1">
+          <mxGeometry height="90" width="175" x="215" y="190" as="geometry" />
+        </mxCell>
+        <mxCell id="l3" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;인용 · as-of 기계 검사&lt;/b&gt;&lt;br&gt;DART DB와 대조&lt;br&gt;인용 유효성&lt;br&gt;기준일 이후 공시 사용 0건" vertex="1">
+          <mxGeometry height="90" width="175" x="410" y="190" as="geometry" />
+        </mxCell>
+        <mxCell id="l4" parent="1" style="rounded=1;arcSize=10;fillColor=#ffe6cc;strokeColor=#d79b00;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;Claude Opus judge 라벨&lt;/b&gt;&lt;br&gt;엔진과 같은 계열&lt;br&gt;→ 자기 채점이라&lt;br&gt;참고치로만 보고" vertex="1">
+          <mxGeometry height="90" width="175" x="605" y="190" as="geometry" />
+        </mxCell>
+        <mxCell id="ci" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;기사 단위 부트스트랩&lt;/b&gt; 2,000회 → 지표별 95% CI" vertex="1">
+          <mxGeometry height="50" width="370" x="215" y="330" as="geometry" />
+        </mxCell>
+        <mxCell id="gate" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;통과 기준 v2&lt;/b&gt; (runs/gate.json)&lt;br&gt;숫자 macro-F1 ≥ 0.70 · 판정 정밀도 ≥ 0.95 · 추출 재현율 ≥ 0.85&lt;br&gt;변형 ≥ 0.90 (유형별 ≥ 0.70) · 인용 ≥ 0.95 · as-of 위반 0&lt;br&gt;dev 대비 하락 ≤ 10%p" vertex="1">
+          <mxGeometry height="80" width="370" x="215" y="410" as="geometry" />
+        </mxCell>
+        <mxCell id="res" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;strokeWidth=2;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;중간 테스트 (접근 1/2) 통과&lt;/b&gt;&lt;br&gt;macro-F1 0.849 · 정밀도 0.995 · 변형 0.953 · as-of 위반 0&lt;br&gt;다음: 최종 테스트 (2/2)" vertex="1">
+          <mxGeometry height="60" width="370" x="215" y="520" as="geometry" />
+        </mxCell>
+        <mxCell id="fv" parent="1" style="rounded=1;arcSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;FinDVer (EMNLP 2024)&lt;/b&gt;&lt;br&gt;전문가 정답 1,700문항&lt;br&gt;엔진 62.7 vs 대조군 76.9&lt;br&gt;judge 일치 84.5%&lt;br&gt;&lt;i&gt;별도 명령 · 통과 기준 밖&lt;/i&gt;" vertex="1">
+          <mxGeometry height="110" width="175" x="20" y="420" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="ds" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="mf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="mf" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="run">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;dashed=1;exitX=0;exitY=0.5;entryX=1;entryY=0.5;html=1;" edge="1" parent="1" source="lock" target="run">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f1" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.15;exitY=1;entryX=0.5;entryY=0;html=1;" target="l1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f2" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.38;exitY=1;entryX=0.5;entryY=0;html=1;" target="l2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f3" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.62;exitY=1;html=1;entryX=0.61029;entryY=0;entryDx=0;entryDy=0;" target="l3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="f4" edge="1" parent="1" source="run" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.85;exitY=1;entryX=0.5;entryY=0;html=1;" target="l4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g1" edge="1" parent="1" source="l1" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;entryX=0;entryY=0.5;html=1;" target="ci">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g2" edge="1" parent="1" source="l2" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;html=1;entryX=0.23649;entryY=0;entryDx=0;entryDy=0;" target="ci">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g3" edge="1" parent="1" source="l3" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;html=1;entryX=0.76351;entryY=0;entryDx=0;entryDy=0;" target="ci">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g4" edge="1" parent="1" source="ci" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="gate">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g5" edge="1" parent="1" source="gate" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="res">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="g6" edge="1" parent="1" source="l4" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;dashed=1;strokeColor=#d79b00;exitX=0.5;exitY=1;entryX=1;entryY=0.5;html=1;" target="res" value="참고로만 보고">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="dwwf5kjz-jezb" name="3. 데이터 흐름">
+    <mxGraphModel dx="1694" dy="784" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" parent="1" style="text;fontSize=16;fontColor=#1a1a1a;verticalAlign=middle;whiteSpace=wrap;html=1;" value="&lt;b&gt;데이터 흐름&lt;/b&gt; — 원천 데이터에서 동결 분할까지" vertex="1">
+          <mxGeometry height="30" width="460" x="20" y="4" as="geometry" />
+        </mxCell>
+        <mxCell id="lg1" parent="1" style="rounded=1;arcSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="원천" vertex="1">
+          <mxGeometry height="24" width="60" x="500" y="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg2" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="처리 (xcheck dataset)" vertex="1">
+          <mxGeometry height="24" width="120" x="570" y="8" as="geometry" />
+        </mxCell>
+        <mxCell id="lg3" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;fontColor=#1a1a1a;fontSize=10;whiteSpace=wrap;html=1;" value="동결 산출물" vertex="1">
+          <mxGeometry height="24" width="80" x="700" y="8" as="geometry" />
+        </mxCell>
+        <mxCell id="laneA" parent="1" style="rounded=1;arcSize=3;fillColor=#f5f5f5;strokeColor=#cccccc;fontSize=12;fontStyle=1;fontColor=#555555;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;whiteSpace=wrap;html=1;" value="과거 데이터 (2021–2025) → train · dev · test" vertex="1">
+          <mxGeometry height="235" width="780" x="10" y="40" as="geometry" />
+        </mxCell>
+        <mxCell id="laneB" parent="1" style="rounded=1;arcSize=3;fillColor=#f5f5f5;strokeColor=#cccccc;fontSize=12;fontStyle=1;fontColor=#555555;align=left;verticalAlign=top;spacingLeft=10;spacingTop=4;whiteSpace=wrap;html=1;" value="실시간 검증 (2026) → live" vertex="1">
+          <mxGeometry height="210" width="780" x="10" y="295" as="geometry" />
+        </mxCell>
+        <mxCell id="dart" parent="1" style="rounded=1;arcSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;DART DB&lt;/b&gt; (dart.sqlite, 3.2GB)&lt;br&gt;해커톤 DART Agent 산출물&lt;br&gt;공급계약 체결·정정·해지" vertex="1">
+          <mxGeometry height="60" width="170" x="20" y="70" as="geometry" />
+        </mxCell>
+        <mxCell id="xlsx" parent="1" style="rounded=1;arcSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;매일경제 뉴스 xlsx&lt;/b&gt;&lt;br&gt;BigKinds 2021–2025&lt;br&gt;316,853행 (문맥 문장)" vertex="1">
+          <mxGeometry height="70" width="170" x="20" y="170" as="geometry" />
+        </mxCell>
+        <mxCell id="nload" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;뉴스 적재&lt;/b&gt;&lt;br&gt;news.sqlite&lt;br&gt;발행 시각 KST · 종목코드 6자리" vertex="1">
+          <mxGeometry height="60" width="160" x="220" y="175" as="geometry" />
+        </mxCell>
+        <mxCell id="ev" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;사건 묶기&lt;/b&gt;&lt;br&gt;원공시 + 정정 + 해지&lt;br&gt;(union-find 5규칙)&lt;br&gt;+ 공시일~3일 기사 연결" vertex="1">
+          <mxGeometry height="80" width="160" x="410" y="110" as="geometry" />
+        </mxCell>
+        <mxCell id="mf" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;시간 분할 · 동결&lt;/b&gt;&lt;br&gt;2024-07-01 기준&lt;br&gt;train 140 · dev 35 · test 161&lt;br&gt;splits/manifest.json" vertex="1">
+          <mxGeometry height="80" width="180" x="600" y="110" as="geometry" />
+        </mxCell>
+        <mxCell id="odart" parent="1" style="rounded=1;arcSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;OpenDART API&lt;/b&gt;&lt;br&gt;2026 공급계약 공시 수집" vertex="1">
+          <mxGeometry height="60" width="170" x="20" y="325" as="geometry" />
+        </mxCell>
+        <mxCell id="naver" parent="1" style="rounded=1;arcSize=10;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;NAVER API HUB&lt;/b&gt;&lt;br&gt;기업명 × 키워드 검색&lt;br&gt;(저장·AI 입력 허락 받음)" vertex="1">
+          <mxGeometry height="70" width="170" x="20" y="420" as="geometry" />
+        </mxCell>
+        <mxCell id="dlive" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;공시 DB 합치기&lt;/b&gt;&lt;br&gt;dart_live.sqlite&lt;br&gt;원 DB + 2026 수집본" vertex="1">
+          <mxGeometry height="60" width="160" x="220" y="325" as="geometry" />
+        </mxCell>
+        <mxCell id="cache" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;응답 캐시&lt;/b&gt;&lt;br&gt;raw_responses&lt;br&gt;제목 + description만" vertex="1">
+          <mxGeometry height="60" width="160" x="220" y="425" as="geometry" />
+        </mxCell>
+        <mxCell id="lev" parent="1" style="rounded=1;arcSize=10;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;live 사건 구성&lt;/b&gt;&lt;br&gt;위와 같은 묶기·연결 규칙&lt;br&gt;최초 공시 2026-01-01 이후" vertex="1">
+          <mxGeometry height="80" width="160" x="410" y="370" as="geometry" />
+        </mxCell>
+        <mxCell id="lmf" parent="1" style="rounded=1;arcSize=10;fillColor=#dae8fc;strokeColor=#6c8ebf;strokeWidth=2;fontSize=11;fontColor=#1a1a1a;whiteSpace=wrap;html=1;" value="&lt;b&gt;live 동결&lt;/b&gt;&lt;br&gt;186사건 · 기사 561&lt;br&gt;splits/live_manifest.json" vertex="1">
+          <mxGeometry height="80" width="180" x="600" y="370" as="geometry" />
+        </mxCell>
+        <mxCell id="use" parent="1" style="rounded=1;arcSize=10;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;whiteSpace=wrap;html=1;" value="&lt;b&gt;쓰는 곳&lt;/b&gt; verify 엔진 · run_eval · Opus judge 라벨(Batch API)&lt;br&gt;LLM 호출은 입력 해시 캐시 · runs/llm_calls.jsonl 에 비용 기록" vertex="1">
+          <mxGeometry height="60" width="400" x="380" y="525" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" edge="1" parent="1" source="xlsx" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="nload">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" edge="1" parent="1" source="dart" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;html=1;exitX=1;exitY=0.75;exitDx=0;exitDy=0;entryX=0;entryY=0.0625;entryDx=0;entryDy=0;" target="ev" value="공시">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e3" edge="1" parent="1" source="nload" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;html=1;exitX=1;exitY=0.18333;exitDx=0;exitDy=0;entryX=0;entryY=0.95;entryDx=0;entryDy=0;" target="ev" value="기사">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e4" edge="1" parent="1" source="ev" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="mf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e5" edge="1" parent="1" source="odart" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="dlive">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e6" edge="1" parent="1" source="naver" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="cache">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e7" edge="1" parent="1" source="dlive" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.25;html=1;" target="lev" value="공시">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e8" edge="1" parent="1" source="cache" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;entryX=0;entryY=0.85;html=1;exitX=1;exitY=0.21667;exitDx=0;exitDy=0;" target="lev" value="기사">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e9" edge="1" parent="1" source="lev" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=1;exitY=0.5;entryX=0;entryY=0.5;html=1;" target="lmf">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e10" edge="1" parent="1" source="mf" style="edgeStyle=orthogonalEdgeStyle;endArrow=block;endFill=1;fontSize=10;dashed=1;strokeColor=#b85450;fontColor=#b85450;exitX=0.5;exitY=1;entryX=0.5;entryY=0;html=1;" target="lmf" value="겹치면 거부">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e11" edge="1" parent="1" source="lmf" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;fontSize=10;fontColor=#333333;exitX=0.5;exitY=1;entryX=0.775;entryY=0;html=1;" target="use">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e12" edge="1" parent="1" source="mf" style="edgeStyle=orthogonalEdgeStyle;strokeColor=#4d4d4d;endArrow=block;endFill=1;exitX=1;exitY=0.5;entryX=1;entryY=0.5;html=1;" target="use">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="796" y="150" />
+              <mxPoint x="796" y="555" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
