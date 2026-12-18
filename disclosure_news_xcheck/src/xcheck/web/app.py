@@ -17,7 +17,9 @@ from pathlib import Path
 import anthropic
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
 
 from xcheck.api import app as api_app
 from xcheck import config
@@ -190,6 +192,8 @@ def companies() -> list[dict]:
 class ChatMessage(BaseModel):
     role: str = Field(pattern="^(user|assistant)$")
     content: str = Field(min_length=1, max_length=4000)
+    # 이전 답에서 부른 도구 이름(화면이 돌려보냄). 모델에게 도구 호출 기록으로 보여 준다(chat.api_message)
+    tools: list[Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,40}$")]] = Field(default_factory=list, max_length=20)
 
 
 class ChatCompany(BaseModel):

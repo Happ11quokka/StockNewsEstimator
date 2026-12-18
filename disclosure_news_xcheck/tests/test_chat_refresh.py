@@ -71,3 +71,31 @@ def test_chat_refresh_hook_reports_running_and_missing_refresher(monkeypatch):
     monkeypatch.setattr(web_app, "refresher", None)
     off = web_app.chat_refresh_hook()
     assert off.start()["started"] is False and off.status()["available"] is False
+
+
+def test_previous_answers_tool_calls_are_shown_to_the_model(live, paths, tmp_path, monkeypatch):  # noqa: F811
+    # 다음 턴에 모델이 앞 답의 도구 호출을 못 봐서 "그때는 도구를 부르지 않았다"고 잘못 정정하던 문제
+    from test_chat_readonly import fake_client
+
+    monkeypatch.setenv("XCHECK_LLM_LOG", str(tmp_path / "calls.jsonl"))
+    seen = {}
+    chat.answer(live, [{"role": "user", "content": "지금 새 공시 갱신해줘"},
+                       {"role": "assistant", "content": "갱신을 시작했습니다.", "tools": ["start_refresh"]},
+                       {"role": "user", "content": "뉴스도 생겼어?"}],
+                client=fake_client(seen), data_dir=paths.data_dir)
+
+    prev = seen["messages"][1]
+    assert prev["role"] == "assistant" and "갱신을 시작했습니다." in prev["content"]
+    assert "start_refresh" in prev["content"] and chat.TOOL_RECORD_MARK in prev["content"]
+    assert "tools" not in prev  # API 로는 role/content 만
+    assert seen["messages"][0] == {"role": "user", "content": "지금 새 공시 갱신해줘"}  # 질문에는 붙이지 않는다
+    assert chat.TOOL_RECORD_MARK in seen["system"]  # 표시의 뜻을 시스템 프롬프트가 설명
+
+
+def test_chat_route_accepts_tool_names_on_assistant_messages_and_rejects_junk():
+    ok = web_app.ChatMessage(role="assistant", content="답", tools=["start_refresh", "refresh_status"])
+    assert ok.tools == ["start_refresh", "refresh_status"]
+    import pydantic
+    import pytest
+    with pytest.raises(pydantic.ValidationError):
+        web_app.ChatMessage(role="assistant", content="답", tools=["<script>"])

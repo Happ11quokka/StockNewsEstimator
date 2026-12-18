@@ -27,6 +27,7 @@ MODEL = os.environ.get("XCHECK_MODEL_CHAT", "claude-sonnet-5-5")
 MAX_TOKENS = 3000  # 답 하나(표 포함)에 충분하고 비용 상한을 지키기 쉬운 크기. 예전 Opus 때는 16000
 MAX_ITERATIONS = 8
 BUDGET_NOTICE = "(이 답에 잡아 둔 비용에 닿아 여기서 멈췄습니다. 질문을 좁혀 다시 물어보세요.)"
+TOOL_RECORD_MARK = "[이 답에서 부른 도구:"
 NOT_ANALYZED = "이 기업은 아직 분석되지 않았습니다. 화면 위 검색창(기업 분석)에서 기업명이나 종목코드로 먼저 분석하세요."
 
 SYSTEM = """당신은 한국 상장사의 '단일판매·공급계약' 공시와 그 공시를 다룬 뉴스 기사를 교차검증한 데이터에 답하는 리서치 도우미입니다.
@@ -43,6 +44,8 @@ SYSTEM = """당신은 한국 상장사의 '단일판매·공급계약' 공시와
 - 공시를 근거로 말할 때는 접수번호를 [20260102800222] 형식으로 붙입니다.
 - 금액은 억·조 단위로 읽기 쉽게 씁니다(예: 7,211억 원).
 - 한국어로, 짧고 구조적으로 답합니다. 표가 도움이 되면 마크다운 표를 씁니다.
+- 이전 답 끝의 "[이 답에서 부른 도구: …]"는 그 답에서 실제로 부른 도구의 기록입니다(도구 결과는 대화에 남지 않습니다).
+  이 기록을 믿고, 기록에 있는 도구를 "부르지 않았다"고 정정하지 마세요. 이 표시는 답에 쓰지 않습니다.
 - 사용자가 데이터 갱신(새 공시 받기)을 요청하면 start_refresh 를 부릅니다(도구가 있을 때만). 갱신은 DART 공급계약 공시와
   상장사 목록만 새로 받고 LLM 비용이 들지 않으며 몇 분 걸립니다. 기업 분석 결과(기사 판정)는 바뀌지 않으니, 새 공시까지
   판정하려면 검색창에서 그 기업을 다시 분석하라고 알려 줍니다. 진행 상황을 물으면 refresh_status 를 씁니다."""
@@ -267,6 +270,16 @@ def make_tools(data: LiveData, data_dir: Path | None = None, refresh: RefreshHoo
     return tools + [list_analyzed_companies, get_company_analysis]
 
 
+def api_message(m: dict) -> dict:
+    """화면의 대화 한 줄 → API 메시지(role/content). 이전 답(assistant)에 tools 가 있으면 content 끝에
+    도구 호출 기록을 붙인다 — 도구 결과는 대화에 남지 않아서, 없으면 다음 턴의 모델이 "그때 도구를 안 불렀다"고
+    잘못 정정한다."""
+    content = m["content"]
+    if m["role"] == "assistant" and m.get("tools"):
+        content = f"{content}\n\n{TOOL_RECORD_MARK} {', '.join(dict.fromkeys(m['tools']))}]"
+    return {"role": m["role"], "content": content}
+
+
 def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic | None = None,
            data_dir: Path | None = None, on_cost: Callable[[float, str], None] | None = None,
            budget_usd: float | None = None, context: str | None = None,
@@ -282,7 +295,7 @@ def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic 
     t0 = time.monotonic()
     runner = client.beta.messages.tool_runner(
         model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM + (context or ""), tools=make_tools(data, data_dir, refresh),
-        messages=[{"role": m["role"], "content": m["content"]} for m in messages],
+        messages=[api_message(m) for m in messages],
         output_config={"effort": "low"}, max_iterations=MAX_ITERATIONS,
         betas=[llm_log.FALLBACK_BETA], fallbacks="default",
     )
