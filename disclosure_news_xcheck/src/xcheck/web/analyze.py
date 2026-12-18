@@ -55,7 +55,9 @@ from xcheck.web.cost_ledger import DAILY_CAP_NOTICE, CostLedger
 from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
 from xcheck.web.live_data import dart_url
 from xcheck.web.refresh import DART_OVERLAP_DAYS
-from xcheck.web.runtime import FILINGS_DB_LOCK, Clients, Paths, atomic_write_text, now_kst
+from xcheck.fsutil import atomic_write_text
+from xcheck.timeutil import now_kst
+from xcheck.web.runtime import FILINGS_DB_LOCK, Clients, Paths
 from xcheck.web.verdicts import Allow
 
 ANALYSIS_DAYS = 90       # 분석 기간: 기준일 - 90일 ~ 기준일

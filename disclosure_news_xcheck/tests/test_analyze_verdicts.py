@@ -199,7 +199,7 @@ def test_the_same_article_is_judged_separately_for_each_company(tmp_path, monkey
 def test_repeat_question_within_six_hours_reuses_the_article_search(world):
     from datetime import datetime, timedelta
 
-    from xcheck.web.runtime import KST
+    from xcheck.timeutil import KST
 
     now = [datetime(2026, 11, 13, 9, 0, tzinfo=KST)]
     clients = Clients(dart=lambda: world["dart"], naver=lambda: world["naver"].client(), llm=lambda: world["llm"])

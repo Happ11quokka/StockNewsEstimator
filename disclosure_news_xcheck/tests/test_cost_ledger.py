@@ -15,7 +15,8 @@ from test_live import FakeNaver
 from xcheck.web import analyze as az
 from xcheck.web import app as web_app
 from xcheck.web.cost_ledger import CostLedger, QuestionBudget, ledger_path
-from xcheck.web.runtime import KST, Clients
+from xcheck.timeutil import KST
+from xcheck.web.runtime import Clients
 
 COST = FakeEngineLLM.COST
 NEWEST = ["http://news/lng-4", "http://news/lng-3", "http://news/lng-2", "http://news/lng-1",

@@ -1,37 +1,18 @@
-"""웹 서버 실행에 함께 쓰는 조각: 데이터 폴더 경로(Paths), 외부 클라이언트 묶음(Clients), KST 시계, 원자적 파일 쓰기,
-공시 DB 쓰기 잠금. 자동 갱신(xcheck.web.refresh)·기업 분석(xcheck.web.analyze)·챗봇·비용 장부가 같이 쓴다.
+"""웹 서버 실행에 함께 쓰는 조각: 데이터 폴더 경로(Paths), 외부 클라이언트 묶음(Clients), 공시 DB 쓰기 잠금.
+자동 갱신(xcheck.web.refresh)·기업 분석(xcheck.web.analyze)·챗봇·비용 장부가 같이 쓴다.
+KST 시계는 xcheck.timeutil, 원자적 파일 쓰기는 xcheck.fsutil 에 있다(dart_api 도 쓰므로 web 밖의 중립 모듈).
 무거운 의존성은 import 하지 않는다(클라이언트는 만들 때 import).
 """
 from __future__ import annotations
 
 import os
 import threading
-import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-KST = timezone(timedelta(hours=9))
-
 # 공시 DB(dart_2026.sqlite)에 쓰는 쪽(자동 갱신 update_dart, 기업 분석 sync_filings)이 같은 프로세스 안에서 함께 잡는다.
 FILINGS_DB_LOCK = threading.Lock()
-
-
-def now_kst() -> datetime:
-    return datetime.now(KST)
-
-
-def atomic_write_text(path: Path, text: str) -> None:
-    """같은 폴더의 고유한 임시 파일에 쓰고 바꿔 넣는다. 동시에 쓰는 두 쪽이 서로의 임시 파일을 덮지 않는다."""
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp.write_text(text, encoding="utf-8")
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 @dataclass

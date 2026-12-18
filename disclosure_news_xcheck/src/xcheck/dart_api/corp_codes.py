@@ -14,7 +14,8 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-from xcheck.web.runtime import KST, atomic_write_text
+from xcheck.fsutil import atomic_write_text
+from xcheck.timeutil import KST
 
 _SAVE_LOCK = threading.Lock()  # 같은 프로세스의 두 저장(자동 갱신·기업 분석)이 차례로 쓰게
 

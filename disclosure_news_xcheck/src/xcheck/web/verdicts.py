@@ -27,7 +27,7 @@ from xcheck.verify import engine
 from xcheck.web.article_search import FoundArticle
 from xcheck.web.live_data import dart_url
 from xcheck.web.cost_ledger import ENGINE_PURPOSES
-from xcheck.web.runtime import now_kst
+from xcheck.timeutil import now_kst
 
 SOURCE, SOURCE_LABEL = "engine", "엔진"
 STATUSES = ("judged", "cached", "skipped", "failed", "unjudged")

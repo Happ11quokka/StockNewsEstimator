@@ -27,7 +27,8 @@ from xcheck.web import chat
 from xcheck.web.cost_ledger import CostLedger
 from xcheck.web.live_data import LiveData
 from xcheck.web.refresh import Refresher, seed_state
-from xcheck.web.runtime import Clients, now_kst
+from xcheck.timeutil import now_kst
+from xcheck.web.runtime import Clients
 
 STATIC = Path(__file__).parent / "static"
 refresher: Refresher | None = None

@@ -30,7 +30,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from xcheck.web.runtime import KST
+from xcheck.timeutil import KST
 
 QUESTION_CAP_USD = 0.30   # 질문 하나(기업 분석 한 번)
 DAILY_CAP_USD = 5.0       # KST 하루 전체(분석 + 챗봇)
