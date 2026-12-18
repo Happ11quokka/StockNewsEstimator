@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import os
 import secrets
+from contextlib import asynccontextmanager
 from datetime import date
 from functools import lru_cache
 from pathlib import Path
@@ -17,14 +18,31 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from xcheck.api import app as api_app
+from xcheck import config
 from xcheck.verify import Article, verify
 from xcheck.verify.disclosures import DartStore
 from xcheck.web import chat
 from xcheck.web.live_data import LiveData
+from xcheck.web.refresh import Refresher, seed_state
 
 STATIC = Path(__file__).parent / "static"
+refresher: Refresher | None = None
 
-app = FastAPI(title="xcheck live", description="공시·뉴스 교차검증 — 실시간 화면")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """XCHECK_SEED_DIR 가 있으면 빈 데이터 폴더(영구 볼륨)를 이미지의 초기 데이터로 채운다.
+    XCHECK_REFRESH=1 이면 자동 갱신기(xcheck.web.refresh)를 띄운다."""
+    global refresher
+    if os.environ.get("XCHECK_SEED_DIR"):
+        seed_state(Path(os.environ["XCHECK_SEED_DIR"]), config.DATA_DIR)
+    refresher = Refresher.from_env(config.DATA_DIR, on_done=data.cache_clear)
+    if os.environ.get("XCHECK_REFRESH") == "1":
+        refresher.start()
+    yield
+
+
+app = FastAPI(title="xcheck live", description="공시·뉴스 교차검증 — 실시간 화면", lifespan=lifespan)
 app.include_router(api_app.router)
 
 
@@ -61,7 +79,26 @@ def index() -> FileResponse:
 @app.get("/api/stats")
 def stats() -> dict:
     d = data()
-    return {"news": d.news_stats(), "disclosures": d.disclosure_stats()}
+    return {"news": d.news_stats(), "disclosures": d.disclosure_stats(), "refresh": refresh_status()}
+
+
+@app.get("/api/refresh")
+def refresh_status() -> dict:
+    """자동 갱신 상태: 켜짐 여부, 다음 실행 시각, 마지막 결과(새 공시·기사·판정 수, 비용, 건너뛴 단계)."""
+    if refresher is None:
+        return {"enabled": False}
+    st = refresher.status()
+    last = st.get("last") or {}
+    st["last"] = {k: v for k, v in last.items() if k != "trace"} if last else None
+    return {"enabled": os.environ.get("XCHECK_REFRESH") == "1", **st}
+
+
+@app.post("/api/refresh")
+def refresh_now() -> dict:
+    """지금 한 번 갱신(백그라운드). 이미 돌고 있으면 started=false."""
+    if refresher is None:
+        raise HTTPException(503, "갱신기가 아직 준비되지 않았습니다")
+    return {"started": refresher.run_in_background()}
 
 
 @app.get("/api/news")

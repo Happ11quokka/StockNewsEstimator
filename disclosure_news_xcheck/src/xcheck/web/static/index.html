@@ -356,13 +356,25 @@ async function send(){
   $("#send").disabled = false; drawChat();
 }
 
+/* ---------------- 갱신 상태 ---------------- */
+function hm(iso){ return iso ? iso.slice(5,16).replace("T"," ") : ""; }
+function snapText(st){
+  const r = st.disclosures.date_range, f = st.refresh || {};
+  let t = `공시 ${r[0]} ~ ${r[1]}`;
+  if (f.enabled){
+    t += f.running ? " · 갱신 중…" : (f.last_success_at ? ` · ${hm(f.last_success_at)} 갱신` : " · 첫 갱신 대기");
+    if (!f.running && f.next_run) t += ` · 다음 ${hm(f.next_run)}`;
+  } else t += " · 자동 갱신 꺼짐";
+  return t;
+}
+
 /* ---------------- 라우팅 ---------------- */
 async function route(){
   const p = (location.hash.slice(1) || "news");
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.p===p));
   try{
     state.stats ??= await api("/api/stats");
-    $("#snap").textContent = `데이터 ${state.stats.disclosures.date_range[0]} ~ ${state.stats.disclosures.date_range[1]}`;
+    $("#snap").textContent = snapText(state.stats);
     if (p==="disclosures") await renderDisc(); else if (p==="chat") renderChat(); else await renderNews();
   }catch(err){ $("#view").innerHTML = `<div class="empty">불러오기 실패: ${esc(err.message)}</div>`; }
   window.scrollTo(0,0);

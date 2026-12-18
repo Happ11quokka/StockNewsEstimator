@@ -234,15 +234,17 @@ CREATE INDEX ix_news_stock_date ON news(stock_code, published_date);
 """
 
 
-def index_responses(events: Sequence[Event], news_db: Path) -> int:
+def index_responses(events: Sequence[Event], news_db: Path, *,
+                    requests: Sequence[SearchRequest] | None = None) -> int:
     """캐시된 원 응답을 02 와 같은 모양의 news 표로 다시 만든다(네트워크 없음). 넣은 행 수를 돌려준다.
 
     기사 제목·description 에 그 기업 이름(표기 변형 포함)이 있는 결과만 넣는다. 같은 URL 은 계획 순서상
     처음 찾은 검색어로 남긴다. 계획한 요청이 하나라도 캐시에 없으면 LiveCacheMissing.
+    requests 를 주면 plan_requests(events) 대신 그 목록을 쓴다(웹 자동 갱신의 최신순 질의 추가용).
     """
     from xcheck.news_api import parse_naver_items
 
-    reqs = plan_requests(events)
+    reqs = list(requests) if requests is not None else plan_requests(events)
     con = _cache(news_db)
     bodies = {k: (s, b) for k, s, b in con.execute("select key, status, body from raw_responses")}
     missing = [r for r in reqs if r.key not in bodies]
