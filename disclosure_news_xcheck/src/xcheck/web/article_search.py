@@ -1,8 +1,7 @@
 """기업 하나의 공시 카드 → 관련 NAVER 기사(공시일 0~+3일, 카드당 MAX_ARTICLES_PER_CARD 건). LLM 없음.
 
-자동 갱신(xcheck.web.refresh.refresh_requests / find_articles)의 검색 규칙을 한 기업으로 좁혀 옮겨 왔다.
-refresh 는 티켓 07 에서 DART 만 남기므로 거기에 기대지 않고, 규칙 조각은 xcheck.dataset.live·events,
-xcheck.news_api 에서 가져온다.
+예전 자동 갱신(xcheck.web.refresh, 티켓 07 에서 DART 전용으로 줄었고 기사 도우미는 08 에서 지움)의 검색 규칙을
+한 기업으로 좁혀 옮겨 왔다. 규칙 조각은 xcheck.dataset.live·events, xcheck.news_api 에서 가져온다.
 
 검색어
 - 기업 단위: 기업 이름 변형(query_names) × 일반 키워드(공급계약, 수주) × 최신순 DATE_PAGES 쪽
@@ -29,7 +28,7 @@ from xcheck.news_api import NaverHubError, _amount_keywords, _counterparty_keywo
 from xcheck.verify.disclosures import Filing
 
 MAX_ARTICLES_PER_CARD = 5
-DATE_PAGES = 2        # 기업 단위 최신순 질의 쪽수(100건 × 2). refresh.DATE_PAGES 와 같은 값
+DATE_PAGES = 2        # 기업 단위 최신순 질의 쪽수(100건 × 2)
 NAVER_DELAY = 0.12    # NAVER 호출 사이 쉬는 초(호출 한도 보호)
 RETRIES = 4           # 429 재시도
 _TITLE_KEY = re.compile(r"[^0-9a-z가-힣]")

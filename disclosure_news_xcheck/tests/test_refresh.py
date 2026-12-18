@@ -1,6 +1,5 @@
 """웹 자동 갱신(xcheck.web.refresh): 새 공급계약 공시 합치기 + 상장사 목록 하루 1회. NAVER·LLM 은 부르지 않는다.
-네트워크 없이: OpenDART 단계는 미리 만든 수집본을 합치는 대역, 상장사 목록은 작은 XML.
-기사 검색 도우미(refresh_requests, news_since)는 기업 분석(03)이 쓰므로 단위 테스트만 남긴다."""
+네트워크 없이: OpenDART 단계는 미리 만든 수집본을 합치는 대역, 상장사 목록은 작은 XML."""
 from __future__ import annotations
 
 import json
@@ -17,13 +16,6 @@ from xcheck.web.live_data import LiveData
 OCT = "20261013800005"
 DEC = "20261215800006"
 OCT_URL = "http://news/oct-meta"
-
-
-@pytest.fixture(autouse=True)
-def _no_delay(monkeypatch, request):
-    monkeypatch.setattr(rf, "NAVER_DELAY", 0)
-    if "catches_up" not in request.node.name:  # 픽스처 10월 사건이 12-18 기준 45일 밖이라 넓혀 둔다
-        monkeypatch.setattr(rf, "MAX_BACK_DAYS", 90)
 
 
 @pytest.fixture
@@ -192,14 +184,6 @@ def test_dart_cursor_moves_only_after_every_company_was_fetched(state, monkeypat
     assert st["dart_fetched_through"] == "2026-12-18"
 
 
-def test_refresh_searches_contract_specific_queries_and_newest_first_pages_only(state):
-    events = rf.target_events(rf.Paths(state["data"]).dart_db, "20261010")
-    reqs = rf.refresh_requests(events)
-    generic = [r for r in reqs if r.query.endswith(("수주", "공급계약"))]
-    assert generic and all(r.sort == "date" and r.start in (1, 101) for r in generic)
-    assert any(r.sort == "sim" and "Meta" in r.query for r in reqs)
-
-
 def test_seed_copies_only_missing_files(tmp_path):
     seed, vol = tmp_path / "seed", tmp_path / "vol"
     (seed / "live").mkdir(parents=True)
@@ -209,18 +193,6 @@ def test_seed_copies_only_missing_files(tmp_path):
     (vol / "b.txt").write_text("volume")
     assert rf.seed_state(seed, vol) == ["live/a.sqlite"]
     assert (vol / "b.txt").read_text() == "volume" and (vol / "live" / "a.sqlite").read_text() == "seed"
-
-
-def test_news_search_catches_up_from_the_last_labelled_article_not_the_last_filing(tmp_path):
-    labels = tmp_path / "l.jsonl"
-    today = date(2026, 12, 18)
-    assert rf.news_since(labels, today) == date(2026, 12, 8)  # 라벨 없음: 최근 10일
-    labels.write_text(json.dumps({"url": "u", "as_of": "2026-11-09"}) + "\n", encoding="utf-8")
-    assert rf.news_since(labels, today) == date(2026, 11, 6)  # 기사 단계가 멈췄던 기간을 따라잡는다
-    labels.write_text(json.dumps({"url": "u", "as_of": "2026-12-17"}) + "\n", encoding="utf-8")
-    assert rf.news_since(labels, today) == date(2026, 12, 8)
-    labels.write_text(json.dumps({"url": "u", "as_of": "2026-01-02"}) + "\n", encoding="utf-8")
-    assert rf.news_since(labels, today) == date(2026, 11, 3)  # 최대 45일
 
 
 def test_schedule_picks_the_next_kst_slot():

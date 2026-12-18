@@ -31,9 +31,12 @@
 부분 결과: on_partial(Analysis JSON) — 공시 카드가 나온 뒤, 기사를 찾은 뒤, 그리고 카드 하나의 기사가 모두 판정될
 때마다. 아직 판정이 남은 카드는 pending=True (판정은 카드와 상관없이 최신 기사부터라 카드가 끝나는 순서도 그 순서).
 실패하면 AnalysisError(stage, message, partial=그때까지의 Analysis). 백그라운드 실행·조회는 Jobs.
+끝까지 간 분석(kind "analysis")은 기업마다 마지막 결과 하나를 live/analyses/<종목코드>.json 에 남긴다(save_analysis).
+챗봇(xcheck.web.chat)은 판정 캐시가 기사 URL 키라 기업 단위로 못 찾으므로 이 파일을 읽는다.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import traceback
@@ -293,7 +296,46 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
             add_verdicts(result, paths, clients, report, allow, emit, ledger)
         finally:  # 실패해도 partial 에 이전 판정을 붙인다
             add_prior_labels(result, paths)
+    save_analysis(paths, result.to_json())
     return result
+
+
+# ---------- 끝난 분석 저장(챗봇 조회용) ----------
+
+def _analysis_file(paths: Paths, stock_code: str) -> Path:
+    return paths.analyses / f"{str(stock_code).zfill(6)}.json"
+
+
+def save_analysis(paths: Paths, result: dict) -> Path:
+    """기업의 마지막 분석 결과(Analysis JSON)를 덮어쓴다(saved_at 을 더함). 원자적으로 바꾼다."""
+    path = _analysis_file(paths, result["company"]["stock_code"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rec = {**result, "saved_at": datetime.now(KST).isoformat(timespec="seconds")}
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    tmp.write_text(json.dumps(rec, ensure_ascii=False, default=str), encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
+def load_analysis(paths: Paths, stock_code: str) -> dict | None:
+    path = _analysis_file(paths, stock_code)
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def list_analyses(paths: Paths) -> list[dict]:
+    """저장된 분석 전부(종목코드 순). 깨진 파일은 건너뛴다."""
+    if not paths.analyses.is_dir():
+        return []
+    out = []
+    for f in sorted(paths.analyses.glob("*.json")):
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except ValueError:
+            continue
+    return out
 
 
 def add_prior_labels(result: Analysis, paths: Paths) -> None:

@@ -12,8 +12,6 @@
 3. 기록      결과를 refresh_state.json 에 남긴다(Refresher.run → write_state).
 
 키가 없는 단계는 건너뛰고 그 사실을 상태에 남긴다(DART_API_KEY).
-
-아래 '2~3. 사건 · 기사', '4~5. 판정 · 기록' 도우미는 자동 갱신이 더는 부르지 않는다. 기업 분석(03)이 옮겨 쓰는 동안 남겨 둔다.
 """
 from __future__ import annotations
 
@@ -34,11 +32,7 @@ from xcheck.dart_api.sync import merge_new_filings  # noqa: F401 (예전 이름 
 
 KST = timezone(timedelta(hours=9))
 DART_OVERLAP_DAYS = 3       # 마지막 공시일보다 며칠 앞에서부터 다시 받나(늦게 올라온 정정 대비)
-RECENT_DAYS = 10            # 이 기간 안에 공시가 있는 사건의 기사를 다시 찾는다(기사 창 0~+3일 + 여유)
-MAX_BACK_DAYS = 45          # 오래 멈췄다 다시 돌 때 따라잡는 최대 기간
-MAX_CALLS = 60              # judge_and_store 호출 상한(자동 갱신은 더는 판정하지 않음, 03 이 옮겨 쓰는 동안 유지)(호출당 약 $0.05~0.1)
 HISTORY = 30
-NAVER_DELAY = 0.12          # NAVER 호출 사이 쉬는 초(호출 한도 보호)
 
 
 def now_kst() -> datetime:
@@ -86,6 +80,11 @@ class Paths:
     def company_fetch(self) -> Path:
         """기업별 실시간 분석이 공시를 마지막으로 받은 날(기업마다). xcheck.web.analyze"""
         return self.data_dir / "live" / "company_fetch.sqlite"
+
+    @property
+    def analyses(self) -> Path:
+        """기업마다 마지막으로 끝난 분석 결과(Analysis JSON, <종목코드>.json). 챗봇이 읽는다. xcheck.web.analyze"""
+        return self.data_dir / "live" / "analyses"
 
 
 def seed_state(seed_dir: Path, data_dir: Path) -> list[str]:
@@ -162,120 +161,6 @@ def update_corp_list_daily(paths: Paths, now: datetime, client) -> dict:
         if fetched_at and fetched_at[:10] >= now.date().isoformat():
             return {"skipped": "오늘 이미 받음"}
     return update_corp_list(client, paths.corp_list, now=now)
-
-
-# ---------- 2~3. 사건 · 기사 ----------
-
-def labeled_urls(labels_path: Path) -> set[str]:
-    if not labels_path.exists():
-        return set()
-    with labels_path.open(encoding="utf-8") as f:
-        return {json.loads(line)["url"] for line in f if line.strip()}
-
-
-def last_labeled_date(labels_path: Path) -> date | None:
-    """판정한 기사의 가장 늦은 기준일. 기사 단계가 실패했던 기간을 다음 실행이 따라잡는 기준이다."""
-    if not labels_path.exists():
-        return None
-    with labels_path.open(encoding="utf-8") as f:
-        days = [json.loads(line)["as_of"] for line in f if line.strip()]
-    return date.fromisoformat(max(days)) if days else None
-
-
-def news_since(labels_path: Path, today: date) -> date:
-    """기사를 다시 찾을 사건의 공시 시작일: 마지막 판정 기사 3일 전과 오늘-RECENT_DAYS 중 이른 날(최대 MAX_BACK_DAYS)."""
-    from xcheck.dataset.events import NEWS_WINDOW_DAYS
-
-    recent = today - timedelta(days=RECENT_DAYS)
-    last = last_labeled_date(labels_path)
-    since = min(recent, last - timedelta(days=NEWS_WINDOW_DAYS)) if last else recent
-    return max(since, today - timedelta(days=MAX_BACK_DAYS))
-
-
-def target_events(dart_db: Path, since: str):
-    """2026 사건 중 since(YYYYMMDD) 이후 공시가 하나라도 있는 것."""
-    from xcheck.dataset.events import group_events
-    from xcheck.dataset.live import LIVE_START
-
-    events, _ = group_events(dart_db)
-    return [e for e in events if e.start_date >= LIVE_START and any(d.rcept_dt >= since for d in e.disclosures)]
-
-
-DATE_PAGES = 2               # 기업 단위 최신순 질의 쪽수(100건 × 2)
-
-
-def refresh_requests(events):
-    """갱신용 검색: live 계획의 공시 단위 구체 질의(상대방·금액·계약명) + 기업별 최신순 DATE_PAGES 쪽.
-    live 계획의 기업 단위 정확도순 1~10쪽은 지난 기사가 차지해 새 기사를 잘 못 잡고 호출만 많아서 뺀다."""
-    from xcheck.dataset.live import DISPLAY, GENERIC_KEYWORDS, SearchRequest, plan_requests, query_names
-
-    generic = {f"{n} {kw}" for ev in events for n in query_names(ev) for kw in GENERIC_KEYWORDS}
-    reqs = {r.key: r for r in plan_requests(events) if r.query not in generic}
-    for ev in events:
-        for name in query_names(ev):
-            for kw in GENERIC_KEYWORDS:
-                for page in range(DATE_PAGES):
-                    r = SearchRequest(f"{name} {kw}", ev.stock_code, start=1 + page * DISPLAY, sort="date")
-                    reqs.setdefault(r.key, r)
-    return list(reqs.values())
-
-
-def find_articles(paths: Paths, events, client, seen_urls: set[str]) -> tuple[list, dict]:
-    """대상 사건에 새로 붙는 기사. 이번 실행 전용 캐시(work/news.sqlite)에 새로 받아 02 규칙 + live 선별."""
-    from xcheck.dataset.events import attach_news
-    from xcheck.dataset.live import fetch_requests, index_responses, select_articles
-
-    cache = paths.work / "news.sqlite"
-    cache.unlink(missing_ok=True)
-    reqs = refresh_requests(events)
-    stats = fetch_requests(reqs, cache, client=client, send=True, delay=NAVER_DELAY)
-    indexed = index_responses(events, cache, requests=reqs)
-    attach_news(events, cache)
-    picked = []
-    for ev in events:
-        ev.articles = [a for a in select_articles(ev) if a.url not in seen_urls]
-        ev.split = "live"
-        if ev.articles:
-            picked.append(ev)
-    return picked, {"requests": len(reqs), "sent": stats["sent"], "indexed": indexed,
-                    "new_articles": sum(len(e.articles) for e in picked)}
-
-
-# ---------- 4~5. 판정 · 기록 ----------
-
-def judge_and_store(paths: Paths, events, llm, max_calls: int = MAX_CALLS) -> dict:
-    from xcheck.label.judge import ask, plan_calls
-
-    calls = plan_calls(events, dart_db=paths.dart_db)
-    calls.sort(key=lambda c: c.as_of, reverse=True)  # 상한을 넘으면 최근 기사부터
-    skipped = max(0, len(calls) - max_calls)
-    calls = calls[:max_calls]
-    cache = paths.work / "news.sqlite"
-    labeled, failed = [], []
-    for call in calls:
-        try:
-            labeled += ask(call, llm)
-        except Exception as e:  # 한 호출 실패가 나머지를 막지 않게
-            failed.append(f"{call.event.event_id} {call.as_of}: {type(e).__name__}: {e}"[:300])
-    if labeled:
-        with closing(sqlite3.connect(f"file:{paths.news_db.resolve()}", uri=True)) as con:
-            con.execute("attach database ? as w", (f"file:{cache.resolve()}?mode=ro",))
-            con.execute("create table if not exists live_articles(event_id TEXT, url TEXT, stock_code TEXT, link TEXT,"
-                        " originallink TEXT, title TEXT, description TEXT, published_at TEXT, query TEXT,"
-                        " PRIMARY KEY (event_id, url))")
-            stock = {e.event_id: e.stock_code for e in events}
-            con.executemany(
-                "insert or ignore into live_articles select ?, n.url, n.stock_code, n.link, n.originallink, n.title,"
-                " n.sentences, n.published_at, n.query from w.news n where n.url=? and n.stock_code=?",
-                [(la.event_id, la.url, stock[la.event_id]) for la in labeled])
-            con.commit()
-            con.execute("detach database w")
-        paths.labels.parent.mkdir(parents=True, exist_ok=True)
-        with paths.labels.open("a", encoding="utf-8") as f:
-            for la in labeled:
-                f.write(json.dumps(la.to_json(), ensure_ascii=False) + "\n")
-    return {"calls": len(calls), "skipped_over_cap": skipped, "labeled_articles": len(labeled),
-            "claims": sum(len(la.verdicts) for la in labeled), "failed": failed}
 
 
 # ---------- 한 번 갱신 ----------
