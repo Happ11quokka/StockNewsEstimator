@@ -24,6 +24,7 @@ from xcheck.verify import Article, verify
 from xcheck.verify.disclosures import DartStore
 from xcheck.web import analyze as az
 from xcheck.web import chat
+from xcheck.web.cost_ledger import CostLedger
 from xcheck.web.live_data import LiveData
 from xcheck.web.refresh import Clients, Refresher, now_kst, seed_state
 
@@ -86,13 +87,15 @@ def stats() -> dict:
 
 @app.get("/api/refresh")
 def refresh_status() -> dict:
-    """자동 갱신 상태: 켜짐 여부, 다음 실행 시각, 마지막 결과(새 공시·기사·판정 수, 비용, 건너뛴 단계)."""
+    """자동 갱신 상태: 켜짐 여부, 다음 실행 시각, 마지막 결과(새 공시·기사·판정 수, 비용, 건너뛴 단계).
+    cost: 오늘(KST) LLM 사용액과 남은 금액(비용 장부) {date, spent_usd, remaining_usd, daily_cap_usd, question_cap_usd}."""
+    cost = cost_ledger().status()
     if refresher is None:
-        return {"enabled": False}
+        return {"enabled": False, "cost": cost}
     st = refresher.status()
     last = st.get("last") or {}
     st["last"] = {k: v for k, v in last.items() if k != "trace"} if last else None
-    return {"enabled": os.environ.get("XCHECK_REFRESH") == "1", **st}
+    return {"enabled": os.environ.get("XCHECK_REFRESH") == "1", **st, "cost": cost}
 
 
 @app.post("/api/refresh")
@@ -172,6 +175,11 @@ analysis_clients: Callable[[], Clients] = Clients.from_env  # 테스트에서 �
 jobs = az.Jobs()
 
 
+def cost_ledger() -> CostLedger:
+    """볼륨의 비용 장부(분석·챗봇 공용, KST 하루 상한). 테스트에서 대역으로 바꾼다."""
+    return CostLedger.for_data_dir(config.DATA_DIR)
+
+
 def today_kst() -> date:
     return now_kst().date()
 
@@ -197,8 +205,10 @@ def analyze_start(req: AnalyzeRequest) -> dict:
     if not isinstance(found, az.Found):
         return found.to_json()
     co = found.company
+    led = cost_ledger()
     job = jobs.start(co.corp_code, co.to_json(),
-                     lambda progress: az.analyze_company(co, as_of, progress, data_dir=data_dir, clients=fixed),
+                     lambda progress: az.analyze_company(co, as_of, progress, data_dir=data_dir, clients=fixed,
+                                                         ledger=led),
                      on_done=data.cache_clear)
     return {"kind": "job", "job_id": job.id, "company": co.to_json(), "status": job.status}
 

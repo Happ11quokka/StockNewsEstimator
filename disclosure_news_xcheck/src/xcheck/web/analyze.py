@@ -18,7 +18,8 @@
 4. articles 카드마다 공시일 0~+3일 NAVER 기사(계약 관련, 카드당 5건) — xcheck.web.article_search.
 5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
             카드의 기사마다 judgments: [{source: "engine", source_label: "엔진", status, verdicts, …}].
-            allow(기사) 훅: 티켓 04 비용 장부가 기사마다(최신 기사부터) 판정 여부를 정한다.
+            ledger(비용 장부, xcheck.web.cost_ledger)가 있으면 기사마다(최신 기사부터) 질문당·하루 남은 예산이
+            기사 1건 예상 비용 이상일 때만 판정하고, 실제 비용을 장부에 적는다. 하루 상한이면 캐시만(daily_cap_reached).
 
 외부 클라이언트는 자동 갱신과 같은 Clients 묶음으로 주입한다. NAVER 키가 없으면 4·5 를, ANTHROPIC 키가 없으면
 새 판정을 건너뛰고(캐시 판정은 보여 줌) skipped 에 남긴다. 공시 카드는 그대로 나온다.
@@ -39,6 +40,7 @@ from pathlib import Path
 from typing import Callable
 
 from xcheck.dart_api.corp_codes import CorpEntry, load_corp_list, update_corp_list
+from xcheck.web.cost_ledger import DAILY_CAP_NOTICE, CostLedger
 from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
 from xcheck.web.live_data import dart_url
 from xcheck.web.refresh import DART_OVERLAP_DAYS, KST, Clients, Paths
@@ -91,6 +93,8 @@ class Analysis:
     articles: dict = field(default_factory=dict)  # {found, judged, cached, skipped, failed, unjudged}
     cost_usd: float = 0.0  # 이번 분석에서 쓴 LLM 비용(엔진 호출)
     skipped: list[str] = field(default_factory=list)  # 키가 없어 건너뛴 단계
+    daily_cap_reached: bool = False  # 하루 비용 상한 때문에 새 판정을 못 함(캐시만)
+    budget: dict = field(default_factory=dict)  # 비용 장부: 예상 기사당 비용, 질문당·하루 상한, 오늘 남은 금액
     kind: str = "analysis"
 
     @property
@@ -107,7 +111,9 @@ class Analysis:
                 "since": self.since.isoformat(), "no_contract_filings": self.no_contract_filings,
                 "filings": [c.to_json() for c in self.filings], "recent_filings": self.recent_filings,
                 "sync": self.sync, "articles": self.articles, "skipped_articles": self.skipped_articles,
-                "cost_usd": round(self.cost_usd, 6), "skipped": self.skipped}
+                "cost_usd": round(self.cost_usd, 6), "skipped": self.skipped,
+                "daily_cap_reached": self.daily_cap_reached, "budget": self.budget,
+                "notice": DAILY_CAP_NOTICE if self.daily_cap_reached else None}
 
 
 Result = Candidates | NotFound | Analysis
@@ -234,9 +240,11 @@ def recent_filings(dart, corp_code: str, since: date, as_of: date) -> list[dict]
 # ---------- 주 경계 ----------
 
 def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | None = None, *,
-                    data_dir: Path, clients: Clients | None = None, allow: Allow | None = None) -> Result:
+                    data_dir: Path, clients: Clients | None = None, allow: Allow | None = None,
+                    ledger: CostLedger | None = None) -> Result:
     """기업 하나를 분석한다. query 는 기업명·종목코드·별칭, 또는 이미 고른 CorpEntry.
-    allow(기사) → False 면 그 기사는 판정하지 않고 생략으로 센다(최신 기사부터 묻는다, 티켓 04 비용 장부 자리)."""
+    allow(기사) → False 면 그 기사는 판정하지 않고 생략으로 센다(최신 기사부터 묻는다).
+    ledger: 비용 장부(질문당·하루 상한). None 이면 상한 없음(테스트·CLI)."""
     paths = Paths(Path(data_dir))
     clients = clients or Clients.from_env()
     report = progress or (lambda _stage, _info: None)
@@ -267,13 +275,14 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
                        "new_filings": len(sync["new_filings"])})
     result = Analysis(company, as_of, since, cards, recent, sync)
     if cards:
-        add_verdicts(result, paths, clients, report, allow)
+        add_verdicts(result, paths, clients, report, allow, ledger)
     return result
 
 
 # ---------- 4~5. 기사 · 판정 ----------
 
-def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progress, allow: Allow | None) -> None:
+def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progress, allow: Allow | None,
+                 ledger: CostLedger | None = None) -> None:
     """카드마다 기사를 찾아 엔진 판정을 붙인다(result 를 고친다). 실패하면 result 를 partial 로 담아 AnalysisError."""
     from xcheck.verify.disclosures import DartStore
     from xcheck.web.article_search import company_event, find_card_articles
@@ -295,16 +304,40 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
     llm = clients.llm() if items else None
     if items and llm is None:
         result.skipped.append("판정: ANTHROPIC_API_KEY 없음")
+    budget = on_cost = None
+    if ledger is not None and llm is not None:
+        allow, budget, on_cost = _with_budget(result, ledger, llm, allow)
     try:
         judged, counts = judge_articles(items, stock_code=co.stock_code, llm=llm, store=DartStore(paths.dart_db),
                                         cache=VerdictCache(cache_path(paths.data_dir)), allow=allow,
-                                        report=lambda c: report("verdicts", c))
+                                        report=lambda c: report("verdicts", c), on_cost=on_cost)
     except Exception as e:
         raise AnalysisError("verdicts", f"{type(e).__name__}: {e}", partial=result) from e
     for card, arts in zip(cards, picked):
         card.articles = [{**a.to_json(), "judgments": [judged[a.url]]} for a in arts]
     result.cost_usd = counts.pop("cost_usd")
     result.articles = counts
+    if budget is not None:
+        result.daily_cap_reached = result.daily_cap_reached or budget.daily_cap_reached
+        result.budget["remaining_today_usd"] = round(ledger.remaining(), 6)
+
+
+def _with_budget(result: Analysis, ledger: CostLedger, llm, allow: Allow | None):
+    """비용 장부로 판정 여부를 정하는 allow 와 실제 비용을 적는 on_cost. LLM 로그 줄에는 분석 태그를 단다."""
+    from xcheck.web.cost_ledger import QuestionBudget, estimate_article_cost
+
+    budget = QuestionBudget(ledger, estimate_article_cost(getattr(llm, "log_path", None)))
+    result.daily_cap_reached = ledger.remaining() < budget.estimate_usd
+    result.budget = {"estimate_per_article_usd": round(budget.estimate_usd, 6),
+                     "question_cap_usd": ledger.question_cap_usd, "daily_cap_usd": ledger.daily_cap_usd}
+    if hasattr(llm, "tag"):  # 기존 LLM 호출 로그에서 이 분석의 호출(과 비용)을 골라낼 수 있게
+        llm.tag = f"live-analysis:{result.company.stock_code}:{datetime.now(KST).isoformat(timespec='seconds')}"
+    corp = result.company.stock_code
+
+    def allow_with_budget(item) -> bool:
+        return (allow is None or allow(item)) and budget.allow(item)
+
+    return allow_with_budget, budget, lambda c: budget.charge(c, note=corp)
 
 
 # ---------- 백그라운드 작업 ----------

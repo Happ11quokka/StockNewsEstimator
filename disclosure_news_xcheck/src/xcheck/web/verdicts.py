@@ -104,8 +104,10 @@ def _judgment(status: str, version: str, item: FoundArticle, **kw) -> dict:
 
 def judge_articles(items: list[FoundArticle], *, stock_code: str, llm, store, cache: VerdictCache,
                    allow: Allow | None = None,
-                   report: Callable[[dict], None] = lambda _c: None) -> tuple[dict[str, dict], dict]:
+                   report: Callable[[dict], None] = lambda _c: None,
+                   on_cost: Callable[[float], None] | None = None) -> tuple[dict[str, dict], dict]:
     """기사마다 엔진 판정 하나. ({url: judgment}, 상태별 개수 + cost_usd).
+    on_cost(비용) 는 LLM 을 부른 기사마다(실패 포함) 판정 직후 — 비용 장부(티켓 04)가 실제 비용을 적는다.
     report(counts) 는 기사 하나가 끝날 때마다 {done, total, judged, cached, skipped, failed, unjudged}."""
     version = engine.ENGINE_VERSION  # 부를 때 읽는다(올리면 바로 새 키)
     out: dict[str, dict] = {}
@@ -140,10 +142,14 @@ def judge_articles(items: list[FoundArticle], *, stock_code: str, llm, store, ca
         except Exception as e:  # 한 기사 실패가 나머지를 막지 않게. 캐시하지 않아 다음 질문 때 다시 판정
             c = _log_cost(llm, start)
             cost += c
+            if on_cost is not None:
+                on_cost(c)
             done(item, _judgment("failed", version, item, cost_usd=c, error=f"{type(e).__name__}: {e}"[:300]))
             continue
         c = _log_cost(llm, start)
         cost += c
+        if on_cost is not None:
+            on_cost(c)
         verdicts = [verdict_json(v) for v in vs]
         at = datetime.now(KST).isoformat(timespec="seconds")
         cache.put(item.url, version, as_of=item.as_of, judged_at=at, cost_usd=c, verdicts=verdicts)
