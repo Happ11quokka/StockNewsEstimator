@@ -18,9 +18,11 @@ from .contracts import (
     is_contract_filing,
     read_contracts,
 )
+from .sync import CompanyRef, SyncResult, fetch_company_filings, merge_new_filings, register_company
 
 __all__ = [
     "ContractFiling", "CorrectionItem", "DartApiError", "DartClient", "Mismatch",
     "compare_with_reference", "counts_by_month", "fetch_contracts", "is_contract_filing",
-    "read_contracts",
+    "read_contracts", "CompanyRef", "SyncResult", "fetch_company_filings", "merge_new_filings",
+    "register_company",
 ]

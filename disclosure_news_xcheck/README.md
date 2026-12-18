@@ -138,6 +138,7 @@ CI는 기사 단위 부트스트랩 2,000회입니다. test는 기사 468건, �
 | 16–20 | FinDVer, 규칙 숫자 정답, 변형 테스트, 평가 통합·통과 기준 v2, 상대방 실명 불일치·기업 별칭 | 완료 |
 | 13 | 실시간 검증 — 2026 공시 186사건 · NAVER 기사 561건 동결, Claude Opus 판정 | 완료 (엔진 평가는 생략) |
 | 14 | 데모 → 웹 화면 `xcheck web` (실시간 뉴스 · 실시간 공시 · 질문 챗봇) | 완료 |
+| live-on-demand 01–08 | 기업별 실시간 분석(기업 찾기 → 90일 공시 → 기사 → 엔진 판정·캐시, 비용 상한), 자동 갱신 DART 전용, 챗봇 Sonnet 5.5 — 스펙 [`.scratch/live-on-demand/spec.md`](.scratch/live-on-demand/spec.md) | 완료 |
 | 12 | 최종 테스트(접근 2/2) + 전체 재튜닝 | 하지 않음 (2026-12-18 마무리 결정) |
 | 15 | (stretch) 판정 분류기 비교 | 하지 않음 |
 
@@ -145,7 +146,7 @@ CI는 기사 단위 부트스트랩 2,000회입니다. test는 기사 468건, �
 
 ---
 
-## 웹 화면 (실시간 뉴스 · 실시간 공시 · 질문 챗봇)
+## 웹 화면 (기업 분석 · 실시간 뉴스 · 실시간 공시 · 질문 챗봇)
 
 ```bash
 uv run xcheck web                     # http://127.0.0.1:8000
@@ -157,11 +158,19 @@ uv run xcheck web                     # http://127.0.0.1:8000
 
 | 화면 | 내용 |
 |---|---|
+| 기업 분석 | 기업명·종목코드·약칭으로 상장사를 찾아(LLM 없음, 모호하면 후보 선택) 그 기업만 즉석 분석. 최근 90일 단일판매·공급계약 공시를 OpenDART 에서 받아 정정과 함께 카드로 묶고, 카드마다 공시일 0~+3일 NAVER 기사 최대 5건을 튜닝한 엔진으로 판정. 진행 단계와 끝난 카드부터 보여 주고, 예전 Opus 판정은 "이전 판정(Opus)" 출처로 나란히 표시 |
 | 실시간 뉴스 | 2026년 공급계약 기사 561건과 주장별 판정(일치 / 정정 후 일치 / 불일치 / 판단불가), 근거 공시 접수번호(DART 링크). 기사마다 "xcheck 엔진으로 다시 검증" 버튼 |
-| 실시간 공시 | 2026년 DART 공급계약 공시 369건(체결·정정·해지), 월별 추이, 계약금액 상위 기업, 공시별 연결 기사 |
-| 질문하기 | Claude(claude-opus-5-5)가 공시·기사 데이터를 도구로 조회해 답하고 접수번호를 붙임 |
+| 실시간 공시 | 2026년 DART 공급계약 공시(체결·정정·해지), 월별 추이, 계약금액 상위 기업, 공시별 연결 기사 |
+| 질문하기 | Claude(claude-sonnet-5-5, 출력 3000 토큰)가 이미 분석된 결과와 예전 판정 데이터만 도구로 조회해 답하고 접수번호를 붙임. 분석된 적 없는 기업이면 검색창에서 먼저 분석하라고 안내 |
 
-화면의 지표는 `data/live/`·`data/labels/live.run1.jsonl`에서 그대로 셉니다. 엔진 성능 카드는 위 중간 테스트 실측값입니다. 챗봇과 엔진 재검증은 `.env`의 `ANTHROPIC_API_KEY`가 필요하고, 호출 비용은 `runs/llm_calls.jsonl`에 남습니다. 데이터(`data/`)는 git에 없어서 화면을 띄우려면 로컬 데이터가 있어야 합니다.
+비용
+- 판정은 (기사 URL, 종목코드, 엔진 버전) 키로 `data/live/verdict_cache.sqlite` 에 영구 캐시하고, 기사 검색 결과는 6시간 캐시합니다. 같은 기업을 다시 물으면 거의 비용이 들지 않습니다.
+- 상한: 질문(기업 분석 한 번)당 $0.30, KST 하루 전체(분석 + 챗봇) $5. `XCHECK_QUESTION_CAP_USD` · `XCHECK_DAILY_CAP_USD` 로 바꿀 수 있습니다. LLM 을 부르기 전에 예상 비용을 장부(`data/live/cost_ledger.sqlite`)에 예약하고 실제 비용으로 정산합니다. 질문당 상한에 닿으면 최신 기사부터 판정하고 나머지는 생략 수로, 하루 상한에 닿으면 캐시된 판정만 보여 줍니다. 오늘 사용액과 남은 금액은 `GET /api/refresh` 의 `cost` 에 있습니다.
+- LLM 호출마다 `runs/llm_calls.jsonl`(`XCHECK_LLM_LOG`)에 한 줄이 남고, 분석의 호출 줄에는 분석 태그가 붙습니다.
+
+자동 갱신(`XCHECK_REFRESH=1`, 기본 07:30·18:30 KST)은 DART 공시와 상장사 목록만 받습니다(NAVER·LLM 없음). 필요한 키: 기업 분석은 `DART_API_KEY`(기사·판정은 `NAVER_HUB_CLIENT_ID`/`SECRET`, `ANTHROPIC_API_KEY`), 챗봇·엔진 재검증은 `ANTHROPIC_API_KEY`. 키가 없으면 그 기능만 503 이나 건너뜀으로 꺼집니다. `XCHECK_WEB_PASSWORD` 가 있으면 HTTP Basic 비밀번호로 막습니다.
+
+화면의 지표는 `data/live/`·`data/labels/live.run1.jsonl`에서 그대로 셉니다. 엔진 성능 카드는 위 중간 테스트 실측값입니다. 데이터(`data/`)는 git에 없어서 화면을 띄우려면 로컬 데이터가 있어야 합니다.
 
 ---
 
@@ -170,7 +179,7 @@ uv run xcheck web                     # http://127.0.0.1:8000
 ```bash
 cd disclosure_news_xcheck
 uv sync
-uv run pytest -q                      # 325 passed — 네트워크·API 키 없이 녹화 응답으로 실행
+uv run pytest -q                      # 429 passed — 네트워크·API 키 없이 녹화 응답으로 실행
 ```
 
 실데이터로 돌리려면:
@@ -199,7 +208,7 @@ uv run xcheck findver --split testmini --mode engine   # 외부 벤치마크 (dr
 | `src/xcheck/gold/` · `metamorphic/` · `findver/` | 독립 평가 3종: 규칙 숫자 정답, 변형 테스트, 외부 벤치마크 |
 | `src/xcheck/label/` · `audit/` | Opus judge 라벨링(Batch API)·검수 |
 | `src/xcheck/dart_api/` · `news_api.py` | OpenDART·NAVER API HUB 클라이언트 |
-| `src/xcheck/web/` | 웹 화면 — 실시간 데이터 적재(`live_data.py`), 챗봇(`chat.py`), FastAPI(`app.py`), 화면(`static/index.html`) |
+| `src/xcheck/web/` | 웹 화면 — 기업 분석(`analyze.py`: 기업 찾기·공시·기사·판정·작업), 판정 캐시(`verdicts.py`), 비용 장부(`cost_ledger.py`), 자동 갱신(`refresh.py`), 공용 경로·클라이언트(`runtime.py`), 실시간 데이터 적재(`live_data.py`), 챗봇(`chat.py`), FastAPI(`app.py`), 화면(`static/index.html`) |
 | `src/xcheck/llm.py` | Anthropic 어댑터 — 입력 해시 캐시, 토큰·비용 로그 |
 | `splits/` · `runs/` | 동결 manifest, 실험 로그, 테스트 접근 기록, 통과 기준 |
 | `tests/` | 경계 테스트(`verify`, `run_eval`) + 녹화 픽스처 |

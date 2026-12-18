@@ -244,11 +244,13 @@ def read_contracts(store_path: str | Path,
 # ------------------------------------------------------------------ 수집
 def fetch_contracts(client: DartClient, corp_codes: Iterable[str], bgn_de: str, end_de: str,
                     *, store_path: str | Path, raw_dir: str | Path | None = None,
-                    progress=None) -> list[ContractFiling]:
+                    progress=None, skip: Iterable[str] = ()) -> list[ContractFiling]:
     """기업별 목록 조회 → 공급계약 원문 수신(raw_dir 에 있으면 재사용) → 필드 추출 → 저장.
 
+    skip: 이미 가진 접수번호. 원문을 받지 않고 저장·반환하지도 않는다(정정의 원공시 찾기에는 목록을 그대로 쓴다).
     반환: 이번 기간에 받은 공급계약 공시(체결·정정·해지), 접수일 순.
     """
+    skip = set(skip)
     raw = Path(raw_dir) if raw_dir else None
     if raw:
         raw.mkdir(parents=True, exist_ok=True)
@@ -262,6 +264,8 @@ def fetch_contracts(client: DartClient, corp_codes: Iterable[str], bgn_de: str, 
             for item in targets:
                 meta = _doc_meta(item)
                 rn = meta["rcept_no"]
+                if rn in skip:
+                    continue
                 cached = raw / f"{rn}.xml" if raw else None
                 if cached is not None and cached.exists():
                     body = cached.read_bytes()

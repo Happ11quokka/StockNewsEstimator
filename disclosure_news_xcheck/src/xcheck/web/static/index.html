@@ -104,7 +104,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 <body>
 <header><div class="bar">
   <div class="logo">x<span>check</span> · 공시·뉴스 교차검증</div>
-  <nav><a href="#news" data-p="news">실시간 뉴스</a><a href="#disclosures" data-p="disclosures">실시간 공시</a><a href="#chat" data-p="chat">질문하기</a></nav>
+  <nav><a href="#analyze" data-p="analyze">기업 분석</a><a href="#news" data-p="news">실시간 뉴스</a><a href="#disclosures" data-p="disclosures">실시간 공시</a><a href="#chat" data-p="chat">질문하기</a></nav>
   <div class="snap" id="snap"></div>
 </div></header>
 <main id="view"><div class="empty dots">불러오는 중</div></main>
@@ -297,6 +297,105 @@ function toggleFiling(tr){
   tr.after(sub);
 }
 
+/* ---------------- 기업 분석 ---------------- */
+function renderAnalyze(){
+  $("#view").innerHTML = `
+  <h1>기업 분석</h1>
+  <p class="lead">기업명, 종목코드, 약칭·영문명으로 상장사를 찾아 최근 90일 단일판매·공급계약 공시(정정 포함)를 보여 줍니다. 처음 묻는 기업은 OpenDART에서 바로 받아 옵니다.</p>
+  <form class="tools" id="analyze-form">
+    <input type="search" id="analyze-q" placeholder="예: 삼성중공업, 010140, 삼바" value="${esc(state.analyzeQ||"")}" style="flex:1;min-width:240px">
+    <button class="chip on" type="submit">분석</button>
+  </form>
+  <div id="analyze-out">${state.analyzeHtml||""}</div>`;
+  $("#analyze-form").onsubmit = ev => { ev.preventDefault(); startAnalyze($("#analyze-q").value.trim()); };
+  bindPicks();
+}
+function setAnalyze(html){ state.analyzeHtml = html; const o = $("#analyze-out"); if (o) o.innerHTML = html; bindPicks(); }
+function bindPicks(){ document.querySelectorAll("#analyze-out [data-pick]").forEach(b => b.onclick = () => startAnalyze(b.dataset.pick)); }
+const coBtn = c => `<button class="chip" data-pick="${esc(c.stock_code)}">${esc(c.corp_name)} <span style="color:var(--muted)">${esc(c.stock_code)}</span></button>`;
+async function startAnalyze(q){
+  if (!q) return;
+  state.analyzeQ = q; const inp = $("#analyze-q"); if (inp) inp.value = q;
+  setAnalyze(`<div class="empty dots">기업을 찾는 중</div>`);
+  let r;
+  try{ r = await api("/api/analyze", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({query:q})}); }
+  catch(err){ setAnalyze(`<div class="note" style="color:var(--bad)">분석 시작 실패: ${esc(err.message)}</div>`); return; }
+  if (r.kind === "candidates"){
+    setAnalyze(`<div class="card"><h3>'${esc(q)}'와 맞는 상장사가 여러 곳입니다. 고르세요.</h3><div class="tools">${r.candidates.map(coBtn).join("")}</div></div>`); return;
+  }
+  if (r.kind === "not_found"){
+    setAnalyze(`<div class="card"><h3>'${esc(q)}'에 맞는 상장사를 찾을 수 없습니다.</h3>${r.similar.length?`<p class="note">비슷한 이름:</p><div class="tools">${r.similar.map(coBtn).join("")}</div>`:`<p class="note">이름이나 종목코드를 확인해 주세요.</p>`}</div>`); return;
+  }
+  const co = r.company, job = r.job_id;
+  setAnalyze(`<div class="empty dots">${esc(co.corp_name)} 공시를 받는 중${r.joined?" (진행 중인 분석에 붙음)":""}</div>`);
+  while (true){
+    await new Promise(res => setTimeout(res, 1000));
+    let j; try{ j = await api(`/api/analyze/${job}`); }catch(err){ setAnalyze(`<div class="note" style="color:var(--bad)">조회 실패: ${esc(err.message)}</div>`); return; }
+    if (state.analyzeQ !== q) return;  // 다른 검색을 시작함
+    if (j.status === "running"){ setAnalyze(drawSteps(j, true) + (j.result ? drawAnalysis(j.result, true) : "")); continue; }
+    if (j.status === "error"){ setAnalyze(drawSteps(j, false) + `<div class="note" style="color:var(--bad)">분석 실패(${esc(STAGE_NAME[j.error.stage]||j.error.stage)} 단계): ${esc(j.error.message)}</div>` + (j.result ? drawAnalysis(j.result, false) : "")); return; }
+    setAnalyze(drawAnalysis(j.result)); return;
+  }
+}
+const STAGE_NAME = {company:"기업 찾기", filings:"공시(DART)", articles:"기사(NAVER)", verdicts:"판정(LLM)"};
+function stepText(s){
+  const i = s.info || {};
+  if (s.stage === "company") return `${i.corp_name||"기업"} 찾음`;
+  if (s.stage === "filings") return `공시 ${i.filings}건 찾음`;
+  if (s.stage === "articles") return `기사 ${i.articles}건`;
+  if (s.stage === "verdicts") return `판정 ${i.done}/${i.total}`;
+  return s.stage;
+}
+function drawSteps(j, running){
+  /* 진행: 공시 N건 찾음 → 기사 M건 → 판정 k/M (steps 는 단계마다 마지막 info) */
+  const steps = j.steps || [];
+  if (!steps.length) return running ? `<div class="empty dots">분석을 시작하는 중</div>` : "";
+  const trail = steps.map(s => esc(stepText(s))).join(" → ");
+  return `<div class="note" style="margin:0 0 10px;font-size:13px">${trail}${running?` <span class="dots"></span>`:""}</div>`;
+}
+const JUDGE_STATUS = {cached:"캐시", judged:"", skipped:"비용 상한으로 생략", failed:"판정 실패", unjudged:"판정 안 함(LLM 키 없음)", prior:"이전 판정"};
+function drawJudgment(j){
+  const tag = `<span class="badge" style="background:${j.source==="opus"?"#efe7fb":"var(--line,#eee)"};color:var(--sub)">${esc(j.source_label||j.source)}</span>${j.status==="prior"&&j.as_of?` <span class="note" style="margin:0">기준일 ${esc(j.as_of)}</span>`:""}`;
+  if (!j.verdicts || !j.verdicts.length){
+    const why = j.status==="failed" ? `${JUDGE_STATUS.failed}: ${j.error||""}` : (JUDGE_STATUS[j.status] || "판정할 주장 없음");
+    return `<div class="note" style="margin:4px 0">${tag} ${esc(why)}</div>`;
+  }
+  return `<div style="margin:4px 0">${tag}${j.status==="cached"?` <span class="note" style="margin:0">${JUDGE_STATUS.cached}</span>`:""}
+    <table style="margin-top:4px"><tbody>${j.verdicts.map(v=>`<tr><td style="white-space:nowrap">${esc(v.claim.field)}</td><td><b>${esc(v.claim.span)}</b></td><td>${badge(v.label)}</td>
+      <td>${esc(v.reason)}${v.corrected_after?` <span class="badge b-정정">사후 정정 있음</span>`:""}${(v.evidence||[]).length?`<div class="note" style="margin:2px 0 0">근거 ${v.evidence.map(e=>`<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.rcept_no)}</a>`).join(", ")}</div>`:""}</td></tr>`).join("")}</tbody></table></div>`;
+}
+function drawArticles(c){
+  if (!c.articles || !c.articles.length) return "";
+  return `<div style="margin-top:10px;border-top:1px solid var(--line,#eee);padding-top:8px">
+    <div class="note" style="margin:0 0 4px">관련 기사 ${c.articles.length}건 (공시일 0~3일)</div>
+    ${c.articles.map(a=>`<div style="margin:8px 0">
+      <div style="display:flex;gap:8px;align-items:center;font-size:13px"><span style="color:var(--muted)">${esc((a.published_at||"").slice(0,10))}</span>
+        <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a></div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">${(a.judgments||[]).map(j=>`<div style="flex:1 1 320px;min-width:0">${drawJudgment(j)}</div>`).join("")}</div></div>`).join("")}</div>`;
+}
+function drawAnalysis(a, running){
+  const co = a.company;
+  const st = a.articles || {};
+  const extra = [st.found!=null?`기사 ${st.found}건`:"", a.skipped_articles?`기사 ${a.skipped_articles}건은 비용 상한으로 생략`:"",
+    (a.prior_labels||{}).articles?`이전 판정(Opus) 기사 ${a.prior_labels.articles}건`:"",
+    ...(a.skipped||[]).map(x=>`건너뜀 · ${x}`)].filter(Boolean);
+  const head = `<div class="card" style="margin-bottom:12px"><h3>${esc(co.corp_name)} <span style="color:var(--muted)">${esc(co.stock_code)}</span></h3>
+    <div class="note">${a.since} ~ ${a.as_of} 단일판매·공급계약 공시 · 공시 ${a.filings.reduce((n,c)=>n+c.filings.length,0)}건 (계약 ${a.filings.length}개)</div>${extra.length?`<div class="note">${extra.map(esc).join(" · ")}</div>`:""}${a.daily_cap_reached?`<div class="note" style="color:var(--bad,#b42318)">${esc(a.notice||"오늘 비용 상한에 닿아 새 판정은 내일 가능합니다.")}</div>`:""}</div>`;
+  if (a.no_contract_filings){
+    return head + `<div class="card"><h3>검증 대상 공시 없음</h3><p class="note">이 기간에 단일판매·공급계약 공시가 없습니다. 최근 공시:</p>
+      ${a.recent_filings.length ? `<table><thead><tr><th>접수일</th><th>제목</th></tr></thead><tbody>${a.recent_filings.map(r=>`<tr><td style="white-space:nowrap">${r.date}</td><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a></td></tr>`).join("")}</tbody></table>` : `<p class="note">최근 공시도 없습니다.</p>`}</div>`;
+  }
+  return head + a.filings.map(c => `<div class="card" style="margin-bottom:10px">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">${badge(c.status)}<b>${esc(c.contract_name||"(계약명 없음)")}</b>
+      <span style="color:var(--sub)">${esc(c.counterparty||"")}</span><span style="margin-left:auto;font-weight:600">${won(c.amount_krw)}원</span></div>
+    <div class="note" style="margin-top:6px">${c.sales_ratio!=null?`매출 대비 ${c.sales_ratio}% · `:""}${c.start_date||""}${c.end_date?" ~ "+c.end_date:""}</div>
+    <div style="margin-top:6px">${c.filings.map(f=>`<div style="display:flex;gap:8px;align-items:center;font-size:13px;margin:2px 0">
+      <span style="color:var(--muted)">${f.rcept_dt}</span>${badge(f.status)}<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.rcept_no)}</a>
+      ${f.amount_before!=null?`<span class="note" style="margin:0">계약금액 ${won(f.amount_before)} → ${won(f.amount_krw)}</span>`:""}${f.before_window?`<span class="note" style="margin:0">(분석 기간 이전)</span>`:""}</div>`).join("")}${c.original_note?`<div class="note" style="margin:2px 0">${esc(c.original_note)}</div>`:""}</div>
+    ${c.pending ? `<div class="note" style="margin-top:8px">${running===false?"판정 못 함 (분석이 중간에 멈춤)":"관련 기사 "+(c.articles||[]).length+"건 판정 중"}${running?` <span class="dots"></span>`:""}</div>` : drawArticles(c)}
+  </div>`).join("");
+}
+
 /* ---------------- 질문하기 ---------------- */
 const SUGGEST = ["삼성중공업의 2026년 공급계약 공시를 정리해줘","공시와 불일치한 기사는 어떤 것들이 있어?",
   "계약금액이 가장 큰 공시 5개는?","정정 공시가 많은 기업은 어디야?","한화오션 기사들의 교차검증 결과는?"];
@@ -365,6 +464,7 @@ function snapText(st){
     t += f.running ? " · 갱신 중…" : (f.last_success_at ? ` · ${hm(f.last_success_at)} 갱신` : " · 첫 갱신 대기");
     if (!f.running && f.next_run) t += ` · 다음 ${hm(f.next_run)}`;
   } else t += " · 자동 갱신 꺼짐";
+  if (f.cost) t += ` · 오늘 비용 $${f.cost.spent_usd.toFixed(2)} / 남은 $${f.cost.remaining_usd.toFixed(2)}`;
   return t;
 }
 
@@ -375,7 +475,7 @@ async function route(){
   try{
     state.stats ??= await api("/api/stats");
     $("#snap").textContent = snapText(state.stats);
-    if (p==="disclosures") await renderDisc(); else if (p==="chat") renderChat(); else await renderNews();
+    if (p==="analyze") renderAnalyze(); else if (p==="disclosures") await renderDisc(); else if (p==="chat") renderChat(); else await renderNews();
   }catch(err){ $("#view").innerHTML = `<div class="empty">불러오기 실패: ${esc(err.message)}</div>`; }
   window.scrollTo(0,0);
 }

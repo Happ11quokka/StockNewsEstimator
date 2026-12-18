@@ -1,4 +1,4 @@
-"""웹 화면: 실시간 뉴스 · 실시간 공시 · 질문 챗봇.  실행: uv run xcheck web  (기본 http://127.0.0.1:8000)
+"""웹 화면: 기업 분석 · 실시간 뉴스 · 실시간 공시 · 질문 챗봇.  실행: uv run xcheck web  (기본 http://127.0.0.1:8000)
 
 기존 HTTP API(POST /verify, GET /health)도 같은 서버에 붙는다.
 """
@@ -10,6 +10,7 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import date
 from functools import lru_cache
+from typing import Callable
 from pathlib import Path
 
 import anthropic
@@ -19,11 +20,15 @@ from pydantic import BaseModel, Field
 
 from xcheck.api import app as api_app
 from xcheck import config
+from xcheck.timeutil import now_kst
 from xcheck.verify import Article, verify
 from xcheck.verify.disclosures import DartStore
+from xcheck.web import analyze
 from xcheck.web import chat
+from xcheck.web.cost_ledger import CostLedger
 from xcheck.web.live_data import LiveData
 from xcheck.web.refresh import Refresher, seed_state
+from xcheck.web.runtime import Clients
 
 STATIC = Path(__file__).parent / "static"
 refresher: Refresher | None = None
@@ -84,13 +89,15 @@ def stats() -> dict:
 
 @app.get("/api/refresh")
 def refresh_status() -> dict:
-    """자동 갱신 상태: 켜짐 여부, 다음 실행 시각, 마지막 결과(새 공시·기사·판정 수, 비용, 건너뛴 단계)."""
+    """자동 갱신 상태: 켜짐 여부, 다음 실행 시각, 마지막 결과(새 공시·기사·판정 수, 비용, 건너뛴 단계).
+    cost: 오늘(KST) LLM 사용액과 남은 금액(비용 장부) {date, spent_usd, remaining_usd, daily_cap_usd, question_cap_usd}."""
+    cost = cost_ledger().status()
     if refresher is None:
-        return {"enabled": False}
+        return {"enabled": False, "cost": cost}
     st = refresher.status()
     last = st.get("last") or {}
     st["last"] = {k: v for k, v in last.items() if k != "trace"} if last else None
-    return {"enabled": os.environ.get("XCHECK_REFRESH") == "1", **st}
+    return {"enabled": os.environ.get("XCHECK_REFRESH") == "1", **st, "cost": cost}
 
 
 @app.post("/api/refresh")
@@ -150,15 +157,94 @@ class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=40)
 
 
+CHAT_CAP_NOTICE = "오늘 비용 상한에 닿아 챗봇이 쉬고 있습니다. 내일(KST 자정 이후) 다시 물어보세요."
+CHAT_ESTIMATE_USD = 0.10  # 답 하나 예약(Sonnet 5.5, 도구 몇 번). 오늘 남은 금액이 이보다 적으면 부르지 않고,
+                          # 답 하나가 이만큼 쓰면 도구 루프를 멈춘다
+
+
+def chat_client():
+    """챗봇 LLM 클라이언트. 테스트에서 대역으로 바꾼다."""
+    return anthropic.Anthropic()
+
+
 @app.post("/api/chat")
 def post_chat(req: ChatRequest) -> dict:
+    """챗봇(Sonnet 5.5, 조회 전용). 오늘 남은 금액(예약 포함)이 답 하나 예약(CHAT_ESTIMATE_USD)보다 적으면
+    LLM 을 부르지 않고 안내(refused="daily_cap")를 돌려준다. 부를 때는 그만큼 장부에 예약하고, 응답마다 실제 비용을
+    kind="chat", note=실제로 답한 모델로 적으며 그만큼 예약을 줄인다(도는 동안 겹쳐 세지 않고, 루프가 중간에 실패해도
+    쓴 만큼은 남는다). 쓴 비용이 예약에 닿으면 도구 루프를 멈추고(stopped="budget"), 끝나면 남은 예약을 푼다."""
     if not os.environ.get("ANTHROPIC_API_KEY"):
         raise HTTPException(503, "챗봇이 꺼져 있습니다: 서버에 ANTHROPIC_API_KEY 가 없습니다")
     if req.messages[-1].role != "user":
         raise HTTPException(400, "마지막 메시지는 질문이어야 합니다")
+    ledger = cost_ledger()
+    reservation = CHAT_ESTIMATE_USD
+    hold = ledger.reserve(reservation, kind="chat")
+    if hold is None:
+        return {"text": CHAT_CAP_NOTICE, "tools": [], "usage": {}, "cost_usd": 0.0, "model": None,
+                "refused": "daily_cap", "cost": ledger.status()}
     try:
-        return chat.answer(data(), [m.model_dump() for m in req.messages])
+        return chat.answer(data(), [m.model_dump() for m in req.messages], client=chat_client(),
+                           data_dir=config.DATA_DIR, budget_usd=reservation,
+                           on_cost=lambda cost, model: ledger.draw(hold, cost, kind="chat", note=model))
     except anthropic.AuthenticationError as e:
         raise HTTPException(401, "Anthropic 인증 실패: .env 의 ANTHROPIC_API_KEY 를 확인하세요") from e
     except anthropic.APIError as e:
         raise HTTPException(502, f"LLM 호출 실패: {e}") from e
+    finally:
+        ledger.release(hold)
+
+
+# ---------- 기업별 실시간 분석 ----------
+
+analysis_clients: Callable[[], Clients] = Clients.from_env  # 테스트에서 대역으로 바꾼다
+jobs = analyze.Jobs()
+
+
+def cost_ledger() -> CostLedger:
+    """볼륨의 비용 장부(분석·챗봇 공용, KST 하루 상한). 테스트에서 대역으로 바꾼다."""
+    return CostLedger.for_data_dir(config.DATA_DIR)
+
+
+def today_kst() -> date:
+    return now_kst().date()
+
+
+class AnalyzeRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=100)
+
+
+@app.post("/api/analyze")
+def analyze_start(req: AnalyzeRequest) -> dict:
+    """기업명·종목코드·별칭으로 분석 시작. 모호하면 후보(candidates), 없으면 not_found, 정해지면 작업(job_id).
+    같은 기업 작업이 돌고 있으면 그 작업을 돌려준다. 결과는 GET /api/analyze/{job_id} 로 조회."""
+    clients = analysis_clients()
+    dart = clients.dart()
+    if dart is None:
+        raise HTTPException(503, "기업 분석이 꺼져 있습니다: 서버에 DART_API_KEY 가 없습니다")
+    pinned_clients = Clients(dart=lambda: dart, naver=clients.naver, llm=clients.llm)
+    data_dir, as_of = config.DATA_DIR, today_kst()
+    try:
+        found = analyze.find_company(req.query, data_dir=data_dir, dart=dart)
+    except analyze.AnalysisError as e:
+        raise HTTPException(502, str(e)) from e
+    if not isinstance(found, analyze.Found):
+        return found.to_json()
+    co = found.company
+    ledger = cost_ledger()
+    job, joined = jobs.start_or_join(
+        co.corp_code, co.to_json(),
+        lambda job: analyze.analyze_company(co, as_of, job, data_dir=data_dir, clients=pinned_clients,
+                                            on_partial=job.set_partial, ledger=ledger),
+        on_done=data.cache_clear)
+    return {"kind": "job", "job_id": job.id, "company": co.to_json(), "status": job.status, "joined": joined}
+
+
+@app.get("/api/analyze/{job_id}")
+def analyze_job(job_id: str) -> dict:
+    """작업 상태: running(stage·info·steps, result=공시 카드별 부분 결과, 카드마다 pending) /
+    done(result=최종) / error(error.stage, error.message, result=그때까지의 부분 결과)."""
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404, "작업 없음")
+    return job.to_json()

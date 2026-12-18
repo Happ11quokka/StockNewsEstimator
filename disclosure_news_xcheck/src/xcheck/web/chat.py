@@ -1,12 +1,20 @@
-"""질문 챗봇: 실시간(2026) 공시·기사 데이터를 도구로 조회해 답한다 (Messages API + SDK tool runner).
+"""질문 챗봇: 이미 있는 데이터만 도구로 조회해 설명한다 (Messages API + SDK tool runner, Sonnet 5.5).
 
-로컬 SQLite 를 읽는 도구라 루프는 이 서버에서 돈다. 답에는 근거 접수번호를 붙이게 한다.
+조회 대상(읽기만, 분석을 시작하는 도구는 없다)
+- 기업 분석 결과: 기업마다 마지막으로 끝난 분석(live/analyses/<종목코드>.json, xcheck.web.analyze.save_analysis).
+  공시 카드와 기사별 판정 — 엔진 판정(판정 캐시에서 나온 것 포함)과 이전 판정(Opus)이 함께 들어 있다.
+  판정 캐시는 기사 URL 단위 키라 기업의 카드 묶음을 찾을 수 없어서 이 저장본을 읽는다.
+- 이전 판정(Opus) 데이터: 예전 자동 갱신이 만든 기사 라벨과 2026 공시(LiveData).
+분석된 적 없는 기업이면 도구가 "검색창에서 먼저 분석하세요" 안내를 돌려주고, 답도 그렇게 안내한다.
+비용 장부(하루 상한)는 호출하는 쪽(xcheck.web.app)이 본다. 로컬 파일을 읽는 도구라 루프는 이 서버에서 돈다.
 """
 from __future__ import annotations
 
 import json
 import os
 import time
+from pathlib import Path
+from typing import Callable
 
 import anthropic
 from anthropic import beta_tool
@@ -14,22 +22,105 @@ from anthropic import beta_tool
 from xcheck import llm as llm_log
 from xcheck.web.live_data import LiveData
 
-MODEL = os.environ.get("XCHECK_MODEL_CHAT", "claude-opus-5-5")
+MODEL = os.environ.get("XCHECK_MODEL_CHAT", "claude-sonnet-5-5")
+MAX_TOKENS = 3000  # 답 하나(표 포함)에 충분하고 비용 상한을 지키기 쉬운 크기. 예전 Opus 때는 16000
 MAX_ITERATIONS = 8
+BUDGET_NOTICE = "(이 답에 잡아 둔 비용에 닿아 여기서 멈췄습니다. 질문을 좁혀 다시 물어보세요.)"
+NOT_ANALYZED = "이 기업은 아직 분석되지 않았습니다. 화면 위 검색창(기업 분석)에서 기업명이나 종목코드로 먼저 분석하세요."
 
 SYSTEM = """당신은 한국 상장사의 '단일판매·공급계약' 공시와 그 공시를 다룬 뉴스 기사를 교차검증한 데이터에 답하는 리서치 도우미입니다.
 
-데이터 범위: 2026-01-02 ~ 2026-11-12 사이 DART 공급계약 공시(체결·정정·해지)와, 그 공시 전후 NAVER 뉴스 검색으로 모은 기사(제목+요약)입니다. 기사마다 주장(계약금액·상대방·기간 등)을 공시와 대조한 판정(일치 / 정정 후 일치 / 불일치 / 판단불가)이 붙어 있습니다.
+데이터는 두 가지이고, 둘 다 이미 계산된 결과입니다. 당신은 새 분석이나 판정을 시작할 수 없습니다.
+1. 기업 분석 결과(get_company_analysis, list_analyzed_companies): 사용자가 화면의 검색창으로 분석한 기업의 최근 90일 공급계약 공시 카드와, 카드마다 관련 기사의 판정입니다. 판정 출처는 "엔진"(튜닝한 판정 엔진)과 "이전 판정(Opus)"이 있습니다.
+2. 이전 판정 데이터(list_companies, search_disclosures, search_news, get_article, live_stats): 2026년 DART 공급계약 공시(체결·정정·해지)와 예전에 Opus로 판정한 기사(제목+요약)입니다.
+기사마다 주장(계약금액·상대방·기간 등)을 공시와 대조한 판정(일치 / 정정 후 일치 / 불일치 / 판단불가)이 붙어 있습니다.
 
 규칙
+- 특정 기업을 물으면 먼저 get_company_analysis 로 분석 결과를 찾습니다. 분석된 적 없는 기업이면 "검색창에서 먼저 분석하세요"라고 안내합니다(이전 판정 데이터에 그 기업이 있으면 그것도 함께 알려 줄 수 있습니다).
+- 판정을 말할 때는 출처(엔진 / 이전 판정(Opus))와 분석 기준일을 밝힙니다.
 - 사실은 반드시 도구로 조회한 데이터에서만 말합니다. 데이터에 없으면 없다고 말합니다. 주가 전망이나 투자 조언은 하지 않습니다.
 - 공시를 근거로 말할 때는 접수번호를 [20260102800222] 형식으로 붙입니다.
 - 금액은 억·조 단위로 읽기 쉽게 씁니다(예: 7,211억 원).
 - 한국어로, 짧고 구조적으로 답합니다. 표가 도움이 되면 마크다운 표를 씁니다."""
 
 
-def make_tools(data: LiveData) -> list:
-    """데이터를 닫아 넣은 도구 함수들. 반환값은 JSON 문자열."""
+def _verdict_brief(v: dict) -> dict:
+    c = v.get("claim") or {}
+    out = {"field": c.get("field"), "span": c.get("span"), "value": c.get("value"), "label": v.get("label"),
+           "reason": v.get("reason"), "evidence": [e.get("rcept_no") for e in v.get("evidence") or []]}
+    if v.get("corrected_after"):
+        out["corrected_after"] = True
+        out["later_corrections"] = v.get("later_corrections") or []
+    return out
+
+
+def analysis_brief(a: dict) -> dict:
+    """저장된 Analysis JSON → 모델에게 줄 요약(카드·기사·출처별 주장 판정). 화면용 칸(링크·진행 상태 등)은 뺀다."""
+    keep = ("rcept_no", "rcept_dt", "status", "contract_name", "counterparty", "amount_krw", "sales_ratio",
+            "start_date", "end_date")
+    cards = []
+    for c in a.get("filings") or []:
+        cards.append({**{k: c.get(k) for k in keep},
+                      "filings": [{"rcept_no": f["rcept_no"], "rcept_dt": f.get("rcept_dt"), "status": f.get("status")}
+                                  for f in c.get("filings") or []],
+                      "articles": [{"title": art.get("title"), "published_at": art.get("published_at"),
+                                    "url": art.get("url"),
+                                    "judgments": [{"source_label": j.get("source_label"), "status": j.get("status"),
+                                                   "as_of": j.get("as_of"),
+                                                   "verdicts": [_verdict_brief(v) for v in j.get("verdicts") or []]}
+                                                  for j in art.get("judgments") or []]}
+                                   for art in c.get("articles") or []]})
+    return {"analyzed": True, "company": a.get("company"), "as_of": a.get("as_of"), "since": a.get("since"),
+            "saved_at": a.get("saved_at"), "no_contract_filings": a.get("no_contract_filings", not cards),
+            "recent_filings": a.get("recent_filings") or [], "articles": a.get("articles") or {},
+            "skipped_articles": a.get("skipped_articles", 0), "notice": a.get("notice"),
+            "skipped": a.get("skipped") or [], "cards": cards}
+
+
+def find_analysis(data_dir: Path, query: str) -> dict:
+    """질의(기업명·종목코드·별칭) → 저장된 분석 요약, 또는 {analyzed: False, message: 검색창 안내, company?, candidates?}.
+    이름 풀이는 기업 찾기(상장사 목록 + 별칭 표, LLM 없음)를 먼저 쓰고, 목록이 없으면 저장된 분석의 이름만 본다."""
+    from xcheck.web import analyze
+    from xcheck.web.company_search import Candidates, Found, normalize
+    from xcheck.web.runtime import Paths
+
+    paths = Paths(Path(data_dir))
+    q = (query or "").strip()
+    stocks: list[str] = []
+    company = None
+    try:
+        found = analyze.load_finder(paths).find(q)
+    except Exception:
+        found = None
+    if isinstance(found, Found):
+        company = found.company.to_json()
+        stocks = [found.company.stock_code]
+    elif isinstance(found, Candidates):
+        stocks = [e.stock_code for e in found.candidates]
+    saved = analyze.list_analyses(paths)
+    key = normalize(q)
+    if not stocks and q:
+        stocks = [a["company"]["stock_code"] for a in saved
+                  if q.zfill(6) == a["company"]["stock_code"]
+                  or (key and key in normalize(a["company"].get("corp_name") or ""))]
+    by_stock = {a["company"]["stock_code"]: a for a in saved}
+    hits = [by_stock[s] for s in dict.fromkeys(stocks) if s in by_stock]
+    if len(hits) == 1:
+        return analysis_brief(hits[0])
+    if len(hits) > 1:
+        return {"analyzed": True, "ambiguous": True, "message": "분석된 기업이 여러 개 맞습니다. 하나를 골라 다시 물어보세요.",
+                "candidates": [{**h["company"], "as_of": h.get("as_of")} for h in hits]}
+    out = {"analyzed": False, "message": NOT_ANALYZED}
+    if company:
+        out["company"] = company
+    elif isinstance(found, Candidates):
+        out["candidates"] = [e.to_json() for e in found.candidates]
+    return out
+
+
+def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
+    """데이터를 닫아 넣은 조회 전용 도구 함수들. 반환값은 JSON 문자열.
+    data_dir 가 있으면 기업 분석 결과 조회 도구(list_analyzed_companies, get_company_analysis)를 더한다."""
 
     def dump(x) -> str:
         return json.dumps(x, ensure_ascii=False, default=str)
@@ -87,35 +178,79 @@ def make_tools(data: LiveData) -> list:
         """데이터 전체 요약: 기사·사건·기업 수, 판정 분포, 공시 수, 월별 공시 수, 계약금액 상위 기업."""
         return dump({"news": data.news_stats(), "disclosures": data.disclosure_stats()})
 
-    return [list_companies, search_disclosures, search_news, get_article, live_stats]
+    tools = [list_companies, search_disclosures, search_news, get_article, live_stats]
+    if data_dir is None:
+        return tools
+
+    @beta_tool
+    def list_analyzed_companies() -> str:
+        """검색창으로 분석된 기업 목록: 기업, 분석 기준일, 공급계약 공시 카드 수, 판정한 기사 수."""
+        from xcheck.web import analyze
+        from xcheck.web.runtime import Paths
+
+        rows = [{**a["company"], "as_of": a.get("as_of"), "saved_at": a.get("saved_at"),
+                 "cards": len(a.get("filings") or []),
+                 "articles": sum(len(c.get("articles") or []) for c in a.get("filings") or [])}
+                for a in analyze.list_analyses(Paths(Path(data_dir)))]
+        return dump({"total": len(rows), "companies": rows})
+
+    @beta_tool
+    def get_company_analysis(company: str) -> str:
+        """기업 하나의 마지막 분석 결과: 최근 90일 공급계약 공시 카드와 기사별 주장 판정(출처: 엔진 / 이전 판정(Opus)).
+        분석된 적 없는 기업이면 analyzed=false 와 검색창 안내 문구를 돌려줍니다.
+
+        Args:
+            company: 기업명, 종목코드(예: 010140) 또는 약칭.
+        """
+        return dump(find_analysis(Path(data_dir), company))
+
+    return tools + [list_analyzed_companies, get_company_analysis]
 
 
-def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic | None = None) -> dict:
-    """대화 기록(messages: role/content 텍스트)을 받아 마지막 질문에 답한다."""
+def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic | None = None,
+           data_dir: Path | None = None, on_cost: Callable[[float, str], None] | None = None,
+           budget_usd: float | None = None) -> dict:
+    """대화 기록(messages: role/content 텍스트)을 받아 마지막 질문에 답한다. data_dir: 분석 결과가 있는 데이터 폴더.
+    on_cost(비용, 모델): 도구 루프의 응답마다 그 응답의 비용과 실제로 답한 모델(fallback 이면 다른 모델) — 루프가
+    중간에 실패해도 그때까지 쓴 비용이 장부에 남는다.
+    budget_usd: 쓴 비용이 이만큼에 닿으면 도구 루프를 멈추고 그때까지의 답에 BUDGET_NOTICE 를 붙인다(stopped="budget").
+    응답 하나의 비용은 미리 알 수 없어서, 닿은 그 응답만큼은 넘을 수 있다."""
     client = client or anthropic.Anthropic()
     t0 = time.monotonic()
     runner = client.beta.messages.tool_runner(
-        model=MODEL, max_tokens=16000, system=SYSTEM, tools=make_tools(data),
+        model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM, tools=make_tools(data, data_dir),
         messages=[{"role": m["role"], "content": m["content"]} for m in messages],
         output_config={"effort": "low"}, max_iterations=MAX_ITERATIONS,
         betas=[llm_log.FALLBACK_BETA], fallbacks="default",
     )
     calls, usage = [], {k: 0 for k in llm_log.USAGE_KEYS}
-    final = None
+    final, cost, stopped = None, 0.0, None
     for msg in runner:
         final = msg
-        for k, v in llm_log.usage_of(msg).items():
+        msg_usage = llm_log.usage_of(msg)
+        for k, v in msg_usage.items():
             usage[k] += v
+        msg_cost = llm_log.cost_usd(msg.model, msg_usage)
+        cost += msg_cost
+        if on_cost is not None:
+            on_cost(msg_cost, msg.model)
         calls += [b.name for b in msg.content if b.type == "tool_use"]
+        if budget_usd is not None and cost + 1e-9 >= budget_usd and msg.stop_reason == "tool_use":
+            stopped = "budget"  # 다음 응답을 부르지 않는다
+            break
     if final is None:
         return {"text": "응답이 없습니다.", "tools": [], "usage": usage}
     if final.stop_reason == "refusal":
         text = "이 질문에는 답할 수 없습니다."
     else:
-        text = "\n".join(b.text for b in final.content if b.type == "text").strip() or "(답 없음)"
-    cost = llm_log.cost_usd(final.model, usage)
+        text = "\n".join(b.text for b in final.content if b.type == "text").strip()
+        text = f"{text}\n\n{BUDGET_NOTICE}".strip() if stopped else (text or "(답 없음)")
+    cost = round(cost, 6)
     _log(usage, final.model, cost, round(time.monotonic() - t0, 2), calls)
-    return {"text": text, "tools": calls, "usage": usage, "cost_usd": cost, "model": final.model}
+    out = {"text": text, "tools": calls, "usage": usage, "cost_usd": cost, "model": final.model}
+    if stopped:
+        out["stopped"] = stopped
+    return out
 
 
 def _log(usage: dict, model: str, cost: float, latency: float, tools: list[str]) -> None:

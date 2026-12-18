@@ -42,13 +42,14 @@ class DartClient:
         return r
 
     def list_filings(self, corp_code: str, bgn_de: str, end_de: str,
-                     pblntf_ty: str = "I") -> list[dict]:
-        """기업 하나의 공시 목록(모든 쪽). pblntf_ty I = 거래소공시."""
+                     pblntf_ty: str | None = "I") -> list[dict]:
+        """기업 하나의 공시 목록(모든 쪽). pblntf_ty I = 거래소공시, None = 모든 종류."""
         out: list[dict] = []
         page = 1
+        kind = {"pblntf_ty": pblntf_ty} if pblntf_ty else {}
         while True:
             d = self._get("list.json", corp_code=corp_code, bgn_de=bgn_de, end_de=end_de,
-                          pblntf_ty=pblntf_ty, page_no=page,
+                          **kind, page_no=page,
                           page_count=self._page_count).json()
             status = d.get("status")
             if status == NO_DATA:
@@ -71,3 +72,14 @@ class DartClient:
         with zipfile.ZipFile(io.BytesIO(content)) as z:
             names = sorted(z.namelist(), key=lambda n: (n != f"{rcept_no}.xml", n))
             return z.read(names[0])
+
+    def corp_code_xml(self) -> bytes:
+        """기업 고유번호 목록(corpCode.xml: zip 안의 CORPCODE.xml) 바이트. 전 법인(비상장 포함)이 들어 있다."""
+        content = self._get("corpCode.xml").content
+        if not content.startswith(b"PK"):
+            text = content.decode("utf-8", errors="replace")
+            st = re.search(r"<status>(\w+)</status>", text)
+            msg = re.search(r"<message>(.*?)</message>", text, re.S)
+            raise DartApiError(st.group(1) if st else "?", msg.group(1) if msg else text[:200])
+        with zipfile.ZipFile(io.BytesIO(content)) as z:
+            return z.read(z.namelist()[0])

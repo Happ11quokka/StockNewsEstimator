@@ -1,30 +1,23 @@
-"""웹 자동 갱신(xcheck.web.refresh): 새 공시 합치기 → 기사 찾기 → 판정 → 화면 데이터에 덧붙임.
-네트워크 없이: OpenDART 단계는 미리 만든 수집본을 합치는 대역, NAVER 는 가짜 응답, judge 는 가짜 LLM."""
+"""웹 자동 갱신(xcheck.web.refresh): 새 공급계약 공시 합치기 + 상장사 목록 하루 1회. NAVER·LLM 은 부르지 않는다.
+네트워크 없이: OpenDART 단계는 미리 만든 수집본을 합치는 대역, 상장사 목록은 작은 XML."""
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from datetime import date, datetime
 
 import pytest
 from fastapi.testclient import TestClient
 
-from test_live import LS_ELECTRIC, FakeNaver, add_contract, naver_item, sources  # noqa: F401 (픽스처)
+from test_live import LS_ELECTRIC, add_contract, sources  # noqa: F401 (픽스처)
+from xcheck.dart_api.sync import merge_new_filings
 from xcheck.web import refresh as rf
+from xcheck.web.runtime import Clients, Paths
 from xcheck.web.live_data import LiveData
 
 OCT = "20261013800005"
 DEC = "20261215800006"
 OCT_URL = "http://news/oct-meta"
-DEC_URL = "http://news/dec-google"
-
-
-@pytest.fixture(autouse=True)
-def _no_delay(monkeypatch, request):
-    monkeypatch.setattr(rf, "NAVER_DELAY", 0)
-    if "catches_up" not in request.node.name:  # 픽스처 10월 사건이 12-18 기준 45일 밖이라 넓혀 둔다
-        monkeypatch.setattr(rf, "MAX_BACK_DAYS", 90)
 
 
 @pytest.fixture
@@ -51,102 +44,185 @@ def state(sources):
 
 
 def test_merge_adds_only_filings_the_db_does_not_have(state):
-    dart = rf.Paths(state["data"]).dart_db
+    dart = Paths(state["data"]).dart_db
     assert rf.last_filing_date(dart) == "20261013"
-    assert rf.merge_new_filings(dart, state["fetched"]) == [DEC]
-    assert rf.merge_new_filings(dart, state["fetched"]) == []
+    assert merge_new_filings(dart, state["fetched"]) == [DEC]
+    assert merge_new_filings(dart, state["fetched"]) == []
     with sqlite3.connect(dart) as con:
         row = con.execute("select counterparty, amount_krw from contract_events where rcept_no=?", (DEC,)).fetchone()
     assert row == ("Google LLC", 80_000_000_000.0)
 
 
-ROUTES = {"LS일렉트릭 수주": [
-    naver_item("LS일렉트릭, Meta 배전반 1200억 수주", "LS일렉트릭이 1200억원 배전반 계약을 맺었다.",
-               "Tue, 13 Oct 2026 10:00:00 +0900", OCT_URL),
-    naver_item("LS일렉트릭, 구글에 800억 변압기 공급 계약", "LS일렉트릭이 800억원 규모 초고압 변압기 공급 계약을 체결했다.",
-               "Tue, 15 Dec 2026 11:00:00 +0900", DEC_URL),
-]}
+def test_concurrent_merges_of_the_same_filings_insert_each_once(state):
+    """자동 갱신과 기업 분석이 같은 공시를 동시에 합쳐도(다른 연결) IntegrityError 없이 한 번씩만 들어간다."""
+    import threading
+
+    dart = Paths(state["data"]).dart_db
+    start, results, errors = threading.Barrier(8), [], []
+
+    def merge():
+        start.wait()
+        try:
+            results.append(merge_new_filings(dart, state["fetched"]))
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=merge) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert sorted(r for res in results for r in res) == [DEC]  # 한 쪽만 새로 넣었다고 보고
+    with sqlite3.connect(dart) as con, sqlite3.connect(state["fetched"]) as src:
+        for table in ("documents", "exchange_fields"):
+            q = f"select count(*) from {table} where rcept_no=?"
+            assert con.execute(q, (DEC,)).fetchone() == src.execute(q, (DEC,)).fetchone()
 
 
-class FakeJudge:
-    """judge 프롬프트의 기사마다 계약금액 주장 하나를 '일치'로 돌려준다."""
-
-    def __init__(self):
-        self.calls = []
-
-    def json(self, *, purpose, user, **kw):
-        self.calls.append(user)
-        ids = re.findall(r"article_id: (\S+)", user)
-        return {"articles": [{"article_id": i, "claims": [{
-            "field": "계약금액", "span": "800억원", "value": "800억원", "kind": "사실", "label": "일치",
-            "evidence": [{"rcept_no": DEC, "field": "계약금액(원)", "value": "80,000,000,000"}],
-            "reason": "공시와 같음"}]} for i in ids]}
+CORP_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<result>
+<list><corp_code>00126478</corp_code><corp_name>삼성중공업</corp_name><corp_eng_name></corp_eng_name><stock_code>010140</stock_code><modify_date>20260101</modify_date></list>
+{extra}
+</result>"""
+NEW_LISTING = ("<list><corp_code>01999999</corp_code><corp_name>새상장전자</corp_name><corp_eng_name></corp_eng_name>"
+               "<stock_code>499990</stock_code><modify_date>20261218</modify_date></list>")
 
 
-def test_refresh_appends_new_articles_with_verdicts_and_skips_already_labelled_ones(state, monkeypatch):
-    def fake_update(paths, today, client):
-        return {"new_filings": rf.merge_new_filings(paths.dart_db, state["fetched"])}
+class FakeDartClient:
+    """상장사 목록만 주는 OpenDART 대역. 공시 단계(update_dart)는 테스트마다 따로 바꾼다."""
 
-    monkeypatch.setattr(rf, "update_dart", fake_update)
-    naver, judge = FakeNaver(ROUTES), FakeJudge()
-    clients = rf.Clients(dart=lambda: object(), naver=lambda: naver.client(), llm=lambda: judge)
+    def __init__(self, extra: str = ""):
+        self.extra, self.calls, self.corp_list_calls = extra, 0, 0
+
+    def corp_code_xml(self) -> bytes:
+        self.corp_list_calls += 1
+        return CORP_XML.format(extra=self.extra).encode()
+
+
+def must_not_be_called():
+    raise AssertionError("자동 갱신은 NAVER 나 LLM 클라이언트를 만들면 안 된다")
+
+
+def merge_fetched(state):
+    return lambda p, t, c: {"new_filings": merge_new_filings(p.dart_db, state["fetched"])}
+
+
+def test_refresh_merges_new_filings_and_never_touches_naver_or_the_llm(state, monkeypatch):
+    monkeypatch.setattr(rf, "update_dart", merge_fetched(state))
+    clients = Clients(dart=lambda: FakeDartClient(), naver=must_not_be_called, llm=must_not_be_called)
 
     res = rf.refresh_once(state["data"], clients=clients, today=date(2026, 12, 18))
-    assert res["dart"]["new_filings"] == [DEC]
-    assert res["events"]["since"] == "2026-10-10" and res["events"]["targets"] == 2
-    assert res["news"]["new_articles"] == 1  # 10월 기사는 이미 판정됨
-    assert res["judge"]["calls"] == 1 and res["judge"]["labeled_articles"] == 1 and not res["judge"]["failed"]
-    assert any(r.url.params["sort"] == "date" for r in naver.requests)  # 최신순 질의도 보낸다
 
-    paths = rf.Paths(state["data"])
+    assert res["dart"]["new_filings"] == [DEC] and not res.get("error") and res["skipped"] == []
+    assert not {"news", "judge", "events"} & set(res)
+    paths = Paths(state["data"])
+    assert paths.labels.read_text(encoding="utf-8").count("\n") == 1  # 라벨 파일은 그대로
     live = LiveData(dart_db=paths.dart_db, news_db=paths.news_db, labels_path=paths.labels).load()
-    new = next(a for a in live.articles if a["url"] == DEC_URL)
-    assert new["event_id"] == f"EV{DEC}" and new["label"] == "일치" and new["published_at"].startswith("2026-12-15")
-    assert new["company"] == "엘에스일렉트릭" and new["claims"][0]["evidence"][0]["rcept_no"] == DEC
-    assert len(live.articles) == 2
-
-    again = rf.refresh_once(state["data"], clients=rf.Clients(dart=lambda: None, naver=lambda: FakeNaver(ROUTES).client(),
-                                                               llm=lambda: judge), today=date(2026, 12, 18))
-    assert again["news"]["new_articles"] == 0 and "judge" not in again and len(judge.calls) == 1
-    assert "DART: DART_API_KEY 없음" in again["skipped"]
+    assert len(live.articles) == 1
 
 
-def test_a_failing_news_step_is_recorded_without_losing_the_dart_result(state, monkeypatch):
-    from xcheck.news_api import NaverHubError
+def test_a_failing_dart_step_is_recorded_and_does_not_move_last_success(state, monkeypatch):
+    def broken(p, t, c):
+        raise RuntimeError("OpenDART 020")
 
-    class Broken:
-        def search_raw(self, *a, **k):
-            raise NaverHubError(401, "200", "Authentication Failed")
-
-    monkeypatch.setattr(rf, "update_dart", lambda p, t, c: {"new_filings": rf.merge_new_filings(p.dart_db, state["fetched"])})
-    res = rf.refresh_once(state["data"], clients=rf.Clients(lambda: object(), lambda: Broken(), lambda: FakeJudge()),
-                          today=date(2026, 12, 18))
-    assert res["dart"]["new_filings"] == [DEC] and "news" not in res and "judge" not in res
-    assert res["error"].startswith("기사: NaverHubError") and "Authentication Failed" in res["error"]
-    st = rf.write_state(rf.Paths(state["data"]).state, res)
+    monkeypatch.setattr(rf, "update_dart", broken)
+    res = rf.refresh_once(state["data"], clients=Clients(lambda: FakeDartClient(), must_not_be_called,
+                                                            must_not_be_called), today=date(2026, 12, 18))
+    assert "dart" not in res and res["error"].startswith("DART: RuntimeError") and "020" in res["error"]
+    assert res["corp_list"]["listed"] == 1  # 상장사 목록 단계는 따로 돈다
+    st = rf.write_state(Paths(state["data"]).state, res)
     assert "last_success_at" not in st
 
 
-def test_refresh_searches_contract_specific_queries_and_newest_first_pages_only(state):
-    events = rf.target_events(rf.Paths(state["data"]).dart_db, "20261010")
-    reqs = rf.refresh_requests(events)
-    generic = [r for r in reqs if r.query.endswith(("수주", "공급계약"))]
-    assert generic and all(r.sort == "date" and r.start in (1, 101) for r in generic)
-    assert any(r.sort == "sim" and "Meta" in r.query for r in reqs)
-
-
 def test_missing_keys_skip_steps_without_failing(state):
-    res = rf.refresh_once(state["data"], clients=rf.Clients(lambda: None, lambda: None, lambda: None),
+    res = rf.refresh_once(state["data"], clients=Clients(lambda: None, must_not_be_called, must_not_be_called),
                           today=date(2026, 12, 18))
-    assert res["skipped"] == ["DART: DART_API_KEY 없음", "기사: NAVER_HUB_CLIENT_ID/SECRET 없음"]
+    assert res["skipped"] == ["DART: DART_API_KEY 없음"] and not res.get("error")
 
 
-def test_judge_call_cap_keeps_the_newest(state, monkeypatch):
-    monkeypatch.setattr(rf, "update_dart", lambda p, t, c: {"new_filings": rf.merge_new_filings(p.dart_db, state["fetched"])})
-    res = rf.refresh_once(state["data"], clients=rf.Clients(lambda: object(), lambda: FakeNaver(ROUTES).client(),
-                                                            lambda: FakeJudge()),
-                          today=date(2026, 12, 18), max_calls=0)
-    assert res["judge"]["calls"] == 0 and res["judge"]["skipped_over_cap"] == 1
+def test_refresh_repairs_an_unreadable_corp_list(state, monkeypatch):
+    monkeypatch.setattr(rf, "update_dart", lambda p, t, c: {"new_filings": []})
+    paths = Paths(state["data"])
+    paths.corp_list.write_text("{not json", encoding="utf-8")
+    dart = FakeDartClient()
+
+    res = rf.refresh_once(state["data"], clients=Clients(lambda: dart, must_not_be_called, must_not_be_called),
+                          today=date(2026, 12, 18))
+
+    assert not res.get("error") and res["corp_list"]["listed"] == 1 and dart.corp_list_calls == 1
+
+
+def test_corp_list_is_downloaded_once_a_day_and_new_listings_are_found_next_search(state, monkeypatch):
+    from xcheck.web.analyze import find_company
+    from xcheck.web.company_search import Found
+
+    monkeypatch.setattr(rf, "update_dart", lambda p, t, c: {"new_filings": []})
+    dart = FakeDartClient()
+    clients = Clients(lambda: dart, must_not_be_called, must_not_be_called)
+    data = state["data"]
+
+    first = rf.refresh_once(data, clients=clients, today=date(2026, 12, 17))
+    assert first["corp_list"]["listed"] == 1 and dart.corp_list_calls == 1
+    assert not isinstance(find_company("새상장전자", data_dir=data), Found)
+
+    dart.extra = NEW_LISTING  # 그날 저녁 새로 상장
+    again = rf.refresh_once(data, clients=clients, today=date(2026, 12, 17))
+    assert dart.corp_list_calls == 1 and again["corp_list"] == {"skipped": "오늘 이미 받음"}
+
+    nxt = rf.refresh_once(data, clients=clients, today=date(2026, 12, 18))
+    assert dart.corp_list_calls == 2 and nxt["corp_list"]["listed"] == 2
+    found = find_company("새상장전자", data_dir=data)
+    assert isinstance(found, Found) and found.company.stock_code == "499990"
+
+
+def test_dart_window_starts_from_the_last_refresh_not_from_an_on_demand_filing(state, monkeypatch):
+    """즉석 수집(기업 분석)이 한 기업의 최신 공시를 넣어도, 자동 갱신은 자기가 마지막으로 받은 날부터 받는다."""
+    import xcheck.dart_api.sync as sync
+
+    windows = []
+
+    def fake_fetch(client, db, corp, since, until, **kw):
+        windows.append((since, until))
+        return sync.SyncResult(str(corp), since, until)
+
+    monkeypatch.setattr(sync, "fetch_company_filings", fake_fetch)
+    paths = Paths(state["data"])
+    paths.work.mkdir(parents=True, exist_ok=True)
+
+    first = rf.update_dart(paths, date(2026, 11, 13), FakeDartClient())  # 기록 없음: DB 마지막 공시일(10-13) - 3일
+    assert first["window"] == ["2026-10-10", "2026-11-13"]
+    merge_new_filings(paths.dart_db, state["fetched"])  # 즉석 수집이 12-15 공시를 넣음
+    assert rf.last_filing_date(paths.dart_db) == "20261215"
+
+    windows.clear()
+    second = rf.update_dart(paths, date(2026, 12, 18), FakeDartClient())
+    assert second["window"] == ["2026-11-10", "2026-12-18"]  # 12-12 가 아니다: 그 사이 다른 기업 공시를 놓치지 않는다
+    assert windows and all(w == (date(2026, 11, 10), date(2026, 12, 18)) for w in windows)
+
+
+def test_dart_cursor_moves_only_after_every_company_was_fetched(state, monkeypatch):
+    import xcheck.dart_api.sync as sync
+
+    paths = Paths(state["data"])
+    paths.work.mkdir(parents=True, exist_ok=True)
+    rf.write_state(paths.state, {"finished_at": "x", "dart": {"window": ["2026-11-01", "2026-11-20"]}})
+    assert rf.dart_fetched_through(paths) == date(2026, 11, 20)  # 기록 키가 없던 배포: 마지막 성공 실행의 창 끝
+
+    def boom(*a, **k):
+        raise RuntimeError("중간 실패")
+
+    monkeypatch.setattr(sync, "fetch_company_filings", boom)
+    with pytest.raises(RuntimeError):
+        rf.update_dart(paths, date(2026, 12, 18), FakeDartClient())
+    assert rf.dart_fetched_through(paths) == date(2026, 11, 20)
+
+    monkeypatch.setattr(sync, "fetch_company_filings",
+                        lambda c, db, corp, since, until, **k: sync.SyncResult(str(corp), since, until))
+    assert rf.update_dart(paths, date(2026, 12, 18), FakeDartClient())["window"][0] == "2026-11-17"
+    assert rf.dart_fetched_through(paths) == date(2026, 12, 18)
+    st = rf.write_state(paths.state, {"finished_at": "y"})  # 실행 기록을 써도 수집 기록은 남는다
+    assert st["dart_fetched_through"] == "2026-12-18"
 
 
 def test_seed_copies_only_missing_files(tmp_path):
@@ -158,18 +234,6 @@ def test_seed_copies_only_missing_files(tmp_path):
     (vol / "b.txt").write_text("volume")
     assert rf.seed_state(seed, vol) == ["live/a.sqlite"]
     assert (vol / "b.txt").read_text() == "volume" and (vol / "live" / "a.sqlite").read_text() == "seed"
-
-
-def test_news_search_catches_up_from_the_last_labelled_article_not_the_last_filing(tmp_path):
-    labels = tmp_path / "l.jsonl"
-    today = date(2026, 12, 18)
-    assert rf.news_since(labels, today) == date(2026, 12, 8)  # 라벨 없음: 최근 10일
-    labels.write_text(json.dumps({"url": "u", "as_of": "2026-11-09"}) + "\n", encoding="utf-8")
-    assert rf.news_since(labels, today) == date(2026, 11, 6)  # 기사 단계가 멈췄던 기간을 따라잡는다
-    labels.write_text(json.dumps({"url": "u", "as_of": "2026-12-17"}) + "\n", encoding="utf-8")
-    assert rf.news_since(labels, today) == date(2026, 12, 8)
-    labels.write_text(json.dumps({"url": "u", "as_of": "2026-01-02"}) + "\n", encoding="utf-8")
-    assert rf.news_since(labels, today) == date(2026, 11, 3)  # 최대 45일
 
 
 def test_schedule_picks_the_next_kst_slot():
