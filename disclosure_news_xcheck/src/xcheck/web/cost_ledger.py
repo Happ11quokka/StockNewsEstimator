@@ -5,7 +5,8 @@
 - holds(id, day, at_ts, kind, cost_usd, note): 예약. LLM 을 부르기 전에 예상 비용을 잡아 두고(reserve), 부른 뒤
   실제 비용으로 정산한다(settle). 남은 금액 = 상한 - 사용액 - 살아 있는 예약. 확인과 예약을 쓰기 트랜잭션 하나로 해서
   동시에 도는 분석·챗봇(장부 객체가 달라도, 프로세스가 달라도)이 같은 남은 금액을 둘 다 쓰지 못한다.
-  정산되지 못한 예약(프로세스가 죽음)은 HOLD_TTL 뒤 무시한다.
+  정산되지 못한 예약(프로세스가 죽음)은 HOLD_TTL 뒤 무시하고, 다음 예약 때 지운다.
+  draw(예약, 비용) 는 쓴 비용을 적으면서 그만큼 예약을 줄인다(도는 동안 사용액과 예약을 겹쳐 세지 않는다).
 - 시계(clock)를 주입한다. 테스트는 고정 시계로 날짜 바뀜을 확인한다.
 
 쓰는 쪽
@@ -13,7 +14,8 @@
   허락 조건: 오늘 남은 금액(예약 포함) ≥ 예상이라 예상만큼 예약했고, 이번 질문 사용액 + 예상 ≤ 질문당 상한.
   charge 는 그 예약을 실제 비용으로 정산한다.
 - 챗봇(티켓 08): 부르기 전에 답 하나 예상 비용(xcheck.web.app.CHAT_ESTIMATE_USD)을 예약하고(못 하면 거절),
-  응답마다 ledger.record(cost, kind="chat"), 끝나면(실패해도) 예약을 푼다.
+  응답마다 ledger.draw(예약, cost, kind="chat"), 쓴 비용이 예약에 닿으면 도구 루프를 멈추고, 끝나면(실패해도)
+  남은 예약을 푼다.
 - 상태 응답: ledger.status() → {date, spent_usd, remaining_usd, daily_cap_usd, question_cap_usd}.
 
 기사 1건 예상 비용: LLM 호출 로그(xcheck.llm, jsonl)의 최근 엔진 호출(캐시 재생 제외) 비용 합 ÷ 주장 추출 호출 수
@@ -93,8 +95,6 @@ class CostLedger:
 
     def record(self, cost_usd: float, *, kind: str = "analysis", note: str = "") -> None:
         """실제로 쓴 비용을 오늘(KST) 장부에 더한다. 0 이하는 적지 않는다."""
-        if not cost_usd or cost_usd <= 0:
-            return
         with self._lock, closing(self._con()) as con:
             self._insert_spend(con, cost_usd, kind, note)
             con.commit()
@@ -109,14 +109,18 @@ class CostLedger:
                            (self.today().isoformat(), (self.clock() - HOLD_TTL).timestamp())).fetchone()
         return float(h)
 
+    def _remaining(self, con: sqlite3.Connection, spent: float | None = None) -> float:
+        """오늘 남은 금액 = 상한 - 사용액 - 살아 있는 예약(0 미만이면 0). remaining·status·reserve 가 같이 쓴다."""
+        spent = self._spent(con) if spent is None else spent
+        return max(0.0, self.daily_cap_usd - spent - self._held(con))
+
     def spent_today(self) -> float:
         with closing(self._con()) as con:
             return self._spent(con)
 
     def remaining(self) -> float:
-        """오늘 남은 금액 = 상한 - 사용액 - 살아 있는 예약(0 미만이면 0)."""
         with closing(self._con()) as con:
-            return max(0.0, self.daily_cap_usd - self._spent(con) - self._held(con))
+            return self._remaining(con)
 
     def reserve(self, amount_usd: float, *, kind: str, note: str = "") -> int | None:
         """오늘 남은 금액이 amount_usd 이상이면 그만큼 예약하고 예약 번호를, 아니면 None. 확인과 예약은 한 트랜잭션."""
@@ -124,8 +128,11 @@ class CostLedger:
             con.isolation_level = None
             con.execute("begin immediate")
             try:
-                if self.daily_cap_usd - self._spent(con) - self._held(con) + EPS < amount_usd:
-                    con.execute("rollback")
+                # 지난 예약(TTL 이 지났거나 다른 날)은 지운다. 남은 금액 계산에서는 이미 빠져 있다
+                con.execute("delete from holds where day<>? or at_ts<?",
+                            (self.today().isoformat(), (self.clock() - HOLD_TTL).timestamp()))
+                if self._remaining(con) + EPS < amount_usd:
+                    con.execute("commit")
                     return None
                 cur = con.execute("insert into holds (day, at_ts, kind, cost_usd, note) values (?,?,?,?,?)",
                                   (self.today().isoformat(), self.clock().timestamp(), kind, float(amount_usd), note))
@@ -143,16 +150,28 @@ class CostLedger:
             self._insert_spend(con, cost_usd, kind, note)
             con.commit()
 
+    def draw(self, hold: int | None, cost_usd: float, *, kind: str, note: str = "") -> None:
+        """쓴 비용을 적고 그만큼 예약을 줄인다(0 아래로는 안 감). 한 트랜잭션. 예약은 그대로 남아 release 로 푼다."""
+        with self._lock, closing(self._con()) as con:
+            if hold is not None and cost_usd and cost_usd > 0:
+                con.execute("update holds set cost_usd=max(0, cost_usd - ?) where id=?", (float(cost_usd), hold))
+            self._insert_spend(con, cost_usd, kind, note)
+            con.commit()
+
     def release(self, hold: int | None) -> None:
-        """쓰지 않은 예약을 푼다."""
-        if hold is not None:
-            self.settle(hold, 0.0, kind="release")
+        """쓰지 않은 예약을 푼다(지운다)."""
+        if hold is None:
+            return
+        with self._lock, closing(self._con()) as con:
+            con.execute("delete from holds where id=?", (hold,))
+            con.commit()
 
     def status(self) -> dict:
         with closing(self._con()) as con:
-            spent, held = self._spent(con), self._held(con)
+            spent = self._spent(con)
+            remaining = self._remaining(con, spent)
         return {"date": self.today().isoformat(), "spent_usd": round(spent, 6),
-                "remaining_usd": round(max(0.0, self.daily_cap_usd - spent - held), 6),
+                "remaining_usd": round(remaining, 6),
                 "daily_cap_usd": self.daily_cap_usd, "question_cap_usd": self.question_cap_usd}
 
 

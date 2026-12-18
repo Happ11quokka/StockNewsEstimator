@@ -173,6 +173,51 @@ def test_a_forgotten_reservation_expires(world, clock):
     assert led.remaining() == pytest.approx(1.0)
 
 
+def _rows(world, table):
+    import sqlite3
+    with sqlite3.connect(ledger_path(world["paths"].data_dir)) as con:
+        return con.execute(f"select * from {table}").fetchall()
+
+
+def test_release_deletes_the_hold_and_writes_no_spend_row(world, clock):
+    led = ledger(world, clock, daily_cap_usd=1.0)
+    hold = led.reserve(0.4, kind="chat")
+    led.release(hold)
+
+    assert _rows(world, "holds") == [] and _rows(world, "spend") == []
+    assert led.remaining() == pytest.approx(1.0)
+
+
+def test_expired_holds_are_pruned_when_reserving(world, clock):
+    led = ledger(world, clock, daily_cap_usd=1.0)
+    led.reserve(0.3, kind="analysis")
+    clock.now += timedelta(hours=2)
+    led.reserve(0.1, kind="analysis")
+
+    assert [r[4] for r in _rows(world, "holds")] == [pytest.approx(0.1)]
+
+
+def test_remaining_status_and_reserve_agree(world, clock):
+    led = ledger(world, clock, daily_cap_usd=1.0)
+    led.record(0.25, kind="chat")
+    led.reserve(0.5, kind="chat")
+
+    assert led.remaining() == pytest.approx(0.25) == led.status()["remaining_usd"]
+    assert led.reserve(0.26, kind="chat") is None and led.reserve(0.25, kind="chat") is not None
+
+
+def test_drawing_on_a_hold_counts_the_spend_once(world, clock):
+    led = ledger(world, clock, daily_cap_usd=1.0)
+    hold = led.reserve(0.3, kind="chat")
+
+    led.draw(hold, 0.1, kind="chat", note="m")
+    assert led.spent_today() == pytest.approx(0.1) and led.remaining() == pytest.approx(0.7)  # 0.1 쓰고 0.2 남은 예약
+    led.draw(hold, 0.35, kind="chat", note="m")  # 예약을 넘어선 만큼은 사용액으로만
+    assert led.spent_today() == pytest.approx(0.45) and led.remaining() == pytest.approx(0.55)
+    led.release(hold)
+    assert led.remaining() == pytest.approx(0.55)
+
+
 def test_two_questions_cannot_both_spend_the_last_article_budget(world, clock):
     led = ledger(world, clock, daily_cap_usd=1.5 * COST)
     first, second = QuestionBudget(led, COST), QuestionBudget(ledger(world, clock, daily_cap_usd=1.5 * COST), COST)
