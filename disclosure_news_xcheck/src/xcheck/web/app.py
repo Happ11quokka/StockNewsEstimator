@@ -157,6 +157,7 @@ class ChatRequest(BaseModel):
 
 
 CHAT_CAP_NOTICE = "오늘 비용 상한에 닿아 챗봇이 쉬고 있습니다. 내일(KST 자정 이후) 다시 물어보세요."
+CHAT_ESTIMATE_USD = 0.10  # 답 하나 예상 비용(Sonnet 5.5, 도구 몇 번). 오늘 남은 금액이 이보다 적으면 부르지 않는다
 
 
 def chat_client():
@@ -166,25 +167,28 @@ def chat_client():
 
 @app.post("/api/chat")
 def post_chat(req: ChatRequest) -> dict:
-    """챗봇(Sonnet 5.5, 조회 전용). 하루 비용 상한에 닿았으면 LLM 을 부르지 않고 안내(refused="daily_cap")를 돌려주고,
-    부른 뒤에는 실제 비용을 하루 장부에 kind="chat" 으로 적는다."""
+    """챗봇(Sonnet 5.5, 조회 전용). 오늘 남은 금액(예약 포함)이 답 하나 예상 비용(CHAT_ESTIMATE_USD)보다 적으면
+    LLM 을 부르지 않고 안내(refused="daily_cap")를 돌려준다. 부를 때는 예상 비용을 장부에 예약하고, 응답마다 실제 비용을
+    kind="chat" 으로 적고(도구 루프가 중간에 실패해도 쓴 만큼은 남는다), 끝나면 예약을 푼다."""
     if not os.environ.get("ANTHROPIC_API_KEY"):
         raise HTTPException(503, "챗봇이 꺼져 있습니다: 서버에 ANTHROPIC_API_KEY 가 없습니다")
     if req.messages[-1].role != "user":
         raise HTTPException(400, "마지막 메시지는 질문이어야 합니다")
     ledger = cost_ledger()
-    if ledger.remaining() <= 0:
+    hold = ledger.reserve(CHAT_ESTIMATE_USD, kind="chat")
+    if hold is None:
         return {"text": CHAT_CAP_NOTICE, "tools": [], "usage": {}, "cost_usd": 0.0, "model": None,
                 "refused": "daily_cap", "cost": ledger.status()}
     try:
-        out = chat.answer(data(), [m.model_dump() for m in req.messages], client=chat_client(),
-                          data_dir=config.DATA_DIR)
-        ledger.record(out.get("cost_usd") or 0.0, kind="chat", note=out.get("model") or "")
-        return out
+        return chat.answer(data(), [m.model_dump() for m in req.messages], client=chat_client(),
+                           data_dir=config.DATA_DIR,
+                           on_cost=lambda cost: ledger.record(cost, kind="chat", note=chat.MODEL))
     except anthropic.AuthenticationError as e:
         raise HTTPException(401, "Anthropic 인증 실패: .env 의 ANTHROPIC_API_KEY 를 확인하세요") from e
     except anthropic.APIError as e:
         raise HTTPException(502, f"LLM 호출 실패: {e}") from e
+    finally:
+        ledger.release(hold)
 
 
 # ---------- 기업별 실시간 분석 ----------

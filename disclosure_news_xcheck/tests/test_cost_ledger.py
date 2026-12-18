@@ -14,7 +14,7 @@ from test_analyze_verdicts import JUDGED, ROUTES, FakeEngineLLM, NoLLM, _no_dela
 from test_live import FakeNaver
 from xcheck.web import analyze as az
 from xcheck.web import app as web_app
-from xcheck.web.cost_ledger import CostLedger, ledger_path
+from xcheck.web.cost_ledger import CostLedger, QuestionBudget, ledger_path
 from xcheck.web.runtime import KST, Clients
 
 COST = FakeEngineLLM.COST
@@ -149,6 +149,37 @@ def test_ledger_is_shared_with_chat_costs(world, clock):
         == pytest.approx(0.75)
     clock.now += timedelta(days=1)
     assert led.remaining() == 1.0
+
+
+def test_reservations_keep_concurrent_spenders_under_the_daily_cap(world, clock):
+    led = ledger(world, clock, daily_cap_usd=1.0)
+    other = ledger(world, clock, daily_cap_usd=1.0)  # 다른 요청의 장부 객체(같은 sqlite)
+
+    hold = led.reserve(0.6, kind="chat")
+    assert hold is not None and other.remaining() == pytest.approx(0.4)
+    assert other.reserve(0.6, kind="chat") is None  # 예약까지 치면 모자란다
+
+    led.settle(hold, 0.5, kind="chat")
+    assert other.spent_today() == pytest.approx(0.5) and other.remaining() == pytest.approx(0.5)
+    assert other.reserve(0.5, kind="chat") is not None
+
+
+def test_a_forgotten_reservation_expires(world, clock):
+    led = ledger(world, clock, daily_cap_usd=1.0)
+    led.reserve(0.9, kind="analysis")
+    assert led.remaining() == pytest.approx(0.1)
+    clock.now += timedelta(hours=2)  # 프로세스가 죽어 정산하지 못한 예약
+    assert led.remaining() == pytest.approx(1.0)
+
+
+def test_two_questions_cannot_both_spend_the_last_article_budget(world, clock):
+    led = ledger(world, clock, daily_cap_usd=1.5 * COST)
+    first, second = QuestionBudget(led, COST), QuestionBudget(ledger(world, clock, daily_cap_usd=1.5 * COST), COST)
+
+    assert first.allow() is True
+    assert second.allow() is False and second.daily_cap_reached  # 첫 질문이 아직 판정 중이라도 예약이 있다
+    first.charge(COST)
+    assert led.spent_today() == pytest.approx(COST) and led.remaining() == pytest.approx(0.5 * COST)
 
 
 # ---------- HTTP ----------

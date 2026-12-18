@@ -19,7 +19,7 @@
 5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
             카드의 기사마다 judgments: [{source: "engine", source_label: "엔진", status, verdicts, …}].
             ledger(비용 장부, xcheck.web.cost_ledger)가 있으면 기사마다(최신 기사부터) 질문당·하루 남은 예산이
-            기사 1건 예상 비용 이상일 때만 판정하고, 실제 비용을 장부에 적는다. 하루 상한이면 캐시만(daily_cap_reached).
+            기사 1건 예상 비용 이상일 때만 그만큼 예약하고 판정하고, 예약을 실제 비용으로 정산한다. 하루 상한이면 캐시만(daily_cap_reached).
 6. prior    예전 Opus 라벨(labels/live.run1.jsonl, 읽기만)을 URL 로 찾아 judgments 에
             {source: "opus", source_label: "이전 판정(Opus)", status: "prior"} 로 덧붙인다. 오늘 검색에 없던
             Opus 판정 기사도 그 카드에 더한다(판정·예산 대상 아님) — xcheck.web.prior_labels.
@@ -415,6 +415,9 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
                                         on_cost=on_cost)
     except Exception as e:
         raise AnalysisError("verdicts", f"{type(e).__name__}: {e}", partial=result) from e
+    finally:
+        if budget is not None:
+            budget.close()
     for card, arts in zip(cards, picked):
         card.articles = [card_article(a, judged[a.url]) for a in arts]
         card.pending = False

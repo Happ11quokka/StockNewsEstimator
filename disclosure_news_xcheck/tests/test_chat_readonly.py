@@ -178,3 +178,31 @@ def test_daily_cap_refuses_the_chat_without_calling_the_llm(http):
     body = r.json()
     assert body["refused"] == "daily_cap" and "내일" in body["text"] and body["cost_usd"] == 0
     assert http.ledger.spent_today() == pytest.approx(5.0)
+
+
+def test_chat_is_refused_when_the_rest_of_the_day_cannot_cover_one_answer(http):
+    http.ledger.record(5.0 - web_app.CHAT_ESTIMATE_USD / 2, kind="analysis")
+
+    body = ask(http).json()
+
+    assert body["refused"] == "daily_cap" and "calls" not in http.seen
+
+
+def test_chat_cost_is_recorded_even_when_the_tool_loop_fails_midway(http, monkeypatch):
+    import anthropic
+    import httpx
+
+    class Failing:
+        def __iter__(self):
+            yield _msg([SimpleNamespace(type="tool_use", name="x")], "tool_use")
+            raise anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com"))
+
+    monkeypatch.setattr(web_app, "chat_client", lambda: SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(
+        tool_runner=lambda **kw: Failing()))))
+
+    r = ask(http)
+
+    assert r.status_code == 502
+    one_message = (1000 * 2.00 + 200 * 10.00) / 1e6  # Sonnet 5.5 단가, 첫 응답 하나
+    assert http.ledger.spent_today() == pytest.approx(one_message)
+    assert http.ledger.remaining() == pytest.approx(5.0 - one_message)  # 예약은 풀렸다

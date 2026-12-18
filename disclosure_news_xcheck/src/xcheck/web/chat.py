@@ -14,6 +14,7 @@ import json
 import os
 import time
 from pathlib import Path
+from typing import Callable
 
 import anthropic
 from anthropic import beta_tool
@@ -206,8 +207,9 @@ def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
 
 
 def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic | None = None,
-           data_dir: Path | None = None) -> dict:
-    """대화 기록(messages: role/content 텍스트)을 받아 마지막 질문에 답한다. data_dir: 분석 결과가 있는 데이터 폴더."""
+           data_dir: Path | None = None, on_cost: Callable[[float], None] | None = None) -> dict:
+    """대화 기록(messages: role/content 텍스트)을 받아 마지막 질문에 답한다. data_dir: 분석 결과가 있는 데이터 폴더.
+    on_cost(비용): 도구 루프의 응답마다 그 응답의 비용 — 루프가 중간에 실패해도 그때까지 쓴 비용이 장부에 남는다."""
     client = client or anthropic.Anthropic()
     t0 = time.monotonic()
     runner = client.beta.messages.tool_runner(
@@ -217,11 +219,16 @@ def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic 
         betas=[llm_log.FALLBACK_BETA], fallbacks="default",
     )
     calls, usage = [], {k: 0 for k in llm_log.USAGE_KEYS}
-    final = None
+    final, cost = None, 0.0
     for msg in runner:
         final = msg
-        for k, v in llm_log.usage_of(msg).items():
+        msg_usage = llm_log.usage_of(msg)
+        for k, v in msg_usage.items():
             usage[k] += v
+        msg_cost = llm_log.cost_usd(msg.model, msg_usage)
+        cost += msg_cost
+        if on_cost is not None:
+            on_cost(msg_cost)
         calls += [b.name for b in msg.content if b.type == "tool_use"]
     if final is None:
         return {"text": "응답이 없습니다.", "tools": [], "usage": usage}
@@ -229,7 +236,7 @@ def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic 
         text = "이 질문에는 답할 수 없습니다."
     else:
         text = "\n".join(b.text for b in final.content if b.type == "text").strip() or "(답 없음)"
-    cost = llm_log.cost_usd(final.model, usage)
+    cost = round(cost, 6)
     _log(usage, final.model, cost, round(time.monotonic() - t0, 2), calls)
     return {"text": text, "tools": calls, "usage": usage, "cost_usd": cost, "model": final.model}
 

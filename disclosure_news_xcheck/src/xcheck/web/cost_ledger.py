@@ -2,12 +2,18 @@
 
 장부(데이터 폴더 live/cost_ledger.sqlite, 볼륨이라 재배포해도 남는다)
 - spend(day, at, kind, cost_usd, note): 기록 한 줄. day 는 KST 날짜라 KST 자정에 하루 사용액이 0 에서 시작한다.
+- holds(id, day, at_ts, kind, cost_usd, note): 예약. LLM 을 부르기 전에 예상 비용을 잡아 두고(reserve), 부른 뒤
+  실제 비용으로 정산한다(settle). 남은 금액 = 상한 - 사용액 - 살아 있는 예약. 확인과 예약을 쓰기 트랜잭션 하나로 해서
+  동시에 도는 분석·챗봇(장부 객체가 달라도, 프로세스가 달라도)이 같은 남은 금액을 둘 다 쓰지 못한다.
+  정산되지 못한 예약(프로세스가 죽음)은 HOLD_TTL 뒤 무시한다.
 - 시계(clock)를 주입한다. 테스트는 고정 시계로 날짜 바뀜을 확인한다.
 
 쓰는 쪽
 - 기업 분석: QuestionBudget(장부, 기사당 예상 비용).allow(기사) 를 판정 전에, charge(실제 비용) 를 판정 뒤에 부른다.
-  허락 조건: 이번 질문 사용액 + 예상 ≤ 질문당 상한, 그리고 오늘 남은 금액 ≥ 예상.
-- 챗봇(티켓 08): 부르기 전에 ledger.remaining() 을 보고, 부른 뒤 ledger.record(cost, kind="chat").
+  허락 조건: 오늘 남은 금액(예약 포함) ≥ 예상이라 예상만큼 예약했고, 이번 질문 사용액 + 예상 ≤ 질문당 상한.
+  charge 는 그 예약을 실제 비용으로 정산한다.
+- 챗봇(티켓 08): 부르기 전에 답 하나 예상 비용(xcheck.web.app.CHAT_ESTIMATE_USD)을 예약하고(못 하면 거절),
+  응답마다 ledger.record(cost, kind="chat"), 끝나면(실패해도) 예약을 푼다.
 - 상태 응답: ledger.status() → {date, spent_usd, remaining_usd, daily_cap_usd, question_cap_usd}.
 
 기사 1건 예상 비용: LLM 호출 로그(xcheck.llm, jsonl)의 최근 엔진 호출(캐시 재생 제외) 비용 합 ÷ 주장 추출 호출 수
@@ -20,7 +26,7 @@ import os
 import sqlite3
 import threading
 from contextlib import closing
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -32,6 +38,7 @@ DEFAULT_ARTICLE_COST_USD = 0.02  # 로그에 엔진 호출이 없을 때 기사 
 RECENT_LOG_BYTES = 512 * 1024    # 예상 비용은 로그 끝부분(최근 호출)만 본다
 ENGINE_PURPOSES = ("extract_claims", "judge_narrative")  # 엔진이 LLM 을 부르는 호출(비용 로그 purpose)
 EPS = 1e-9  # 부동소수 오차
+HOLD_TTL = timedelta(minutes=30)  # 정산되지 않은 예약이 남은 금액을 잡고 있는 최대 시간
 DAILY_CAP_NOTICE = "오늘 비용 상한에 닿아 캐시된 판정만 보여 줍니다. 새 판정은 내일 가능합니다."
 
 Clock = Callable[[], datetime]
@@ -61,6 +68,8 @@ class CostLedger:
             con.execute("create table if not exists spend(day TEXT NOT NULL, at TEXT NOT NULL, kind TEXT NOT NULL,"
                         " cost_usd REAL NOT NULL, note TEXT)")
             con.execute("create index if not exists spend_day on spend(day)")
+            con.execute("create table if not exists holds(id INTEGER PRIMARY KEY, day TEXT NOT NULL, at_ts REAL NOT NULL,"
+                        " kind TEXT NOT NULL, cost_usd REAL NOT NULL, note TEXT)")
             con.commit()
 
     @classmethod
@@ -77,30 +86,73 @@ class CostLedger:
         now = self.clock()
         return (now.astimezone(KST) if now.tzinfo else now).date()
 
+    def _insert_spend(self, con: sqlite3.Connection, cost_usd: float, kind: str, note: str) -> None:
+        if cost_usd and cost_usd > 0:
+            con.execute("insert into spend values (?,?,?,?,?)", (self.today().isoformat(),
+                        self.clock().isoformat(timespec="seconds"), kind, float(cost_usd), note))
+
     def record(self, cost_usd: float, *, kind: str = "analysis", note: str = "") -> None:
         """실제로 쓴 비용을 오늘(KST) 장부에 더한다. 0 이하는 적지 않는다."""
         if not cost_usd or cost_usd <= 0:
             return
-        now = self.clock()
         with self._lock, closing(self._con()) as con:
-            con.execute("insert into spend values (?,?,?,?,?)",
-                        (self.today().isoformat(), now.isoformat(timespec="seconds"), kind, float(cost_usd), note))
+            self._insert_spend(con, cost_usd, kind, note)
             con.commit()
+
+    def _spent(self, con: sqlite3.Connection) -> float:
+        (s,) = con.execute("select coalesce(sum(cost_usd), 0) from spend where day=?",
+                           (self.today().isoformat(),)).fetchone()
+        return float(s)
+
+    def _held(self, con: sqlite3.Connection) -> float:
+        (h,) = con.execute("select coalesce(sum(cost_usd), 0) from holds where day=? and at_ts>=?",
+                           (self.today().isoformat(), (self.clock() - HOLD_TTL).timestamp())).fetchone()
+        return float(h)
 
     def spent_today(self) -> float:
         with closing(self._con()) as con:
-            (s,) = con.execute("select coalesce(sum(cost_usd), 0) from spend where day=?",
-                               (self.today().isoformat(),)).fetchone()
-        return float(s)
+            return self._spent(con)
 
     def remaining(self) -> float:
-        """오늘 남은 금액(0 미만이면 0)."""
-        return max(0.0, self.daily_cap_usd - self.spent_today())
+        """오늘 남은 금액 = 상한 - 사용액 - 살아 있는 예약(0 미만이면 0)."""
+        with closing(self._con()) as con:
+            return max(0.0, self.daily_cap_usd - self._spent(con) - self._held(con))
+
+    def reserve(self, amount_usd: float, *, kind: str, note: str = "") -> int | None:
+        """오늘 남은 금액이 amount_usd 이상이면 그만큼 예약하고 예약 번호를, 아니면 None. 확인과 예약은 한 트랜잭션."""
+        with self._lock, closing(self._con()) as con:
+            con.isolation_level = None
+            con.execute("begin immediate")
+            try:
+                if self.daily_cap_usd - self._spent(con) - self._held(con) + EPS < amount_usd:
+                    con.execute("rollback")
+                    return None
+                cur = con.execute("insert into holds (day, at_ts, kind, cost_usd, note) values (?,?,?,?,?)",
+                                  (self.today().isoformat(), self.clock().timestamp(), kind, float(amount_usd), note))
+                con.execute("commit")
+                return cur.lastrowid
+            except BaseException:
+                con.execute("rollback")
+                raise
+
+    def settle(self, hold: int | None, cost_usd: float, *, kind: str, note: str = "") -> None:
+        """예약을 지우고 실제 비용을 적는다(한 트랜잭션). hold 가 None 이면 기록만."""
+        with self._lock, closing(self._con()) as con:
+            if hold is not None:
+                con.execute("delete from holds where id=?", (hold,))
+            self._insert_spend(con, cost_usd, kind, note)
+            con.commit()
+
+    def release(self, hold: int | None) -> None:
+        """쓰지 않은 예약을 푼다."""
+        if hold is not None:
+            self.settle(hold, 0.0, kind="release")
 
     def status(self) -> dict:
-        spent = self.spent_today()
+        with closing(self._con()) as con:
+            spent, held = self._spent(con), self._held(con)
         return {"date": self.today().isoformat(), "spent_usd": round(spent, 6),
-                "remaining_usd": round(max(0.0, self.daily_cap_usd - spent), 6),
+                "remaining_usd": round(max(0.0, self.daily_cap_usd - spent - held), 6),
                 "daily_cap_usd": self.daily_cap_usd, "question_cap_usd": self.question_cap_usd}
 
 
@@ -129,7 +181,8 @@ def estimate_article_cost(log_path: Path | None, default: float = DEFAULT_ARTICL
 
 
 class QuestionBudget:
-    """질문 하나의 예산. allow(기사) → 판정해도 되는지, charge(비용) → 실제 비용을 질문·장부에 더한다."""
+    """질문 하나의 예산. allow(기사) → 판정해도 되는지(그렇다면 예상 비용을 장부에 예약), charge(비용) → 그 예약을
+    실제 비용으로 정산하고 질문 사용액에 더한다. 기사는 하나씩 판정하므로 예약은 한 번에 하나다."""
 
     def __init__(self, ledger: CostLedger, estimate_usd: float):
         self.ledger = ledger
@@ -137,16 +190,27 @@ class QuestionBudget:
         self.spent_usd = 0.0
         self.daily_cap_reached = False
         self.question_cap_reached = False
+        self._hold: int | None = None
 
     def allow(self, _item=None) -> bool:
-        if self.ledger.remaining() + EPS < self.estimate_usd:
+        self.ledger.release(self._hold)  # 정산되지 않은 앞 예약(판정까지 가지 못함)
+        self._hold = self.ledger.reserve(self.estimate_usd, kind="analysis")
+        if self._hold is None:
             self.daily_cap_reached = True
             return False
         if self.spent_usd + self.estimate_usd > self.ledger.question_cap_usd + EPS:
             self.question_cap_reached = True
+            self.ledger.release(self._hold)
+            self._hold = None
             return False
         return True
 
     def charge(self, cost_usd: float, note: str = "") -> None:
         self.spent_usd += cost_usd
-        self.ledger.record(cost_usd, kind="analysis", note=note)
+        self.ledger.settle(self._hold, cost_usd, kind="analysis", note=note)
+        self._hold = None
+
+    def close(self) -> None:
+        """남은 예약을 푼다(판정이 끝났거나 실패했을 때)."""
+        self.ledger.release(self._hold)
+        self._hold = None
