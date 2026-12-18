@@ -58,7 +58,7 @@ def verify(article: Article | dict, as_of: str | date, *, store: Optional[DartSt
     company = known if article.stock_code else store.company(name=company_name)
     if company is None:
         who = article.stock_code or company_name or "?"
-        return [_unknown(c, f"기업을 식별할 수 없음({who}): 대상 70개사 밖이거나 이름이 모호함") for c in claims]
+        return [_unknown(c, f"기업을 식별할 수 없음({who}): 공시 DB에 없는 기업이거나 이름이 모호함") for c in claims]
 
     since, until = window(as_of, LOOKBACK_DAYS)
     filings = store.contract_filings(company.corp_code, since, until)

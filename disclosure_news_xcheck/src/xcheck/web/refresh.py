@@ -4,7 +4,8 @@
 **새 것만 덧붙이는** 방식이다. 이미 판정한 기사(URL)는 다시 판정하지 않는다.
 
 한 번 갱신(refresh_once)
-1. DART   DB 의 마지막 2026 공시일 - 3일 ~ 오늘(KST), 기존 70개사 공급계약 공시를 받아 dart_2026.sqlite 에 없는 접수번호만 넣는다.
+1. DART   DB 의 마지막 2026 공시일 - 3일 ~ 오늘(KST), 기업 표(companies)의 기업마다 공급계약 공시를 받아
+          dart_2026.sqlite 에 없는 접수번호만 넣는다(xcheck.dart_api.sync.fetch_company_filings).
 2. 사건   02 묶기 규칙(group_events)으로 다시 묶고, 최근 공시(since 이후)가 있는 2026 사건만 대상으로 한다.
 3. 기사   대상 사건의 live 검색 계획(plan_requests) + 기업별 최신순 1쪽을 이번 실행 전용 캐시에 받아,
           02 연결 규칙(attach_news) → live 선별(select_articles, 공시일당 3건)을 그대로 쓴다. 판정한 URL 은 뺀다.
@@ -27,6 +28,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
+
+from xcheck.dart_api.sync import merge_new_filings  # noqa: F401 (예전 이름 유지: rf.merge_new_filings)
 
 KST = timezone(timedelta(hours=9))
 DART_OVERLAP_DAYS = 3       # 마지막 공시일보다 며칠 앞에서부터 다시 받나(늦게 올라온 정정 대비)
@@ -100,42 +103,22 @@ def last_filing_date(dart_db: Path) -> str:
     return row[0] or "20260101"
 
 
-def merge_new_filings(dart_db: Path, fetched_db: Path) -> list[str]:
-    """fetched_db(OpenDART 수집본, 같은 표)의 공급계약 공시 중 dart_db 에 없는 접수번호만 넣는다."""
-    from xcheck.dataset.live import _TABLES
-
-    with closing(sqlite3.connect(f"file:{Path(dart_db).resolve()}", uri=True)) as con:
-        con.execute("attach database ? as src", (f"file:{Path(fetched_db).resolve()}?mode=ro",))
-        new = [r[0] for r in con.execute(
-            "select rcept_no from src.contract_events where rcept_no not in (select rcept_no from main.documents)"
-            " order by rcept_no")]
-        if new:
-            q = ",".join("?" * len(new))
-            for t in _TABLES:
-                cols = [r[1] for r in con.execute(f"pragma main.table_info({t})")]
-                have = {r[1] for r in con.execute(f"pragma src.table_info({t})")}
-                sel = ", ".join(c if c in have else "NULL" for c in cols)
-                con.execute(f"insert into main.{t} ({', '.join(cols)}) select {sel} from src.{t}"
-                            f" where rcept_no in ({q})", new)
-        con.commit()
-        con.execute("detach database src")
-    return new
-
-
 def update_dart(paths: Paths, today: date, client) -> dict:
-    from xcheck.dart_api.contracts import fetch_contracts
+    """기업 표의 기업마다 [마지막 공시일 - DART_OVERLAP_DAYS, 오늘] 공급계약 공시를 받아 합친다(기업 단위 수집 함수)."""
+    from xcheck.dart_api.sync import fetch_company_filings
 
     last = last_filing_date(paths.dart_db)
     start = _date(last) - timedelta(days=DART_OVERLAP_DAYS)
     with closing(sqlite3.connect(f"file:{paths.dart_db}?mode=ro", uri=True)) as con:
         corps = [r[0] for r in con.execute("select corp_code from companies order by corp_code")]
-    store = paths.work / "dart_fetch.sqlite"
-    store.unlink(missing_ok=True)
-    filings = fetch_contracts(client, corps, _ymd(start), _ymd(today), store_path=store,
-                              raw_dir=paths.data_dir / "dart_raw")
-    new = merge_new_filings(paths.dart_db, store)
+    listed, new = 0, []
+    for corp in corps:
+        r = fetch_company_filings(client, paths.dart_db, corp, start, today, work_dir=paths.work,
+                                  raw_dir=paths.data_dir / "dart_raw")
+        listed += r.listed
+        new += r.new_filings
     return {"window": [start.isoformat(), today.isoformat()], "companies": len(corps), "api_calls": client.calls,
-            "fetched": len(filings), "new_filings": new, "last_before": last}
+            "fetched": listed, "new_filings": sorted(new), "last_before": last}
 
 
 # ---------- 2~3. 사건 · 기사 ----------
