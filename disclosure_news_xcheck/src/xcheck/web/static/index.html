@@ -332,15 +332,45 @@ async function startAnalyze(q){
     await new Promise(res => setTimeout(res, 1000));
     let j; try{ j = await api(`/api/analyze/${job}`); }catch(err){ setAnalyze(`<div class="note" style="color:var(--bad)">조회 실패: ${esc(err.message)}</div>`); return; }
     if (state.analyzeQ !== q) return;  // 다른 검색을 시작함
-    if (j.status === "running") continue;
-    if (j.status === "error"){ setAnalyze(`<div class="note" style="color:var(--bad)">분석 실패(${esc(j.error.stage)} 단계): ${esc(j.error.message)}</div>`); return; }
+    if (j.status === "running"){ const m = stageText(j); if (m) setAnalyze(`<div class="empty dots">${esc(m)}</div>`); continue; }
+    if (j.status === "error"){ setAnalyze(`<div class="note" style="color:var(--bad)">분석 실패(${esc(j.error.stage)} 단계): ${esc(j.error.message)}</div>` + (j.result ? drawAnalysis(j.result) : "")); return; }
     setAnalyze(drawAnalysis(j.result)); return;
   }
 }
+function stageText(j){
+  const i = j.info || {};
+  if (j.stage === "filings") return `공시 ${i.filings}건 찾음 · 기사를 찾는 중`;
+  if (j.stage === "articles") return `기사 ${i.articles}건 찾음 · 판정하는 중`;
+  if (j.stage === "verdicts") return `기사 판정 ${i.done}/${i.total}`;
+  return "";
+}
+const JUDGE_STATUS = {cached:"캐시", judged:"", skipped:"비용 상한으로 생략", failed:"판정 실패", unjudged:"판정 안 함(LLM 키 없음)"};
+function drawJudgment(j){
+  const tag = `<span class="badge" style="background:var(--line,#eee);color:var(--sub)">${esc(j.source_label||j.source)}</span>`;
+  if (!j.verdicts || !j.verdicts.length){
+    const why = j.status==="failed" ? `${JUDGE_STATUS.failed}: ${j.error||""}` : (JUDGE_STATUS[j.status] || "판정할 주장 없음");
+    return `<div class="note" style="margin:4px 0">${tag} ${esc(why)}</div>`;
+  }
+  return `<div style="margin:4px 0">${tag}${j.status==="cached"?` <span class="note" style="margin:0">${JUDGE_STATUS.cached}</span>`:""}
+    <table style="margin-top:4px"><tbody>${j.verdicts.map(v=>`<tr><td style="white-space:nowrap">${esc(v.claim.field)}</td><td><b>${esc(v.claim.span)}</b></td><td>${badge(v.label)}</td>
+      <td>${esc(v.reason)}${v.corrected_after?` <span class="badge b-정정">사후 정정 있음</span>`:""}${(v.evidence||[]).length?`<div class="note" style="margin:2px 0 0">근거 ${v.evidence.map(e=>`<a href="${esc(e.url)}" target="_blank" rel="noopener">${esc(e.rcept_no)}</a>`).join(", ")}</div>`:""}</td></tr>`).join("")}</tbody></table></div>`;
+}
+function drawArticles(c){
+  if (!c.articles || !c.articles.length) return "";
+  return `<div style="margin-top:10px;border-top:1px solid var(--line,#eee);padding-top:8px">
+    <div class="note" style="margin:0 0 4px">관련 기사 ${c.articles.length}건 (공시일 0~3일)</div>
+    ${c.articles.map(a=>`<div style="margin:8px 0">
+      <div style="display:flex;gap:8px;align-items:center;font-size:13px"><span style="color:var(--muted)">${esc((a.published_at||"").slice(0,10))}</span>
+        <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a></div>
+      ${(a.judgments||[]).map(drawJudgment).join("")}</div>`).join("")}</div>`;
+}
 function drawAnalysis(a){
   const co = a.company;
+  const st = a.articles || {};
+  const extra = [st.found!=null?`기사 ${st.found}건`:"", a.skipped_articles?`기사 ${a.skipped_articles}건은 비용 상한으로 생략`:"",
+    ...(a.skipped||[]).map(x=>`건너뜀 · ${x}`)].filter(Boolean);
   const head = `<div class="card" style="margin-bottom:12px"><h3>${esc(co.corp_name)} <span style="color:var(--muted)">${esc(co.stock_code)}</span></h3>
-    <div class="note">${a.since} ~ ${a.as_of} 단일판매·공급계약 공시 · 공시 ${a.filings.reduce((n,c)=>n+c.filings.length,0)}건 (계약 ${a.filings.length}개)</div></div>`;
+    <div class="note">${a.since} ~ ${a.as_of} 단일판매·공급계약 공시 · 공시 ${a.filings.reduce((n,c)=>n+c.filings.length,0)}건 (계약 ${a.filings.length}개)</div>${extra.length?`<div class="note">${extra.map(esc).join(" · ")}</div>`:""}</div>`;
   if (a.no_contract_filings){
     return head + `<div class="card"><h3>검증 대상 공시 없음</h3><p class="note">이 기간에 단일판매·공급계약 공시가 없습니다. 최근 공시:</p>
       ${a.recent_filings.length ? `<table><thead><tr><th>접수일</th><th>제목</th></tr></thead><tbody>${a.recent_filings.map(r=>`<tr><td style="white-space:nowrap">${r.date}</td><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a></td></tr>`).join("")}</tbody></table>` : `<p class="note">최근 공시도 없습니다.</p>`}</div>`;
@@ -352,6 +382,7 @@ function drawAnalysis(a){
     <div style="margin-top:6px">${c.filings.map(f=>`<div style="display:flex;gap:8px;align-items:center;font-size:13px;margin:2px 0">
       <span style="color:var(--muted)">${f.rcept_dt}</span>${badge(f.status)}<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.rcept_no)}</a>
       ${f.amount_before!=null?`<span class="note" style="margin:0">계약금액 ${won(f.amount_before)} → ${won(f.amount_krw)}</span>`:""}</div>`).join("")}</div>
+    ${drawArticles(c)}
   </div>`).join("");
 }
 
