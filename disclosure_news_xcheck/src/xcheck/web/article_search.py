@@ -15,6 +15,8 @@
 
 검색 결과 캐시(ArticleSearchCache, 데이터 폴더 live/article_search_cache.sqlite): 같은 기업·같은 카드 공시 묶음·같은
 기준일의 고른 기사를 SEARCH_TTL(6시간) 동안 다시 쓴다. 그 안의 재질문은 NAVER 를 부르지 않는다.
+기사가 하나도 없었거나 검색 중 재시도(429)·오류(400)가 있었던 결과는 두지 않는다(다음 질문 때 다시 찾는다).
+쓸 때마다 TTL 이 지난 줄은 지운다.
 """
 from __future__ import annotations
 
@@ -94,29 +96,35 @@ def search_requests(ev: Event) -> list[SearchRequest]:
     return list(reqs.values())
 
 
-def _send(client, req: SearchRequest) -> dict:
+def _send(client, req: SearchRequest, stats: dict | None = None) -> dict:
+    """stats 가 있으면 재시도(retries)·빈 결과로 본 오류(errors) 수를 센다."""
+    stats = stats if stats is not None else {}
     for attempt in range(RETRIES + 1):
         try:
             return client.search_raw(req.query, display=req.display, start=req.start, sort=req.sort)
         except NaverHubError as e:
             if e.status == 429 and attempt < RETRIES:
+                stats["retries"] = stats.get("retries", 0) + 1
                 time.sleep(NAVER_DELAY * 10 * (2 ** attempt))
                 continue
             if e.status == 400:  # 질의 오류: 빈 결과로 본다
+                stats["errors"] = stats.get("errors", 0) + 1
                 return {"items": []}
             raise
     raise AssertionError("unreachable")
 
 
 def find_card_articles(client, ev: Event, cards: list[list[Filing]], as_of: date) -> tuple[list[list[FoundArticle]], dict]:
-    """cards: 카드마다 그 카드의 공시(접수 순). 카드 순서대로 고른 기사 목록과 검색 통계."""
+    """cards: 카드마다 그 카드의 공시(접수 순). 카드 순서대로 고른 기사 목록과 검색 통계
+    {requests, candidates, found, retries, errors}."""
     reqs = search_requests(ev)
     names = mention_names(ev)
     seen: dict[str, FoundArticle] = {}
+    trouble = {"retries": 0, "errors": 0}
     for i, req in enumerate(reqs):
         if i and NAVER_DELAY:
             time.sleep(NAVER_DELAY)
-        for it in parse_naver_items(_send(client, req)):
+        for it in parse_naver_items(_send(client, req, trouble)):
             if it.url in seen or not mentions(f"{it.title} {it.description}", names):
                 continue
             seen[it.url] = FoundArticle(it.url, it.title, it.description, it.published_at.isoformat(),
@@ -149,8 +157,7 @@ def find_card_articles(client, ev: Event, cards: list[list[Filing]], as_of: date
             continue
         titles[ci].add(key)
         picked[ci].append(a)
-    return picked, {"requests": len(reqs), "candidates": len(seen), "found": sum(map(len, picked))}
-
+    return picked, {"requests": len(reqs), "candidates": len(seen), "found": sum(map(len, picked)), **trouble}
 
 
 class ArticleSearchCache:
@@ -160,8 +167,11 @@ class ArticleSearchCache:
         self.path, self.ttl = Path(path), ttl
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._con()) as con:
-            con.execute("create table if not exists searches(key TEXT PRIMARY KEY, stock_code TEXT NOT NULL,"
-                        " searched_at REAL NOT NULL, picked TEXT NOT NULL)")
+            cols = [r[1] for r in con.execute("pragma table_info(searches)")]
+            if cols and cols != ["key", "searched_at", "picked"]:  # 예전 모양(stock_code 열): 캐시라 버리고 새로
+                con.execute("drop table searches")
+            con.execute("create table if not exists searches(key TEXT PRIMARY KEY, searched_at REAL NOT NULL,"
+                        " picked TEXT NOT NULL)")
             con.commit()
 
     def _con(self) -> sqlite3.Connection:
@@ -179,9 +189,16 @@ class ArticleSearchCache:
             return None
         return [[FoundArticle(**a) for a in arts] for arts in json.loads(row[1])]
 
-    def put(self, key: str, stock_code: str, picked: list[list[FoundArticle]], now: datetime) -> None:
+    def put(self, key: str, picked: list[list[FoundArticle]], now: datetime, stats: dict | None = None) -> bool:
+        """기사가 있고 검색이 깨끗했으면(stats 의 retries·errors 가 0) 둔다. 둘 때 TTL 이 지난 줄을 지운다.
+        두었으면 True."""
+        stats = stats or {}
+        if not any(picked) or stats.get("retries") or stats.get("errors"):
+            return False
         with closing(self._con()) as con:
-            con.execute("insert or replace into searches values (?,?,?,?)",
-                        (key, stock_code, now.timestamp(),
+            con.execute("delete from searches where searched_at <= ?", (now.timestamp() - self.ttl.total_seconds(),))
+            con.execute("insert or replace into searches values (?,?,?)",
+                        (key, now.timestamp(),
                          json.dumps([[asdict(a) for a in arts] for arts in picked], ensure_ascii=False)))
             con.commit()
+        return True

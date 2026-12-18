@@ -235,6 +235,65 @@ def test_llm_tag_uses_the_injected_clock(world):
     assert world["llm"].tag.startswith("live-analysis:010140:2031-01-02T03:04:05+09:00:")
 
 
+def _ask_twice_within_six_hours(world):
+    from datetime import datetime, timedelta
+
+    from xcheck.timeutil import KST
+
+    now = [datetime(2026, 11, 13, 9, 0, tzinfo=KST)]
+    clients = Clients(dart=lambda: world["dart"], naver=lambda: world["naver"].client(), llm=lambda: world["llm"])
+    az.analyze_company("삼성중공업", AS_OF, data_dir=world["paths"].data_dir, clients=clients, clock=lambda: now[0])
+    first = len(world["naver"].requests)
+    now[0] += timedelta(hours=1)
+    az.analyze_company("삼성중공업", AS_OF, data_dir=world["paths"].data_dir, clients=clients, clock=lambda: now[0])
+    return first, len(world["naver"].requests)
+
+
+def test_search_with_no_articles_is_not_cached(world):
+    world["naver"] = FakeNaver({})
+    first, total = _ask_twice_within_six_hours(world)
+    assert first > 0 and total == 2 * first  # 빈 결과는 다시 찾는다
+
+
+def test_search_that_needed_retries_is_not_cached(world):
+    world["naver"] = FakeNaver(ROUTES, fail_first=1)  # 첫 요청 429 → 재시도
+    first, total = _ask_twice_within_six_hours(world)
+    assert total > first
+
+
+def test_search_cache_prunes_expired_rows_and_has_no_stock_code_column(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta
+
+    from xcheck.timeutil import KST
+    from xcheck.web.article_search import SEARCH_TTL, ArticleSearchCache, FoundArticle
+
+    art = FoundArticle("http://a", "t", "d", "2026-11-13T09:00:00+09:00", "http://a", "q")
+    t0 = datetime(2026, 11, 13, 9, 0, tzinfo=KST)
+    cache = ArticleSearchCache(tmp_path / "c.sqlite")
+    cache.put("old", [[art]], t0)
+    cache.put("new", [[art]], t0 + SEARCH_TTL + timedelta(seconds=1))
+    with sqlite3.connect(tmp_path / "c.sqlite") as con:
+        assert [r[0] for r in con.execute("select key from searches")] == ["new"]
+        assert "stock_code" not in [r[1] for r in con.execute("pragma table_info(searches)")]
+
+
+def test_search_cache_with_the_old_table_shape_starts_over(tmp_path):
+    import sqlite3
+    from datetime import datetime
+
+    from xcheck.timeutil import KST
+    from xcheck.web.article_search import ArticleSearchCache, FoundArticle
+
+    with sqlite3.connect(tmp_path / "c.sqlite") as con:
+        con.execute("create table searches(key TEXT PRIMARY KEY, stock_code TEXT NOT NULL,"
+                    " searched_at REAL NOT NULL, picked TEXT NOT NULL)")
+    cache = ArticleSearchCache(tmp_path / "c.sqlite")
+    now = datetime(2026, 11, 13, 9, 0, tzinfo=KST)
+    cache.put("k", [[FoundArticle("http://a", "t", "d", "2026-11-13T09:00:00+09:00", "http://a", "q")]], now)
+    assert cache.get("k", now)[0][0].url == "http://a"
+
+
 def test_one_failing_article_does_not_stop_the_others_and_is_not_cached(world, tmp_path):
     world["llm"] = FakeEngineLLM(tmp_path / "log.jsonl", fail_on="VLGC")
 

@@ -525,8 +525,8 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
         search_key = searches.key(co.stock_code, result.as_of, card_filings)
         picked = searches.get(search_key, clock())  # 6시간 안의 같은 질문이면 NAVER 를 부르지 않는다
         if picked is None:
-            picked, _stats = find_card_articles(naver, search_event, card_filings, result.as_of)
-            searches.put(search_key, co.stock_code, picked, clock())
+            picked, stats = find_card_articles(naver, search_event, card_filings, result.as_of)
+            searches.put(search_key, picked, clock(), stats)  # 빈 결과·재시도·오류가 있었으면 두지 않는다
     except Exception as e:
         raise AnalysisError("articles", f"{type(e).__name__}: {e}", partial=result) from e
     items = [a for arts in picked for a in arts]
