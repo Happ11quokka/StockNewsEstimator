@@ -28,7 +28,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from xcheck.web.runtime import Clients, Paths, atomic_write_text, now_kst
+from xcheck.web.runtime import FILINGS_DB_LOCK, Clients, Paths, atomic_write_text, now_kst
 
 DART_OVERLAP_DAYS = 3       # 마지막 공시일보다 며칠 앞에서부터 다시 받나(늦게 올라온 정정 대비)
 HISTORY = 30
@@ -98,8 +98,9 @@ def update_dart(paths: Paths, today: date, client) -> dict:
         corps = [r[0] for r in con.execute("select corp_code from companies order by corp_code")]
     listed, new = 0, []
     for corp in corps:
-        r = fetch_company_filings(client, paths.dart_db, corp, start, today, work_dir=paths.work,
-                                  raw_dir=paths.data_dir / "dart_raw")
+        with FILINGS_DB_LOCK:  # 기업 분석(sync_filings)과 같은 잠금. 기업 하나씩 잡아 분석이 오래 기다리지 않게
+            r = fetch_company_filings(client, paths.dart_db, corp, start, today, work_dir=paths.work,
+                                      raw_dir=paths.data_dir / "dart_raw")
         listed += r.listed
         new += r.new_filings
     _set_dart_fetched_through(paths, today)

@@ -52,7 +52,7 @@ from xcheck.web.cost_ledger import DAILY_CAP_NOTICE, CostLedger
 from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
 from xcheck.web.live_data import dart_url
 from xcheck.web.refresh import DART_OVERLAP_DAYS
-from xcheck.web.runtime import Clients, Paths, atomic_write_text, now_kst
+from xcheck.web.runtime import FILINGS_DB_LOCK, Clients, Paths, atomic_write_text, now_kst
 from xcheck.web.verdicts import Allow
 
 ANALYSIS_DAYS = 90       # 분석 기간: 기준일 - 90일 ~ 기준일
@@ -188,14 +188,11 @@ def fetch_window(paths: Paths, corp_code: str, since: date, as_of: date) -> date
     return min(max(since, got[1] - timedelta(days=DART_OVERLAP_DAYS)), as_of)
 
 
-_DB_LOCK = threading.Lock()  # 같은 프로세스의 두 분석이 공시 DB 에 동시에 합치지 않게
-
-
 def sync_filings(paths: Paths, company: CorpEntry, since: date, as_of: date, dart) -> dict:
     from xcheck.dart_api.sync import CompanyRef, fetch_company_filings
 
     start = fetch_window(paths, company.corp_code, since, as_of)
-    with _DB_LOCK:
+    with FILINGS_DB_LOCK:  # 자동 갱신(update_dart)과 같은 잠금. 합치기 자체도 트랜잭션 하나라 다른 프로세스와도 안전
         res = fetch_company_filings(dart, paths.dart_db, CompanyRef(company.corp_code, company.stock_code,
                                                                      company.corp_name),
                                     start, as_of, work_dir=paths.work / "analyze",

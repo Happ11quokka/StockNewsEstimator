@@ -47,22 +47,32 @@ def _ymd(d: date) -> str:
 
 
 def merge_new_filings(dart_db: Path, fetched_db: Path) -> list[str]:
-    """fetched_db(OpenDART 수집본, 같은 표)의 공급계약 공시 중 dart_db 에 없는 접수번호만 넣는다."""
-    with closing(sqlite3.connect(f"file:{Path(dart_db).resolve()}", uri=True)) as con:
+    """fetched_db(OpenDART 수집본, 같은 표)의 공급계약 공시 중 dart_db 에 없는 접수번호만 넣는다.
+    "없는 번호 읽기 → 넣기" 를 쓰기 트랜잭션(BEGIN IMMEDIATE) 하나로 해서, 다른 연결(자동 갱신·기업 분석)이 같은 공시를
+    동시에 합쳐도 한 번씩만 들어간다. 기본키가 있는 표는 INSERT OR IGNORE 로 한 번 더 막는다."""
+    with closing(sqlite3.connect(f"file:{Path(dart_db).resolve()}", uri=True, timeout=60,
+                                 isolation_level=None)) as con:
         con.execute("attach database ? as src", (f"file:{Path(fetched_db).resolve()}?mode=ro",))
-        new = [r[0] for r in con.execute(
-            "select rcept_no from src.contract_events where rcept_no not in (select rcept_no from main.documents)"
-            " order by rcept_no")]
-        if new:
-            q = ",".join("?" * len(new))
-            for t in _TABLES:
-                cols = [r[1] for r in con.execute(f"pragma main.table_info({t})")]
-                have = {r[1] for r in con.execute(f"pragma src.table_info({t})")}
-                sel = ", ".join(c if c in have else "NULL" for c in cols)
-                con.execute(f"insert into main.{t} ({', '.join(cols)}) select {sel} from src.{t}"
-                            f" where rcept_no in ({q})", new)
-        con.commit()
-        con.execute("detach database src")
+        try:
+            con.execute("begin immediate")
+            try:
+                new = [r[0] for r in con.execute(
+                    "select rcept_no from src.contract_events where rcept_no not in (select rcept_no from main.documents)"
+                    " order by rcept_no")]
+                if new:
+                    q = ",".join("?" * len(new))
+                    for t in _TABLES:
+                        cols = [r[1] for r in con.execute(f"pragma main.table_info({t})")]
+                        have = {r[1] for r in con.execute(f"pragma src.table_info({t})")}
+                        sel = ", ".join(c if c in have else "NULL" for c in cols)
+                        con.execute(f"insert or ignore into main.{t} ({', '.join(cols)}) select {sel} from src.{t}"
+                                    f" where rcept_no in ({q})", new)
+                con.execute("commit")
+            except BaseException:
+                con.execute("rollback")
+                raise
+        finally:
+            con.execute("detach database src")
     return new
 
 
@@ -74,16 +84,15 @@ def known_rcept_nos(dart_db: Path, corp_code: str) -> set[str]:
 
 def register_company(dart_db: Path, company: CompanyRef) -> bool:
     """기업 표에 없으면 넣는다(나머지 열은 비움). 새로 넣었으면 True. 이름을 모르면 넣지 않는다."""
-    with closing(sqlite3.connect(f"file:{Path(dart_db).resolve()}", uri=True)) as con:
-        if con.execute("select 1 from companies where corp_code=?", (company.corp_code,)).fetchone():
-            return False
-        if not company.corp_name:
-            return False
-        con.execute("insert into companies (corp_code, stock_code, corp_name, listed_name) values (?,?,?,?)",
-                    (company.corp_code, (company.stock_code or "").zfill(6) if company.stock_code else None,
-                     company.corp_name, company.corp_name))
+    if not company.corp_name:
+        return False
+    with closing(sqlite3.connect(f"file:{Path(dart_db).resolve()}", uri=True, timeout=60)) as con:
+        cur = con.execute("insert into companies (corp_code, stock_code, corp_name, listed_name) select ?,?,?,?"
+                          " where not exists (select 1 from companies where corp_code=?)",  # 확인과 넣기를 한 문장으로
+                          (company.corp_code, (company.stock_code or "").zfill(6) if company.stock_code else None,
+                           company.corp_name, company.corp_name, company.corp_code))
         con.commit()
-    return True
+    return cur.rowcount == 1
 
 
 def fetch_company_filings(client: DartClient, dart_db: Path, company: CompanyRef | str, since: date, until: date,

@@ -53,6 +53,33 @@ def test_merge_adds_only_filings_the_db_does_not_have(state):
     assert row == ("Google LLC", 80_000_000_000.0)
 
 
+def test_concurrent_merges_of_the_same_filings_insert_each_once(state):
+    """자동 갱신과 기업 분석이 같은 공시를 동시에 합쳐도(다른 연결) IntegrityError 없이 한 번씩만 들어간다."""
+    import threading
+
+    dart = Paths(state["data"]).dart_db
+    start, results, errors = threading.Barrier(8), [], []
+
+    def merge():
+        start.wait()
+        try:
+            results.append(merge_new_filings(dart, state["fetched"]))
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=merge) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert sorted(r for res in results for r in res) == [DEC]  # 한 쪽만 새로 넣었다고 보고
+    with sqlite3.connect(dart) as con, sqlite3.connect(state["fetched"]) as src:
+        for table in ("documents", "exchange_fields"):
+            q = f"select count(*) from {table} where rcept_no=?"
+            assert con.execute(q, (DEC,)).fetchone() == src.execute(q, (DEC,)).fetchone()
+
+
 CORP_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <result>
 <list><corp_code>00126478</corp_code><corp_name>삼성중공업</corp_name><corp_eng_name></corp_eng_name><stock_code>010140</stock_code><modify_date>20260101</modify_date></list>
