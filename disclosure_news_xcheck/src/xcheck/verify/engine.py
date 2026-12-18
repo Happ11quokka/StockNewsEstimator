@@ -22,6 +22,9 @@ from xcheck.verify.narrative import NARRATIVE_FIELDS, NarrativeResult, judge_nar
 from xcheck.verify.periods import length_months, parse_period
 from xcheck.verify.schema import Article, Claim, Evidence, Verdict
 
+# 판정 규칙·프롬프트(추출, 서술 판정)를 바꾸면 올린다. 실시간 분석의 판정 캐시 키(기사 URL, ENGINE_VERSION)라
+# 올리면 다음 질문 때 다시 판정한다(xcheck.web.verdicts).
+ENGINE_VERSION = "engine-2026-12-18"
 LOOKBACK_DAYS = 3  # 기사는 공시일부터 3일 안에 나온다고 본다(사건 구성 규칙과 같음)
 OTHER_CONTRACT_RATIO = 2.0  # 기사 금액이 모든 공시 값과 이 배수보다 더 다르면 다른 계약 금액으로 보고 판단불가
 MAX_SAME_DAY_SUM = 5  # 같은 날 공시 합산 조합을 만들 최대 공시 수

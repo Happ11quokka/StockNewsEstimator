@@ -15,10 +15,16 @@
             기업마다 마지막으로 받은 날(live/company_fetch.sqlite)을 남겨, 다시 물으면 그날 - 3일부터만 받는다
             (늦게 올라온 정정 확인).
 3. 카드     공시 DB(DartStore)에서 기간 안 공시를 읽어 계약별 카드로 묶는다. 기준일 이후 공시는 넣지 않는다.
+4. articles 카드마다 공시일 0~+3일 NAVER 기사(계약 관련, 카드당 5건) — xcheck.web.article_search.
+5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
+            카드의 기사마다 judgments: [{source: "engine", source_label: "엔진", status, verdicts, …}].
+            allow(기사) 훅: 티켓 04 비용 장부가 기사마다(최신 기사부터) 판정 여부를 정한다.
 
-외부 클라이언트는 자동 갱신과 같은 Clients 묶음으로 주입한다(이 단계는 dart 만 쓴다).
-진행 보고: progress(stage, info) — "company" {corp_code, stock_code, corp_name} → "filings" {filings, new_filings}.
-실패하면 AnalysisError(stage, message). 백그라운드 실행·조회는 Jobs.
+외부 클라이언트는 자동 갱신과 같은 Clients 묶음으로 주입한다. NAVER 키가 없으면 4·5 를, ANTHROPIC 키가 없으면
+새 판정을 건너뛰고(캐시 판정은 보여 줌) skipped 에 남긴다. 공시 카드는 그대로 나온다.
+진행 보고: progress(stage, info) — "company" {corp_code, stock_code, corp_name} → "filings" {filings, new_filings}
+→ "articles" {articles, cards} → "verdicts" {done, total, judged, cached, skipped, failed, unjudged}(기사마다).
+실패하면 AnalysisError(stage, message, partial=그때까지의 Analysis). 백그라운드 실행·조회는 Jobs.
 """
 from __future__ import annotations
 
@@ -36,6 +42,7 @@ from xcheck.dart_api.corp_codes import CorpEntry, load_corp_list, update_corp_li
 from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
 from xcheck.web.live_data import dart_url
 from xcheck.web.refresh import DART_OVERLAP_DAYS, KST, Clients, Paths
+from xcheck.web.verdicts import Allow
 
 ANALYSIS_DAYS = 90       # 분석 기간: 기준일 - 90일 ~ 기준일
 MAX_RECENT_FILINGS = 20  # 공급계약 공시가 없을 때 보여 줄 최근 공시 수
@@ -44,10 +51,11 @@ Progress = Callable[[str, dict], None]
 
 
 class AnalysisError(RuntimeError):
-    def __init__(self, stage: str, message: str):
+    def __init__(self, stage: str, message: str, partial: "Analysis | None" = None):
         super().__init__(f"{stage}: {message}")
         self.stage = stage
         self.message = message
+        self.partial = partial  # 그때까지 나온 결과(있으면)
 
 
 @dataclass
@@ -64,9 +72,12 @@ class FilingCard:
     start_date: str | None
     end_date: str | None
     filings: list[dict] = field(default_factory=list)
+    # 기사마다 {url, title, description, published_at, link, as_of, judgments: [{source, source_label, …}]}
+    articles: list[dict] = field(default_factory=list)
+    source_filings: list = field(default_factory=list, repr=False, compare=False)  # 기사 검색용 Filing
 
     def to_json(self) -> dict:
-        return dict(self.__dict__)
+        return {k: v for k, v in self.__dict__.items() if k != "source_filings"}
 
 
 @dataclass
@@ -77,7 +88,15 @@ class Analysis:
     filings: list[FilingCard]
     recent_filings: list[dict] = field(default_factory=list)  # 공급계약 공시가 없을 때만: {rcept_no, date, title, url}
     sync: dict = field(default_factory=dict)  # 이번에 받은 기간·새 공시 수
+    articles: dict = field(default_factory=dict)  # {found, judged, cached, skipped, failed, unjudged}
+    cost_usd: float = 0.0  # 이번 분석에서 쓴 LLM 비용(엔진 호출)
+    skipped: list[str] = field(default_factory=list)  # 키가 없어 건너뛴 단계
     kind: str = "analysis"
+
+    @property
+    def skipped_articles(self) -> int:
+        """예산 때문에 판정하지 않은 기사 수(티켓 04)."""
+        return self.articles.get("skipped", 0)
 
     @property
     def no_contract_filings(self) -> bool:
@@ -87,7 +106,8 @@ class Analysis:
         return {"kind": self.kind, "company": self.company.to_json(), "as_of": self.as_of.isoformat(),
                 "since": self.since.isoformat(), "no_contract_filings": self.no_contract_filings,
                 "filings": [c.to_json() for c in self.filings], "recent_filings": self.recent_filings,
-                "sync": self.sync}
+                "sync": self.sync, "articles": self.articles, "skipped_articles": self.skipped_articles,
+                "cost_usd": round(self.cost_usd, 6), "skipped": self.skipped}
 
 
 Result = Candidates | NotFound | Analysis
@@ -193,7 +213,7 @@ def filing_cards(dart_db: Path, corp_code: str, since: date, as_of: date) -> lis
             contract_name=last.contract_name or fs[0].contract_name,
             counterparty=last.counterparty or fs[0].counterparty, amount_krw=amount,
             sales_ratio=next((f.sales_ratio for f in reversed(fs) if f.sales_ratio is not None), None),
-            start_date=_iso(last.start_date), end_date=_iso(last.end_date),
+            start_date=_iso(last.start_date), end_date=_iso(last.end_date), source_filings=list(fs),
             filings=[{"rcept_no": f.rcept_no, "rcept_dt": f.rcept_dt.isoformat(), "status": f.status,
                       "amount_krw": f.amount_krw, "amount_before": f.amount_before,
                       "changed": sorted(f.changed), "orig_rcept_no": f.orig_rcept_no, "url": dart_url(f.rcept_no)}
@@ -214,8 +234,9 @@ def recent_filings(dart, corp_code: str, since: date, as_of: date) -> list[dict]
 # ---------- 주 경계 ----------
 
 def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | None = None, *,
-                    data_dir: Path, clients: Clients | None = None) -> Result:
-    """기업 하나를 분석한다. query 는 기업명·종목코드·별칭, 또는 이미 고른 CorpEntry."""
+                    data_dir: Path, clients: Clients | None = None, allow: Allow | None = None) -> Result:
+    """기업 하나를 분석한다. query 는 기업명·종목코드·별칭, 또는 이미 고른 CorpEntry.
+    allow(기사) → False 면 그 기사는 판정하지 않고 생략으로 센다(최신 기사부터 묻는다, 티켓 04 비용 장부 자리)."""
     paths = Paths(Path(data_dir))
     clients = clients or Clients.from_env()
     report = progress or (lambda _stage, _info: None)
@@ -244,7 +265,46 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
         raise AnalysisError("filings", f"{type(e).__name__}: {e}") from e
     report("filings", {"filings": sum(len(c.filings) for c in cards), "cards": len(cards),
                        "new_filings": len(sync["new_filings"])})
-    return Analysis(company, as_of, since, cards, recent, sync)
+    result = Analysis(company, as_of, since, cards, recent, sync)
+    if cards:
+        add_verdicts(result, paths, clients, report, allow)
+    return result
+
+
+# ---------- 4~5. 기사 · 판정 ----------
+
+def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progress, allow: Allow | None) -> None:
+    """카드마다 기사를 찾아 엔진 판정을 붙인다(result 를 고친다). 실패하면 result 를 partial 로 담아 AnalysisError."""
+    from xcheck.verify.disclosures import DartStore
+    from xcheck.web.article_search import company_event, find_card_articles
+    from xcheck.web.verdicts import VerdictCache, cache_path, judge_articles
+
+    co, cards = result.company, result.filings
+    naver = clients.naver()
+    if naver is None:
+        result.skipped.append("기사: NAVER_HUB_CLIENT_ID/SECRET 없음")
+        return
+    ev = company_event(co.corp_code, co.stock_code, co.corp_name, [f for c in cards for f in c.source_filings])
+    try:
+        picked, _stats = find_card_articles(naver, ev, [c.source_filings for c in cards], result.as_of)
+    except Exception as e:
+        raise AnalysisError("articles", f"{type(e).__name__}: {e}", partial=result) from e
+    items = [a for arts in picked for a in arts]
+    report("articles", {"articles": len(items), "cards": sum(1 for arts in picked if arts)})
+
+    llm = clients.llm() if items else None
+    if items and llm is None:
+        result.skipped.append("판정: ANTHROPIC_API_KEY 없음")
+    try:
+        judged, counts = judge_articles(items, stock_code=co.stock_code, llm=llm, store=DartStore(paths.dart_db),
+                                        cache=VerdictCache(cache_path(paths.data_dir)), allow=allow,
+                                        report=lambda c: report("verdicts", c))
+    except Exception as e:
+        raise AnalysisError("verdicts", f"{type(e).__name__}: {e}", partial=result) from e
+    for card, arts in zip(cards, picked):
+        card.articles = [{**a.to_json(), "judgments": [judged[a.url]]} for a in arts]
+    result.cost_usd = counts.pop("cost_usd")
+    result.articles = counts
 
 
 # ---------- 백그라운드 작업 ----------
@@ -300,6 +360,8 @@ class Jobs:
                 job.status = "done"
             except AnalysisError as e:
                 job.error, job.status = {"stage": e.stage, "message": e.message}, "error"
+                if e.partial is not None:  # 그때까지 나온 결과
+                    job.result = e.partial.to_json()
             except Exception as e:
                 job.error = {"stage": job.stage or "unknown", "message": f"{type(e).__name__}: {e}",
                              "trace": traceback.format_exc()[-2000:]}

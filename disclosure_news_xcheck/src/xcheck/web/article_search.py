@@ -1,0 +1,146 @@
+"""기업 하나의 공시 카드 → 관련 NAVER 기사(공시일 0~+3일, 카드당 MAX_ARTICLES_PER_CARD 건). LLM 없음.
+
+자동 갱신(xcheck.web.refresh.refresh_requests / find_articles)의 검색 규칙을 한 기업으로 좁혀 옮겨 왔다.
+refresh 는 티켓 07 에서 DART 만 남기므로 거기에 기대지 않고, 규칙 조각은 xcheck.dataset.live·events,
+xcheck.news_api 에서 가져온다.
+
+검색어
+- 기업 단위: 기업 이름 변형(query_names) × 일반 키워드(공급계약, 수주) × 최신순 DATE_PAGES 쪽
+- 공시 단위: 이름 변형 × (상대방, 금액 'N억', 계약명 앞 두 낱말) 정확도순 1쪽
+고르기(02·live 규칙과 같음)
+- 기사에 그 기업 이름이 나오고(mentions), 제목·요약에 계약 키워드(계약·수주·공급)가 있고
+- 카드의 어떤 공시일 기준 0~+3일(KST) 안이며 분석 기준일 이전이고
+- 그날까지 나온 카드 공시의 금액이나 상대방을 언급한다(mentions_contract: 다른 계약·주가 기사 거르기)
+- 한 기사는 가장 가까운 앞 공시의 카드 하나에만, 카드마다 제목이 다른 이른 기사부터 5건
+기사 본문은 제목 + NAVER description 만 쓴다(xcheck.dataset.live 의 데이터 이용 범위).
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import time
+from dataclasses import dataclass
+from datetime import date, timedelta
+
+from xcheck.dataset.events import KEYWORDS, NEWS_WINDOW_DAYS, Disclosure, Event
+from xcheck.dataset.live import (DISPLAY, GENERIC_KEYWORDS, SearchRequest, _contract_keyword, mention_names,
+                                 mentions, mentions_contract, query_names)
+from xcheck.news_api import NaverHubError, _amount_keywords, _counterparty_keyword, parse_naver_items
+from xcheck.verify.disclosures import Filing
+
+MAX_ARTICLES_PER_CARD = 5
+DATE_PAGES = 2        # 기업 단위 최신순 질의 쪽수(100건 × 2). refresh.DATE_PAGES 와 같은 값
+NAVER_DELAY = 0.12    # NAVER 호출 사이 쉬는 초(호출 한도 보호)
+RETRIES = 4           # 429 재시도
+_TITLE_KEY = re.compile(r"[^0-9a-z가-힣]")
+
+
+@dataclass(frozen=True)
+class FoundArticle:
+    url: str
+    title: str
+    description: str
+    published_at: str  # KST ISO
+    link: str
+    query: str
+
+    @property
+    def as_of(self) -> str:
+        """판정 기준일: 기사 날짜(KST). 그날까지 접수된 공시만 근거가 된다."""
+        return self.published_at[:10]
+
+    @property
+    def article_id(self) -> str:
+        return "n-" + hashlib.sha256(self.url.encode()).hexdigest()[:12]
+
+    def to_json(self) -> dict:
+        return {"url": self.url, "title": self.title, "description": self.description,
+                "published_at": self.published_at, "link": self.link, "as_of": self.as_of}
+
+
+def company_event(corp_code: str, stock_code: str, corp_name: str, filings: list[Filing]) -> Event:
+    """검색 규칙(query_names, mention_names)이 읽는 Event 모양으로."""
+    return Event(f"AN{corp_code}", corp_code, stock_code, corp_name, "",
+                 [_disclosure(f) for f in filings])
+
+
+def _disclosure(f: Filing) -> Disclosure:
+    return Disclosure(f.rcept_no, f.rcept_dt.strftime("%Y%m%d"), f.status, "", f.contract_name, f.counterparty,
+                      f.amount_krw)
+
+
+def search_requests(ev: Event) -> list[SearchRequest]:
+    reqs: dict[str, SearchRequest] = {}
+    names = query_names(ev)
+    for name in names:
+        for kw in GENERIC_KEYWORDS:
+            for page in range(DATE_PAGES):
+                r = SearchRequest(f"{name} {kw}", ev.stock_code, start=1 + page * DISPLAY, sort="date")
+                reqs.setdefault(r.key, r)
+    for d in ev.disclosures:
+        for kw in (_counterparty_keyword(d.counterparty), *_amount_keywords(d.amount_krw),
+                   _contract_keyword(d.contract_name)):
+            if kw:
+                for name in names:
+                    r = SearchRequest(f"{name} {kw}", ev.stock_code)
+                    reqs.setdefault(r.key, r)
+    return list(reqs.values())
+
+
+def _send(client, req: SearchRequest) -> dict:
+    for attempt in range(RETRIES + 1):
+        try:
+            return client.search_raw(req.query, display=req.display, start=req.start, sort=req.sort)
+        except NaverHubError as e:
+            if e.status == 429 and attempt < RETRIES:
+                time.sleep(NAVER_DELAY * 10 * (2 ** attempt))
+                continue
+            if e.status == 400:  # 질의 오류: 빈 결과로 본다
+                return {"items": []}
+            raise
+    raise AssertionError("unreachable")
+
+
+def find_card_articles(client, ev: Event, cards: list[list[Filing]], as_of: date) -> tuple[list[list[FoundArticle]], dict]:
+    """cards: 카드마다 그 카드의 공시(접수 순). 카드 순서대로 고른 기사 목록과 검색 통계."""
+    reqs = search_requests(ev)
+    names = mention_names(ev)
+    seen: dict[str, FoundArticle] = {}
+    for i, req in enumerate(reqs):
+        if i and NAVER_DELAY:
+            time.sleep(NAVER_DELAY)
+        for it in parse_naver_items(_send(client, req)):
+            if it.url in seen or not mentions(f"{it.title} {it.description}", names):
+                continue
+            seen[it.url] = FoundArticle(it.url, it.title, it.description, it.published_at.isoformat(),
+                                        it.link or it.url, req.query)
+
+    best: dict[str, tuple[date, int]] = {}  # url → (가까운 앞 공시일, 카드 번호)
+    for a in seen.values():
+        day = date.fromisoformat(a.as_of)
+        if day > as_of or not any(k in f"{a.title} {a.description}" for k in KEYWORDS):
+            continue
+        for ci, fs in enumerate(cards):
+            anchors = [f.rcept_dt for f in fs if f.rcept_dt <= day <= f.rcept_dt + timedelta(days=NEWS_WINDOW_DAYS)]
+            if not anchors:
+                continue
+            shown = [_disclosure(f) for f in fs if f.rcept_dt <= day]
+            if not mentions_contract(f"{a.title} {a.description}", shown):
+                continue
+            old = best.get(a.url)
+            if old is None or max(anchors) > old[0]:
+                best[a.url] = (max(anchors), ci)
+
+    picked: list[list[FoundArticle]] = [[] for _ in cards]
+    titles: list[set] = [set() for _ in cards]
+    for a in sorted(seen.values(), key=lambda a: (a.published_at, a.url)):
+        if a.url not in best:
+            continue
+        ci = best[a.url][1]
+        key = _TITLE_KEY.sub("", a.title.lower())
+        if key in titles[ci] or len(picked[ci]) >= MAX_ARTICLES_PER_CARD:
+            continue
+        titles[ci].add(key)
+        picked[ci].append(a)
+    return picked, {"requests": len(reqs), "candidates": len(seen), "found": sum(map(len, picked))}
+
