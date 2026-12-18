@@ -306,6 +306,18 @@ def card_of(cards, rcept_no):
     return next(c for c in cards if rcept_no in [f["rcept_no"] for f in c.filings])
 
 
+def test_before_window_unrelated_single_contract_that_day_is_not_attached(tmp_path):
+    # 원공시 날짜만 알고, 그날 회사가 낸 체결이 다른 계약 하나뿐이면 원공시로 붙이지 않는다
+    db = synth_db(tmp_path / "x.sqlite", [
+        ("20250110800001", "체결", "다른 계약", "을", None, None, None),
+        ("20250701800001", "정정", "연간 공급", "갑", None, None, "20250110"),
+    ])
+    card = card_of(az.filing_cards(db, X_CORP, date(2025, 6, 1), date(2025, 8, 1)), "20250701800001")
+
+    assert [f["rcept_no"] for f in card.filings] == ["20250701800001"]
+    assert card.original_note is not None
+
+
 def test_before_window_original_is_the_newest_match_not_last_years_same_name_contract(tmp_path):
     # 해마다 같은 이름·상대방(시작일 없음)으로 맺는 계약: 정정은 2025-01-10 원공시의 정정이다
     db = synth_db(tmp_path / "x.sqlite", [

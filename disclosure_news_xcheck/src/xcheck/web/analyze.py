@@ -112,7 +112,7 @@ class Analysis:
     sync: dict = field(default_factory=dict)  # 이번에 받은 기간·새 공시 수
     articles: dict = field(default_factory=dict)  # {found, judged, cached, skipped, failed, unjudged}
     cost_usd: float = 0.0  # 이번 분석에서 쓴 LLM 비용(엔진 호출)
-    skipped: list[str] = field(default_factory=list)  # 키가 없어 건너뛴 단계
+    skipped: list[str] = field(default_factory=list)  # 건너뛴 단계와 사유(키 없음, 원공시 조회 실패 등)
     prior_labels: dict = field(default_factory=lambda: {"articles": 0, "only": 0})  # 이전 판정(Opus) 합친 수(06)
     daily_cap_reached: bool = False  # 하루 비용 상한 때문에 새 판정을 못 함(캐시만)
     budget: dict = field(default_factory=dict)  # 비용 장부: 예상 기사당 비용, 질문당·하루 상한, 오늘 남은 금액
@@ -306,16 +306,19 @@ def _before_window(older: list, keys: set, ref_no: str | None, ref_day: date | N
 
 
 def _original_on_day(store, corp_code: str, day: date, in_window: list, ref_no: str | None, taken: set):
-    """원공시 날짜 하루의 공시 DB 에서 원공시를 찾는다: 번호가 같거나, 열쇠가 맞거나, 그날 체결이 하나뿐이면 그것."""
+    """원공시 날짜 하루의 공시 DB 에서 원공시를 찾는다: 번호가 같거나, 열쇠(그날 안에서는 상대방·계약명)가 맞는 공시가 하나뿐이면 그것.
+    열쇠가 맞지 않는 공시는 그날 체결이 하나뿐이어도 붙이지 않는다(엉뚱한 계약을 원공시로 보이지 않게)."""
     same_day = [f for f in store.contract_filings(corp_code, day, day)
                 if f.status == "체결" and f.rcept_no not in taken]
     if ref_no:
         return next((f for f in same_day if f.rcept_no == ref_no), None)
-    keys = _match_keys(set().union(*(f.contract_keys for f in in_window)))
-    hit = [f for f in same_day if f.contract_keys & keys]
-    if len(hit) == 1:
-        return hit[0]
-    return same_day[0] if len(same_day) == 1 and not hit else None
+    all_keys = set().union(*(f.contract_keys for f in in_window))
+    keys = _match_keys(all_keys)
+    # 날짜가 정해진 하루 안에서는 시작일 없는 (상대방, 계약명)도 같은 계약으로 본다 — 해마다 반복되는 계약과 섞일 일이 없다
+    names = {k[1:3] for k in all_keys if k[0] == "desc"}
+    hit = [f for f in same_day
+           if f.contract_keys & keys or any(k[0] == "desc" and k[1:3] in names for k in f.contract_keys)]
+    return hit[0] if len(hit) == 1 else None
 
 
 def filing_cards(dart_db: Path, corp_code: str, since: date, as_of: date, *,
