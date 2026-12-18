@@ -15,6 +15,8 @@
             기업마다 마지막으로 받은 날(live/company_fetch.sqlite)을 남겨, 다시 물으면 그날 - 3일부터만 받는다
             (늦게 올라온 정정 확인).
 3. 카드     공시 DB(DartStore)에서 기간 안 공시를 읽어 계약별 카드로 묶는다. 기준일 이후 공시는 넣지 않는다.
+            기간 안 정정·해지의 원공시가 기간보다 오래됐으면 공시 DB 에서 찾아 카드 앞에 붙이고(before_window),
+            DB 에도 없으면 카드에 "원공시 90일 이전" 표시(original_note). OpenDART 를 더 부르지는 않는다.
 4. articles 카드마다 공시일 0~+3일 NAVER 기사(계약 관련, 카드당 5건) — xcheck.web.article_search.
 5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
             카드의 기사마다 judgments: [{source: "engine", source_label: "엔진", status, verdicts, …}].
@@ -57,6 +59,7 @@ from xcheck.web.verdicts import Allow
 
 ANALYSIS_DAYS = 90       # 분석 기간: 기준일 - 90일 ~ 기준일
 MAX_RECENT_FILINGS = 20  # 공급계약 공시가 없을 때 보여 줄 최근 공시 수
+ORIGINAL_BEFORE_WINDOW = "원공시 90일 이전"  # 기간 안 정정·해지의 원공시가 공시 DB 에도 없을 때 카드 표시
 
 Progress = Callable[[str, dict], None]
 Partial = Callable[[dict], None]
@@ -73,7 +76,8 @@ class AnalysisError(RuntimeError):
 @dataclass
 class FilingCard:
     """계약 하나: 원공시와 그 정정·해지. 머리 값(계약명·상대방·금액·상태)은 가장 늦은 공시 기준.
-    filings: [{rcept_no, rcept_dt, status, amount_krw, amount_before, changed, url}] 접수 순."""
+    filings: [{rcept_no, rcept_dt, status, amount_krw, amount_before, changed, url, before_window}] 접수 순.
+    before_window: 분석 기간보다 오래된 원공시(정정이 기간 안이라 공시 DB 에서 붙임)."""
     rcept_no: str           # 카드의 첫 공시(대개 원공시)
     rcept_dt: str           # 카드의 가장 늦은 접수일(ISO) — 카드 정렬 기준
     status: str
@@ -87,6 +91,7 @@ class FilingCard:
     # 기사마다 {url, title, description, published_at, link, as_of, judgments: [{source, source_label, …}]}
     articles: list[dict] = field(default_factory=list)
     pending: bool = False  # 기사 판정이 아직 남음(진행 중 부분 결과에서만 True)
+    original_note: str | None = None  # 원공시를 찾지 못한 정정·해지 카드면 ORIGINAL_BEFORE_WINDOW
     source_filings: list = field(default_factory=list, repr=False, compare=False)  # 기사 검색용 Filing
 
     def to_json(self) -> dict:
@@ -208,6 +213,9 @@ def sync_filings(paths: Paths, company: CorpEntry, since: date, as_of: date, dar
 
 # ---------- 3. 카드 ----------
 
+EARLIEST = date(1990, 1, 1)  # 기간 앞 원공시를 찾을 때 시작일
+
+
 def _iso(d) -> str | None:
     return d.isoformat() if d else None
 
@@ -216,16 +224,27 @@ def filing_cards(dart_db: Path, corp_code: str, since: date, as_of: date) -> lis
     """기간 안 공급계약 공시를 계약별로 묶는다(정정은 원공시 번호 또는 (상대방, 계약명, 시작일)로 잇는다)."""
     from xcheck.verify.disclosures import DartStore
 
+    store = DartStore(Path(dart_db))
     groups: list[tuple[set, list]] = []
-    for f in DartStore(Path(dart_db)).contract_filings(corp_code, since, as_of):
+    for f in store.contract_filings(corp_code, since, as_of):
         g = next((g for g in groups if g[0] & f.contract_keys), None)
         if g is None:
             groups.append((set(f.contract_keys), [f]))
         else:
             g[0].update(f.contract_keys)
             g[1].append(f)
+    older: list | None = None  # 기간 앞 공시(필요할 때 한 번만 읽음)
     cards = []
-    for _, fs in groups:
+    for keys, in_window in groups:
+        before: list = []
+        if in_window[0].status != "체결":  # 원공시 없이 정정·해지로 시작하는 계약
+            if older is None:
+                older = store.contract_filings(corp_code, EARLIEST, since - timedelta(days=1))
+            for f in reversed(older):  # 최근 것부터 이어 가며(정정의 정정) 같은 계약을 모은다
+                if f.contract_keys & keys:
+                    keys |= f.contract_keys
+                    before.insert(0, f)
+        fs = before + in_window
         last = fs[-1]
         amount = next((f.amount_krw for f in reversed(fs) if f.amount_krw is not None), None)
         cards.append(FilingCard(
@@ -233,10 +252,12 @@ def filing_cards(dart_db: Path, corp_code: str, since: date, as_of: date) -> lis
             contract_name=last.contract_name or fs[0].contract_name,
             counterparty=last.counterparty or fs[0].counterparty, amount_krw=amount,
             sales_ratio=next((f.sales_ratio for f in reversed(fs) if f.sales_ratio is not None), None),
-            start_date=_iso(last.start_date), end_date=_iso(last.end_date), source_filings=list(fs),
+            start_date=_iso(last.start_date), end_date=_iso(last.end_date), source_filings=list(in_window),
+            original_note=None if fs[0].status == "체결" else ORIGINAL_BEFORE_WINDOW,
             filings=[{"rcept_no": f.rcept_no, "rcept_dt": f.rcept_dt.isoformat(), "status": f.status,
                       "amount_krw": f.amount_krw, "amount_before": f.amount_before,
-                      "changed": sorted(f.changed), "orig_rcept_no": f.orig_rcept_no, "url": dart_url(f.rcept_no)}
+                      "changed": sorted(f.changed), "orig_rcept_no": f.orig_rcept_no, "url": dart_url(f.rcept_no),
+                      "before_window": f.rcept_dt < since}
                      for f in fs]))
     cards.sort(key=lambda c: (c.rcept_dt, c.rcept_no), reverse=True)
     return cards

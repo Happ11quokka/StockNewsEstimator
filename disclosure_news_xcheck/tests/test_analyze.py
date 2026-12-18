@@ -246,6 +246,29 @@ def test_correction_is_grouped_with_its_original_on_one_card(paths):
     assert az.filing_cards(paths.dart_db, "00877059", date(2023, 2, 1), date(2023, 7, 3)) != cards  # 기준일 이후 제외
 
 
+def test_correction_in_window_gets_its_older_original_from_the_filings_db(paths):
+    # 정정은 07-04(기간 안), 원공시 03-02 Pfizer 는 기간(03-03 ~) 밖이지만 공시 DB 에 있다
+    cards = az.filing_cards(paths.dart_db, "00877059", date(2023, 3, 3), date(2023, 7, 4))
+
+    pfizer = next(c for c in cards if CORRECTION in [f["rcept_no"] for f in c.filings])
+    assert [(f["rcept_no"], f["before_window"]) for f in pfizer.filings] == [
+        ("20230302800001", True), (CORRECTION, False)]
+    assert pfizer.rcept_no == "20230302800001" and pfizer.original_note is None
+    assert [f.rcept_no for f in pfizer.source_filings] == [CORRECTION]  # 기사 검색은 기간 안 공시로만
+
+
+def test_correction_without_its_original_in_the_db_is_marked(tmp_path):
+    db = build_dart_db(tmp_path / "no_original.sqlite", drop_rcept_nos=("20230302800001",))
+    cards = az.filing_cards(db, "00877059", date(2023, 3, 3), date(2023, 7, 4))
+
+    pfizer = next(c for c in cards if CORRECTION in [f["rcept_no"] for f in c.filings])
+    assert [f["rcept_no"] for f in pfizer.filings] == [CORRECTION]
+    assert pfizer.original_note == az.ORIGINAL_BEFORE_WINDOW == "원공시 90일 이전"
+    assert pfizer.to_json()["original_note"] == "원공시 90일 이전"
+    plain = next(c for c in cards if c.rcept_no == ORIGINAL)  # 원공시가 기간 안인 계약은 표시 없음
+    assert plain.original_note is None
+
+
 def test_asking_again_does_not_refetch_except_the_overlap_for_late_corrections(fake_dart, paths):
     run("삼성중공업", fake_dart, paths)
     fake_dart.lists.clear()

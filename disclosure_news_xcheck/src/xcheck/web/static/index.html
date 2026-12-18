@@ -391,7 +391,7 @@ function drawAnalysis(a, running){
     <div class="note" style="margin-top:6px">${c.sales_ratio!=null?`매출 대비 ${c.sales_ratio}% · `:""}${c.start_date||""}${c.end_date?" ~ "+c.end_date:""}</div>
     <div style="margin-top:6px">${c.filings.map(f=>`<div style="display:flex;gap:8px;align-items:center;font-size:13px;margin:2px 0">
       <span style="color:var(--muted)">${f.rcept_dt}</span>${badge(f.status)}<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.rcept_no)}</a>
-      ${f.amount_before!=null?`<span class="note" style="margin:0">계약금액 ${won(f.amount_before)} → ${won(f.amount_krw)}</span>`:""}</div>`).join("")}</div>
+      ${f.amount_before!=null?`<span class="note" style="margin:0">계약금액 ${won(f.amount_before)} → ${won(f.amount_krw)}</span>`:""}${f.before_window?`<span class="note" style="margin:0">(분석 기간 이전)</span>`:""}</div>`).join("")}${c.original_note?`<div class="note" style="margin:2px 0">${esc(c.original_note)}</div>`:""}</div>
     ${c.pending ? `<div class="note" style="margin-top:8px">${running===false?"판정 못 함 (분석이 중간에 멈춤)":"관련 기사 "+(c.articles||[]).length+"건 판정 중"}${running?` <span class="dots"></span>`:""}</div>` : drawArticles(c)}
   </div>`).join("");
 }
