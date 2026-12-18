@@ -51,9 +51,10 @@ def test_chat_about_the_shown_company_gets_its_saved_analysis_summary_in_context
     assert "본문 요약" not in ctx and "pending" not in ctx and "description" not in ctx
     payload = json.loads(ctx.strip().splitlines()[-1])  # 마지막 줄: 한 줄 JSON 요약
     assert payload == chat.analysis_brief(az.load_analysis(paths, "010140"))
-    # 도구는 그대로(분석을 시작하는 도구 없음)
+    # 조회 도구 + 수동 갱신 도구(티켓 10). 분석을 시작하는 도구는 없음
     assert {t.name for t in http.seen["tools"]} == {"list_companies", "search_disclosures", "search_news", "get_article",
-                                                    "live_stats", "list_analyzed_companies", "get_company_analysis"}
+                                                    "live_stats", "list_analyzed_companies", "get_company_analysis",
+                                                    "start_refresh", "refresh_status"}
 
 
 def test_corp_code_alone_finds_the_saved_analysis(http, paths):  # noqa: F811

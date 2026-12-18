@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
@@ -41,7 +42,10 @@ SYSTEM = """당신은 한국 상장사의 '단일판매·공급계약' 공시와
 - 사실은 반드시 도구로 조회한 데이터에서만 말합니다. 데이터에 없으면 없다고 말합니다. 주가 전망이나 투자 조언은 하지 않습니다.
 - 공시를 근거로 말할 때는 접수번호를 [20260102800222] 형식으로 붙입니다.
 - 금액은 억·조 단위로 읽기 쉽게 씁니다(예: 7,211억 원).
-- 한국어로, 짧고 구조적으로 답합니다. 표가 도움이 되면 마크다운 표를 씁니다."""
+- 한국어로, 짧고 구조적으로 답합니다. 표가 도움이 되면 마크다운 표를 씁니다.
+- 사용자가 데이터 갱신(새 공시 받기)을 요청하면 start_refresh 를 부릅니다(도구가 있을 때만). 갱신은 DART 공급계약 공시와
+  상장사 목록만 새로 받고 LLM 비용이 들지 않으며 몇 분 걸립니다. 기업 분석 결과(기사 판정)는 바뀌지 않으니, 새 공시까지
+  판정하려면 검색창에서 그 기업을 다시 분석하라고 알려 줍니다. 진행 상황을 물으면 refresh_status 를 씁니다."""
 
 
 def _verdict_brief(v: dict) -> dict:
@@ -152,9 +156,18 @@ def company_context(data_dir: Path, *, stock_code: str | None = None, corp_code:
     return "\n".join(lines)
 
 
-def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
-    """데이터를 닫아 넣은 조회 전용 도구 함수들. 반환값은 JSON 문자열.
-    data_dir 가 있으면 기업 분석 결과 조회 도구(list_analyzed_companies, get_company_analysis)를 더한다."""
+@dataclass(frozen=True)
+class RefreshHook:
+    """챗봇이 부를 수 있는 수동 갱신(티켓 10). start() → {started, message, ...}, status() → 갱신 상태.
+    갱신은 DART 공시·상장사 목록만 받는다(LLM 없음). 쿨다운·실행 중 여부는 웹 앱(app.chat_refresh_hook)이 지킨다."""
+    start: Callable[[], dict]
+    status: Callable[[], dict]
+
+
+def make_tools(data: LiveData, data_dir: Path | None = None, refresh: RefreshHook | None = None) -> list:
+    """데이터를 닫아 넣은 도구 함수들. 반환값은 JSON 문자열. 분석·판정을 시작하는 도구는 없다.
+    data_dir 가 있으면 기업 분석 결과 조회 도구(list_analyzed_companies, get_company_analysis)를,
+    refresh 가 있으면 수동 갱신 도구(start_refresh, refresh_status)를 더한다."""
 
     def dump(x) -> str:
         return json.dumps(x, ensure_ascii=False, default=str)
@@ -213,6 +226,19 @@ def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
         return dump({"news": data.news_stats(), "disclosures": data.disclosure_stats()})
 
     tools = [list_companies, search_disclosures, search_news, get_article, live_stats]
+    if refresh is not None:
+        @beta_tool
+        def start_refresh() -> str:
+            """데이터 수동 갱신을 시작합니다: DART 새 공급계약 공시와 상장사 목록을 지금 받습니다(LLM 비용 없음, 몇 분).
+            사용자가 갱신·새로고침·최신 공시 반영을 요청할 때만 부릅니다. 이미 돌고 있거나 방금 갱신했으면 시작하지 않고 이유를 돌려줍니다."""
+            return dump(refresh.start())
+
+        @beta_tool
+        def refresh_status() -> str:
+            """갱신 상태: 지금 도는지, 마지막 성공 시각, 다음 자동 갱신 시각, 마지막 결과(새 공시 수)."""
+            return dump(refresh.status())
+
+        tools += [start_refresh, refresh_status]
     if data_dir is None:
         return tools
 
@@ -243,9 +269,11 @@ def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
 
 def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic | None = None,
            data_dir: Path | None = None, on_cost: Callable[[float, str], None] | None = None,
-           budget_usd: float | None = None, context: str | None = None) -> dict:
+           budget_usd: float | None = None, context: str | None = None,
+           refresh: RefreshHook | None = None) -> dict:
     """대화 기록(messages: role/content 텍스트)을 받아 마지막 질문에 답한다. data_dir: 분석 결과가 있는 데이터 폴더.
     context: 시스템 프롬프트 뒤에 붙일 글(화면에 떠 있는 기업의 맥락, company_context). 없으면 SYSTEM 그대로.
+    refresh: 수동 갱신 훅. 있으면 start_refresh / refresh_status 도구를 준다.
     on_cost(비용, 모델): 도구 루프의 응답마다 그 응답의 비용과 실제로 답한 모델(fallback 이면 다른 모델) — 루프가
     중간에 실패해도 그때까지 쓴 비용이 장부에 남는다.
     budget_usd: 쓴 비용이 이만큼에 닿으면 도구 루프를 멈추고 그때까지의 답에 BUDGET_NOTICE 를 붙인다(stopped="budget").
@@ -253,7 +281,7 @@ def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic 
     client = client or anthropic.Anthropic()
     t0 = time.monotonic()
     runner = client.beta.messages.tool_runner(
-        model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM + (context or ""), tools=make_tools(data, data_dir),
+        model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM + (context or ""), tools=make_tools(data, data_dir, refresh),
         messages=[{"role": m["role"], "content": m["content"]} for m in messages],
         output_config={"effort": "low"}, max_iterations=MAX_ITERATIONS,
         betas=[llm_log.FALLBACK_BETA], fallbacks="default",

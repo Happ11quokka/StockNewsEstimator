@@ -8,7 +8,8 @@ import base64
 import os
 import secrets
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timedelta
+import threading
 from functools import lru_cache
 from typing import Callable
 from pathlib import Path
@@ -108,6 +109,44 @@ def refresh_now() -> dict:
     return {"started": refresher.run_in_background()}
 
 
+# ---------- 챗봇에서 수동 갱신(티켓 10) ----------
+
+CHAT_REFRESH_COOLDOWN = timedelta(minutes=10)  # 챗봇으로 시작한 갱신 사이 최소 간격(DART 호출 보호)
+_last_chat_refresh: datetime | None = None
+_chat_refresh_lock = threading.Lock()
+
+
+def chat_refresh_hook() -> chat.RefreshHook:
+    """챗봇의 start_refresh / refresh_status 도구가 부르는 훅. 갱신기(refresher)가 없으면 '쓸 수 없음'을 돌려준다.
+    이미 돌고 있거나, 챗봇으로 시작한 지 CHAT_REFRESH_COOLDOWN 이 안 지났으면 시작하지 않고 이유를 돌려준다."""
+
+    def status() -> dict:
+        if refresher is None:
+            return {"available": False, "message": "갱신기가 꺼져 있습니다"}
+        st = refresher.status()
+        last = st.get("last") or {}
+        return {"available": True, "running": st.get("running"), "last_success_at": st.get("last_success_at"),
+                "next_run": st.get("next_run"),
+                "last": {k: last.get(k) for k in ("dart", "corp_list", "error", "finished_at") if k in last} or None}
+
+    def start() -> dict:
+        global _last_chat_refresh
+        if refresher is None:
+            return {"started": False, "message": "갱신기가 꺼져 있어 수동 갱신을 할 수 없습니다"}
+        with _chat_refresh_lock:
+            now = now_kst()
+            if _last_chat_refresh is not None and now - _last_chat_refresh < CHAT_REFRESH_COOLDOWN:
+                wait = CHAT_REFRESH_COOLDOWN - (now - _last_chat_refresh)
+                return {"started": False,
+                        "message": f"방금 갱신했습니다. {max(1, round(wait.total_seconds() / 60))}분 뒤에 다시 요청하세요"}
+            if not refresher.run_in_background():
+                return {"started": False, "message": "이미 갱신이 돌고 있습니다"}
+            _last_chat_refresh = now
+        return {"started": True, "message": "갱신을 시작했습니다(DART 새 공시·상장사 목록, 몇 분 걸림)"}
+
+    return chat.RefreshHook(start=start, status=status)
+
+
 @app.get("/api/news")
 def news(company: str = "", label: str = "", q: str = "") -> list[dict]:
     return [{k: v for k, v in a.items() if k != "claims"} | {"n_claims": len(a["claims"])}
@@ -202,6 +241,7 @@ def post_chat(req: ChatRequest) -> dict:
                 running=jobs.running_for(corp_code=co.corp_code, stock_code=co.stock_code) is not None)
         return chat.answer(data(), [m.model_dump() for m in req.messages], client=chat_client(),
                            data_dir=config.DATA_DIR, budget_usd=reservation, context=context,
+                           refresh=chat_refresh_hook(),
                            on_cost=lambda cost, model: ledger.draw(hold, cost, kind="chat", note=model))
     except anthropic.AuthenticationError as e:
         raise HTTPException(401, "Anthropic 인증 실패: .env 의 ANTHROPIC_API_KEY 를 확인하세요") from e
