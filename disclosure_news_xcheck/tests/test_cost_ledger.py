@@ -76,7 +76,6 @@ def test_question_cap_judges_newest_articles_first_and_counts_the_rest_as_skippe
 
 def test_default_caps_judge_everything_and_record_the_cost(world, clock):
     led = ledger(world, clock)
-    world["llm"].tag = None  # xcheck.llm.LLM 처럼 태그 칸이 있는 클라이언트
 
     res = ask(world, led)
 
@@ -87,6 +86,31 @@ def test_default_caps_judge_everything_and_record_the_cost(world, clock):
     recs = [json.loads(x) for x in world["llm"].log_path.read_text().splitlines()]
     assert sum(r["cost_usd"] for r in recs[4:]) == pytest.approx(JUDGED * COST)
     assert world["llm"].tag.startswith("live-analysis:010140:")
+
+
+class SharedLogLLM(FakeEngineLLM):
+    """같은 LLM 로그에 다른 분석(다른 태그)의 엔진 호출 줄이 끼어든다 — 동시에 도는 두 분석."""
+
+    def json(self, **kw):
+        with self.log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"purpose": "extract_claims", "cost_usd": 0.5, "tag": "live-analysis:other"}) + "\n")
+        out = super().json(**kw)
+        with self.log_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"purpose": "judge_narrative", "cost_usd": 0.25, "tag": "live-analysis:other"}) + "\n")
+        return out
+
+
+def test_interleaved_analyses_are_billed_only_for_their_own_calls(world, clock):
+    led = ledger(world, clock, question_cap_usd=1.0)
+    llm = SharedLogLLM(world["llm"].log_path)
+
+    res = ask(world, led, llm=llm)
+
+    assert res["articles"]["judged"] == JUDGED
+    assert res["cost_usd"] == pytest.approx(JUDGED * COST)
+    assert led.spent_today() == pytest.approx(JUDGED * COST)  # 다른 분석의 $0.75 x 6 은 들어가지 않는다
+    per_article = [a["judgments"][0]["cost_usd"] for c in res["filings"] for a in c["articles"]]
+    assert per_article == pytest.approx([COST] * JUDGED)
 
 
 def test_daily_cap_returns_cached_only_with_a_notice_and_no_llm_call(world, clock):

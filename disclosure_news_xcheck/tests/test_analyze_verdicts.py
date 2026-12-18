@@ -60,13 +60,15 @@ class FakeEngineLLM:
 
     def __init__(self, log_path: Path, fail_on: str | None = None):
         self.log_path, self.fail_on, self.calls = Path(log_path), fail_on, []
+        self.tag: str | None = None  # xcheck.llm.LLM 처럼: 있으면 로그 줄마다 기록
 
     def json(self, *, purpose, user, **kw):
         self.calls.append(purpose)
         if self.fail_on and self.fail_on in user:
             raise RuntimeError("LLM down")
         with self.log_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"purpose": purpose, "cost_usd": self.COST}) + "\n")
+            f.write(json.dumps({"purpose": purpose, "cost_usd": self.COST, **({"tag": self.tag} if self.tag else {})})
+                    + "\n")
         assert purpose == "extract_claims", purpose
         m = re.search(r"\d[\d,]*(?:조\s*\d*)?억원", user.split("기사:", 1)[1])
         return {"company": "삼성중공업",

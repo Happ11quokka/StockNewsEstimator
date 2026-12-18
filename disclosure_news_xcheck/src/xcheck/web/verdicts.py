@@ -79,19 +79,24 @@ def _log_size(llm) -> int:
 
 
 def _log_cost(llm, start: int) -> float:
-    """LLM 비용 로그에서 start 바이트 이후 엔진 호출 비용 합(캐시 재생은 0)."""
+    """LLM 비용 로그에서 start 바이트 이후 이 클라이언트의 엔진 호출 비용 합(캐시 재생은 0).
+    로그는 여러 분석이 같이 쓰므로, 클라이언트에 태그(llm.tag, 분석마다 고유 — analyze.add_verdicts)가 있으면
+    그 태그 줄만 센다. 태그가 없는 클라이언트(테스트 대역·CLI)는 엔진 호출 줄을 모두 센다."""
     p = getattr(llm, "log_path", None)
     if p is None or not Path(p).exists():
         return 0.0
+    tag = getattr(llm, "tag", None)
     with Path(p).open("rb") as f:
         f.seek(start)
         data = f.read()
     total = 0.0
     for line in data.splitlines():
-        if line.strip():
+        try:
             rec = json.loads(line)
-            if rec.get("purpose") in ENGINE_PURPOSES:
-                total += rec.get("cost_usd", 0.0) or 0.0
+        except ValueError:  # 다른 쓰기와 겹쳐 잘린 줄
+            continue
+        if rec.get("purpose") in ENGINE_PURPOSES and (tag is None or rec.get("tag") == tag):
+            total += rec.get("cost_usd", 0.0) or 0.0
     return total
 
 

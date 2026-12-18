@@ -401,6 +401,10 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
         raise AnalysisError("verdicts", f"LLM 클라이언트: {type(e).__name__}: {e}", partial=result) from e
     if items and llm is None:
         result.skipped.append("판정: ANTHROPIC_API_KEY 없음")
+    if llm is not None and hasattr(llm, "tag"):
+        # 기존 LLM 호출 로그에서 이 분석의 호출(과 비용)만 골라내는 열쇠. 로그는 동시에 도는 분석들이 같이 쓴다
+        llm.tag = (f"live-analysis:{co.stock_code}:{now_kst().isoformat(timespec='seconds')}"
+                   f":{uuid.uuid4().hex[:6]}")
     budget = on_cost = None
     if ledger is not None and llm is not None:
         allow, budget, on_cost = _with_budget(result, ledger, llm, allow)
@@ -422,15 +426,13 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
 
 
 def _with_budget(result: Analysis, ledger: CostLedger, llm, allow: Allow | None):
-    """비용 장부로 판정 여부를 정하는 allow 와 실제 비용을 적는 on_cost. LLM 로그 줄에는 분석 태그를 단다."""
+    """비용 장부로 판정 여부를 정하는 allow 와 실제 비용을 적는 on_cost."""
     from xcheck.web.cost_ledger import QuestionBudget, estimate_article_cost
 
     budget = QuestionBudget(ledger, estimate_article_cost(getattr(llm, "log_path", None)))
     result.daily_cap_reached = ledger.remaining() < budget.estimate_usd
     result.budget = {"estimate_per_article_usd": round(budget.estimate_usd, 6),
                      "question_cap_usd": ledger.question_cap_usd, "daily_cap_usd": ledger.daily_cap_usd}
-    if hasattr(llm, "tag"):  # 기존 LLM 호출 로그에서 이 분석의 호출(과 비용)을 골라낼 수 있게
-        llm.tag = f"live-analysis:{result.company.stock_code}:{now_kst().isoformat(timespec='seconds')}"
     corp = result.company.stock_code
 
     def allow_with_budget(item) -> bool:
