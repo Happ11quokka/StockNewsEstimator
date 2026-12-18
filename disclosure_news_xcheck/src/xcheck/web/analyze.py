@@ -396,7 +396,7 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
     allow(기사) → False 면 그 기사는 판정하지 않고 생략으로 센다(최신 기사부터 묻는다).
     on_partial(결과 JSON) 은 공시 카드별 부분 결과를 받는다(Jobs 가 작업 조회에 싣는다).
     ledger: 비용 장부(질문당·하루 상한). None 이면 상한 없음(테스트·CLI).
-    clock: 기사 검색 캐시(6시간)의 시계. 기본은 KST 지금."""
+    clock: 기사 검색 캐시(6시간)와 LLM 호출 태그의 시계. 기본은 KST 지금."""
     paths = Paths(Path(data_dir))
     clients = clients or Clients.from_env()
     report = progress or (lambda _stage, _info: None)
@@ -555,7 +555,7 @@ def add_verdicts(result: Analysis, paths: Paths, clients: Clients, report: Progr
         result.skipped.append("판정: ANTHROPIC_API_KEY 없음")
     if llm is not None and hasattr(llm, "tag"):
         # 기존 LLM 호출 로그에서 이 분석의 호출(과 비용)만 골라내는 열쇠. 로그는 동시에 도는 분석들이 같이 쓴다
-        llm.tag = (f"live-analysis:{co.stock_code}:{now_kst().isoformat(timespec='seconds')}"
+        llm.tag = (f"live-analysis:{co.stock_code}:{clock().isoformat(timespec='seconds')}"
                    f":{uuid.uuid4().hex[:6]}")
     budget = on_cost = None
     if ledger is not None and llm is not None:

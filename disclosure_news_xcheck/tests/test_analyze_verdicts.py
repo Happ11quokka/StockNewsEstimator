@@ -223,6 +223,18 @@ def test_repeat_question_within_six_hours_reuses_the_article_search(world):
     assert len(world["naver"].requests) == 2 * searched  # 6시간이 지나면 다시 찾는다
 
 
+def test_llm_tag_uses_the_injected_clock(world):
+    from datetime import datetime
+
+    from xcheck.timeutil import KST
+
+    clients = Clients(dart=lambda: world["dart"], naver=lambda: world["naver"].client(), llm=lambda: world["llm"])
+    az.analyze_company("삼성중공업", AS_OF, data_dir=world["paths"].data_dir, clients=clients,
+                       clock=lambda: datetime(2031, 1, 2, 3, 4, 5, tzinfo=KST))
+
+    assert world["llm"].tag.startswith("live-analysis:010140:2031-01-02T03:04:05+09:00:")
+
+
 def test_one_failing_article_does_not_stop_the_others_and_is_not_cached(world, tmp_path):
     world["llm"] = FakeEngineLLM(tmp_path / "log.jsonl", fail_on="VLGC")
 
