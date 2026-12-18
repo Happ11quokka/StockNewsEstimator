@@ -25,6 +25,7 @@ from xcheck.web.live_data import LiveData
 MODEL = os.environ.get("XCHECK_MODEL_CHAT", "claude-sonnet-5-5")
 MAX_TOKENS = 3000  # 답 하나(표 포함)에 충분하고 비용 상한을 지키기 쉬운 크기. 예전 Opus 때는 16000
 MAX_ITERATIONS = 8
+BUDGET_NOTICE = "(이 답에 잡아 둔 비용에 닿아 여기서 멈췄습니다. 질문을 좁혀 다시 물어보세요.)"
 NOT_ANALYZED = "이 기업은 아직 분석되지 않았습니다. 화면 위 검색창(기업 분석)에서 기업명이나 종목코드로 먼저 분석하세요."
 
 SYSTEM = """당신은 한국 상장사의 '단일판매·공급계약' 공시와 그 공시를 다룬 뉴스 기사를 교차검증한 데이터에 답하는 리서치 도우미입니다.
@@ -207,9 +208,13 @@ def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
 
 
 def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic | None = None,
-           data_dir: Path | None = None, on_cost: Callable[[float], None] | None = None) -> dict:
+           data_dir: Path | None = None, on_cost: Callable[[float, str], None] | None = None,
+           budget_usd: float | None = None) -> dict:
     """대화 기록(messages: role/content 텍스트)을 받아 마지막 질문에 답한다. data_dir: 분석 결과가 있는 데이터 폴더.
-    on_cost(비용): 도구 루프의 응답마다 그 응답의 비용 — 루프가 중간에 실패해도 그때까지 쓴 비용이 장부에 남는다."""
+    on_cost(비용, 모델): 도구 루프의 응답마다 그 응답의 비용과 실제로 답한 모델(fallback 이면 다른 모델) — 루프가
+    중간에 실패해도 그때까지 쓴 비용이 장부에 남는다.
+    budget_usd: 쓴 비용이 이만큼에 닿으면 도구 루프를 멈추고 그때까지의 답에 BUDGET_NOTICE 를 붙인다(stopped="budget").
+    응답 하나의 비용은 미리 알 수 없어서, 닿은 그 응답만큼은 넘을 수 있다."""
     client = client or anthropic.Anthropic()
     t0 = time.monotonic()
     runner = client.beta.messages.tool_runner(
@@ -219,7 +224,7 @@ def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic 
         betas=[llm_log.FALLBACK_BETA], fallbacks="default",
     )
     calls, usage = [], {k: 0 for k in llm_log.USAGE_KEYS}
-    final, cost = None, 0.0
+    final, cost, stopped = None, 0.0, None
     for msg in runner:
         final = msg
         msg_usage = llm_log.usage_of(msg)
@@ -228,17 +233,24 @@ def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic 
         msg_cost = llm_log.cost_usd(msg.model, msg_usage)
         cost += msg_cost
         if on_cost is not None:
-            on_cost(msg_cost)
+            on_cost(msg_cost, msg.model)
         calls += [b.name for b in msg.content if b.type == "tool_use"]
+        if budget_usd is not None and cost + 1e-9 >= budget_usd and msg.stop_reason == "tool_use":
+            stopped = "budget"  # 다음 응답을 부르지 않는다
+            break
     if final is None:
         return {"text": "응답이 없습니다.", "tools": [], "usage": usage}
     if final.stop_reason == "refusal":
         text = "이 질문에는 답할 수 없습니다."
     else:
-        text = "\n".join(b.text for b in final.content if b.type == "text").strip() or "(답 없음)"
+        text = "\n".join(b.text for b in final.content if b.type == "text").strip()
+        text = f"{text}\n\n{BUDGET_NOTICE}".strip() if stopped else (text or "(답 없음)")
     cost = round(cost, 6)
     _log(usage, final.model, cost, round(time.monotonic() - t0, 2), calls)
-    return {"text": text, "tools": calls, "usage": usage, "cost_usd": cost, "model": final.model}
+    out = {"text": text, "tools": calls, "usage": usage, "cost_usd": cost, "model": final.model}
+    if stopped:
+        out["stopped"] = stopped
+    return out
 
 
 def _log(usage: dict, model: str, cost: float, latency: float, tools: list[str]) -> None:

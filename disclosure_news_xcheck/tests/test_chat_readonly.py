@@ -206,3 +206,62 @@ def test_chat_cost_is_recorded_even_when_the_tool_loop_fails_midway(http, monkey
     one_message = (1000 * 2.00 + 200 * 10.00) / 1e6  # Sonnet 5.5 단가, 첫 응답 하나
     assert http.ledger.spent_today() == pytest.approx(one_message)
     assert http.ledger.remaining() == pytest.approx(5.0 - one_message)  # 예약은 풀렸다
+
+
+ONE_MESSAGE = (1000 * 2.00 + 200 * 10.00) / 1e6  # Sonnet 5.5 단가로 응답 하나(_msg)
+
+
+def _runner_client(messages_then):
+    """tool_runner 가 messages_then() 제너레이터를 돌려주는 클라이언트."""
+    return lambda: SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(
+        tool_runner=lambda **kw: messages_then())))
+
+
+def test_answer_stops_the_tool_loop_once_its_budget_is_spent(live, paths):  # noqa: F811
+    pulled = []
+
+    def runner():
+        for i in range(4):
+            pulled.append(i)
+            yield _msg([SimpleNamespace(type="tool_use", name="x")], "tool_use")
+
+    out = chat.answer(live, [{"role": "user", "content": "q"}], client=_runner_client(runner)(),
+                      data_dir=paths.data_dir, budget_usd=1.5 * ONE_MESSAGE)
+
+    assert pulled == [0, 1]  # 두 번째 응답에서 예산에 닿아 세 번째는 부르지 않는다
+    assert out["stopped"] == "budget" and chat.BUDGET_NOTICE in out["text"]
+    assert out["cost_usd"] == pytest.approx(2 * ONE_MESSAGE)
+
+
+def test_http_chat_stops_at_its_reservation_and_counts_spend_once_while_running(http, monkeypatch):
+    monkeypatch.setattr(web_app, "CHAT_ESTIMATE_USD", 1.5 * ONE_MESSAGE)
+    seen_remaining = []
+
+    def runner():
+        yield _msg([SimpleNamespace(type="tool_use", name="x")], "tool_use")
+        seen_remaining.append(http.ledger.remaining())
+        yield _msg([SimpleNamespace(type="tool_use", name="x")], "tool_use")
+        raise AssertionError("예약에 닿았으면 더 부르지 않는다")
+
+    monkeypatch.setattr(web_app, "chat_client", _runner_client(runner))
+    body = ask(http).json()
+
+    # 도는 동안: 상한 - 예약(1.5 응답분)만 빠진다(쓴 1 응답분을 예약과 겹쳐 세지 않음)
+    assert seen_remaining == [pytest.approx(5.0 - 1.5 * ONE_MESSAGE)]
+    assert body["stopped"] == "budget"
+    assert http.ledger.spent_today() == pytest.approx(2 * ONE_MESSAGE)  # 끝나면 실제 비용만
+    assert http.ledger.remaining() == pytest.approx(5.0 - 2 * ONE_MESSAGE)
+
+
+def test_http_chat_records_the_model_that_actually_answered(http, monkeypatch):
+    import sqlite3
+
+    def runner():
+        yield _msg([SimpleNamespace(type="text", text="답")], model="claude-opus-5-5")  # fallback 모델이 답함
+
+    monkeypatch.setattr(web_app, "chat_client", _runner_client(runner))
+    body = ask(http).json()
+
+    assert body["model"] == "claude-opus-5-5"
+    with sqlite3.connect(http.ledger.path) as con:
+        assert [r[0] for r in con.execute("select note from spend where kind='chat'")] == ["claude-opus-5-5"]
