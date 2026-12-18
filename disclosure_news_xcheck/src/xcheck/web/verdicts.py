@@ -104,9 +104,11 @@ def _judgment(status: str, version: str, item: FoundArticle, **kw) -> dict:
 
 def judge_articles(items: list[FoundArticle], *, stock_code: str, llm, store, cache: VerdictCache,
                    allow: Allow | None = None,
-                   report: Callable[[dict], None] = lambda _c: None) -> tuple[dict[str, dict], dict]:
+                   report: Callable[[dict], None] = lambda _c: None,
+                   on_judged: Callable[[FoundArticle, dict], None] | None = None) -> tuple[dict[str, dict], dict]:
     """기사마다 엔진 판정 하나. ({url: judgment}, 상태별 개수 + cost_usd).
-    report(counts) 는 기사 하나가 끝날 때마다 {done, total, judged, cached, skipped, failed, unjudged}."""
+    기사 하나가 끝날 때마다 on_judged(기사, judgment) 다음에 report(counts) {done, total, judged, cached, skipped,
+    failed, unjudged}. 순서: 캐시 적중 먼저, 나머지는 카드와 상관없이 최신 기사부터."""
     version = engine.ENGINE_VERSION  # 부를 때 읽는다(올리면 바로 새 키)
     out: dict[str, dict] = {}
     counts = {"done": 0, "total": len(items), **{s: 0 for s in STATUSES}}
@@ -114,6 +116,8 @@ def judge_articles(items: list[FoundArticle], *, stock_code: str, llm, store, ca
 
     def done(item: FoundArticle, j: dict) -> None:
         out[item.url] = j
+        if on_judged is not None:
+            on_judged(item, j)
         counts[j["status"]] += 1
         counts["done"] += 1
         report(dict(counts))
