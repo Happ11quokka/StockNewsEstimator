@@ -81,7 +81,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     from xcheck.gold import cli as gold_cli
     gold_cli.add_parser(sub)
+
+    w = sub.add_parser("web", help="실시간 뉴스·공시·질문 챗봇 웹 화면")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--port", type=int, default=8000)
+    w.set_defaults(func=cmd_web)
     return parser
+
+
+def cmd_web(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    print(f"http://{args.host}:{args.port}")
+    uvicorn.run("xcheck.web.app:app", host=args.host, port=args.port)
+    return 0
 
 
 def cmd_verify(args: argparse.Namespace) -> int:

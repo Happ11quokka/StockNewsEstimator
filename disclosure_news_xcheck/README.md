@@ -136,12 +136,32 @@ CI는 기사 단위 부트스트랩 2,000회입니다. test는 기사 468건, �
 | 01–10 | 키 연결, 사건 데이터셋, verify(CLI·API), 필드 확장, judge 라벨링, run_eval, 테스트 잠금·통과 기준, judge 검수, NAVER HUB·OpenDART 수집 | 완료 |
 | 11 | dev 튜닝 + 중간 테스트 | 완료 (test 접근 1/2, 통과) |
 | 16–20 | FinDVer, 규칙 숫자 정답, 변형 테스트, 평가 통합·통과 기준 v2, 상대방 실명 불일치·기업 별칭 | 완료 |
-| 12 | 최종 테스트(접근 2/2) + 전체 데이터 재튜닝 | **다음** |
-| 13 | 실시간 검증 — 2026 공시 186사건 · NAVER 기사 561건 동결 완료, 라벨·엔진 평가 남음 | 진행 중 |
-| 14 | 데모 3종 명령 + 결과 리포트 | 대기 (12·13 뒤) |
-| 15 | (stretch) 판정 분류기 비교 | 선택 |
+| 13 | 실시간 검증 — 2026 공시 186사건 · NAVER 기사 561건 동결, Claude Opus 판정 | 완료 (엔진 평가는 생략) |
+| 14 | 데모 → 웹 화면 `xcheck web` (실시간 뉴스 · 실시간 공시 · 질문 챗봇) | 완료 |
+| 12 | 최종 테스트(접근 2/2) + 전체 재튜닝 | 하지 않음 (2026-12-18 마무리 결정) |
+| 15 | (stretch) 판정 분류기 비교 | 하지 않음 |
 
 마감 2026-12-13. 스펙: [`.scratch/xcheck-v1/spec.md`](.scratch/xcheck-v1/spec.md) · 티켓: [`.scratch/xcheck-v1/issues/`](.scratch/xcheck-v1/issues/) · 조사 노트: [`.scratch/xcheck-v1/notes/`](.scratch/xcheck-v1/notes/)
+
+---
+
+## 웹 화면 (실시간 뉴스 · 실시간 공시 · 질문 챗봇)
+
+```bash
+uv run xcheck web                     # http://127.0.0.1:8000
+```
+
+<p align="center">
+  <img src="docs/presentation/web_news.png" alt="실시간 뉴스 화면" width="850" />
+</p>
+
+| 화면 | 내용 |
+|---|---|
+| 실시간 뉴스 | 2026년 공급계약 기사 561건과 주장별 판정(일치 / 정정 후 일치 / 불일치 / 판단불가), 근거 공시 접수번호(DART 링크). 기사마다 "xcheck 엔진으로 다시 검증" 버튼 |
+| 실시간 공시 | 2026년 DART 공급계약 공시 369건(체결·정정·해지), 월별 추이, 계약금액 상위 기업, 공시별 연결 기사 |
+| 질문하기 | Claude(claude-opus-5-5)가 공시·기사 데이터를 도구로 조회해 답하고 접수번호를 붙임 |
+
+화면의 지표는 `data/live/`·`data/labels/live.run1.jsonl`에서 그대로 셉니다. 엔진 성능 카드는 위 중간 테스트 실측값입니다. 챗봇과 엔진 재검증은 `.env`의 `ANTHROPIC_API_KEY`가 필요하고, 호출 비용은 `runs/llm_calls.jsonl`에 남습니다. 데이터(`data/`)는 git에 없어서 화면을 띄우려면 로컬 데이터가 있어야 합니다.
 
 ---
 
@@ -179,6 +199,7 @@ uv run xcheck findver --split testmini --mode engine   # 외부 벤치마크 (dr
 | `src/xcheck/gold/` · `metamorphic/` · `findver/` | 독립 평가 3종: 규칙 숫자 정답, 변형 테스트, 외부 벤치마크 |
 | `src/xcheck/label/` · `audit/` | Opus judge 라벨링(Batch API)·검수 |
 | `src/xcheck/dart_api/` · `news_api.py` | OpenDART·NAVER API HUB 클라이언트 |
+| `src/xcheck/web/` | 웹 화면 — 실시간 데이터 적재(`live_data.py`), 챗봇(`chat.py`), FastAPI(`app.py`), 화면(`static/index.html`) |
 | `src/xcheck/llm.py` | Anthropic 어댑터 — 입력 해시 캐시, 토큰·비용 로그 |
 | `splits/` · `runs/` | 동결 manifest, 실험 로그, 테스트 접근 기록, 통과 기준 |
 | `tests/` | 경계 테스트(`verify`, `run_eval`) + 녹화 픽스처 |

@@ -4,7 +4,7 @@
 
 **Blocked by:** 12, 13
 
-**Status:** ready-for-agent
+**Status:** done (2026-12-18, 대체) — 데모는 웹 화면 `uv run xcheck web`(실시간 뉴스·실시간 공시·질문 챗봇)으로 대체, 결과 정리는 README·그림 3장(docs/presentation/xcheck_v1_diagrams.drawio)
 
 - [ ] 데모 명령 1개로 3종 재현(녹화 응답으로 오프라인 재현 가능)
 - [ ] 결과 리포트: 표·그림 포함, 한계(매경 단일 매체, 뉴스 없는 9개사, 시간 분할 업종 차이, judge와 엔진 동일 계열) 명시
