@@ -1,0 +1,315 @@
+"""기업별 실시간 분석: 물어본 기업 하나만 즉석에서. 주 경계는 하나다.
+
+    result = analyze_company(query, as_of, progress, data_dir=..., clients=Clients(...))
+
+결과(kind)는 셋 중 하나다.
+- "candidates": 질의가 여러 상장사와 맞는다(Candidates). 사용자가 고른 종목코드로 다시 부른다.
+- "not_found":  맞는 상장사가 없다(NotFound, 비슷한 이름 몇 개).
+- "analysis":   Analysis — 회사, 최근 ANALYSIS_DAYS 일 공급계약 공시 카드(정정은 원공시 카드에 묶음).
+                공급계약 공시가 없으면 최근 공시 목록(제목·날짜·DART 링크).
+
+흐름
+1. company  상장사 목록(볼륨 live/corp_list.json, 없으면 OpenDART 에서 받아 저장) + 별칭 표로 기업 찾기. LLM 없음.
+2. filings  그 기업의 [기준일-90일, 기준일] 공급계약 공시를 OpenDART 에서 받아 공시 DB에 합친다
+            (xcheck.dart_api.sync.fetch_company_filings, 처음 묻는 기업은 기업 표에도 들어감).
+            기업마다 마지막으로 받은 날(live/company_fetch.sqlite)을 남겨, 다시 물으면 그날 - 3일부터만 받는다
+            (늦게 올라온 정정 확인).
+3. 카드     공시 DB(DartStore)에서 기간 안 공시를 읽어 계약별 카드로 묶는다. 기준일 이후 공시는 넣지 않는다.
+
+외부 클라이언트는 자동 갱신과 같은 Clients 묶음으로 주입한다(이 단계는 dart 만 쓴다).
+진행 보고: progress(stage, info) — "company" {corp_code, stock_code, corp_name} → "filings" {filings, new_filings}.
+실패하면 AnalysisError(stage, message). 백그라운드 실행·조회는 Jobs.
+"""
+from __future__ import annotations
+
+import sqlite3
+import threading
+import traceback
+import uuid
+from contextlib import closing
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Callable
+
+from xcheck.dart_api.corp_codes import CorpEntry, load_corp_list, update_corp_list
+from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
+from xcheck.web.live_data import dart_url
+from xcheck.web.refresh import DART_OVERLAP_DAYS, KST, Clients, Paths
+
+ANALYSIS_DAYS = 90       # 분석 기간: 기준일 - 90일 ~ 기준일
+MAX_RECENT_FILINGS = 20  # 공급계약 공시가 없을 때 보여 줄 최근 공시 수
+
+Progress = Callable[[str, dict], None]
+
+
+class AnalysisError(RuntimeError):
+    def __init__(self, stage: str, message: str):
+        super().__init__(f"{stage}: {message}")
+        self.stage = stage
+        self.message = message
+
+
+@dataclass
+class FilingCard:
+    """계약 하나: 원공시와 그 정정·해지. 머리 값(계약명·상대방·금액·상태)은 가장 늦은 공시 기준.
+    filings: [{rcept_no, rcept_dt, status, amount_krw, amount_before, changed, url}] 접수 순."""
+    rcept_no: str           # 카드의 첫 공시(대개 원공시)
+    rcept_dt: str           # 카드의 가장 늦은 접수일(ISO) — 카드 정렬 기준
+    status: str
+    contract_name: str | None
+    counterparty: str | None
+    amount_krw: float | None
+    sales_ratio: float | None
+    start_date: str | None
+    end_date: str | None
+    filings: list[dict] = field(default_factory=list)
+
+    def to_json(self) -> dict:
+        return dict(self.__dict__)
+
+
+@dataclass
+class Analysis:
+    company: CorpEntry
+    as_of: date
+    since: date
+    filings: list[FilingCard]
+    recent_filings: list[dict] = field(default_factory=list)  # 공급계약 공시가 없을 때만: {rcept_no, date, title, url}
+    sync: dict = field(default_factory=dict)  # 이번에 받은 기간·새 공시 수
+    kind: str = "analysis"
+
+    @property
+    def no_contract_filings(self) -> bool:
+        return not self.filings
+
+    def to_json(self) -> dict:
+        return {"kind": self.kind, "company": self.company.to_json(), "as_of": self.as_of.isoformat(),
+                "since": self.since.isoformat(), "no_contract_filings": self.no_contract_filings,
+                "filings": [c.to_json() for c in self.filings], "recent_filings": self.recent_filings,
+                "sync": self.sync}
+
+
+Result = Candidates | NotFound | Analysis
+
+
+# ---------- 1. 기업 찾기 ----------
+
+def load_finder(paths: Paths, dart=None) -> CompanyFinder:
+    """상장사 목록을 읽는다. 볼륨에 없으면 dart 로 받아 저장한다(dart 가 없으면 AnalysisError)."""
+    if not paths.corp_list.exists():
+        if dart is None:
+            raise AnalysisError("company", "상장사 목록이 없고 DART 클라이언트도 없습니다")
+        try:
+            update_corp_list(dart, paths.corp_list)
+        except Exception as e:
+            raise AnalysisError("company", f"상장사 목록 받기 실패: {type(e).__name__}: {e}") from e
+    entries, _ = load_corp_list(paths.corp_list)
+    by_stock, by_corp = default_aliases(paths.dart_db)
+    return CompanyFinder(entries, by_stock, by_corp)
+
+
+def find_company(query: str, *, data_dir: Path, dart=None) -> Found | Candidates | NotFound:
+    return load_finder(Paths(Path(data_dir)), dart).find(query)
+
+
+# ---------- 2. 공시 받기 ----------
+
+def _fetch_state_con(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(path, timeout=30)
+    con.execute("create table if not exists company_fetch(corp_code TEXT PRIMARY KEY, fetched_from TEXT,"
+                " fetched_until TEXT, fetched_at TEXT)")
+    return con
+
+
+def fetched_range(paths: Paths, corp_code: str) -> tuple[date, date] | None:
+    """그 기업 공시를 받아 둔 기간 [from, until] (이어진 한 구간으로 본다). 없으면 None."""
+    with closing(_fetch_state_con(paths.company_fetch)) as con:
+        row = con.execute("select fetched_from, fetched_until from company_fetch where corp_code=?",
+                          (corp_code,)).fetchone()
+    return (date.fromisoformat(row[0]), date.fromisoformat(row[1])) if row else None
+
+
+def mark_fetched(paths: Paths, corp_code: str, start: date, until: date) -> None:
+    with closing(_fetch_state_con(paths.company_fetch)) as con:
+        con.execute("insert into company_fetch values (?,?,?,?) on conflict(corp_code) do update set"
+                    " fetched_from=min(fetched_from, excluded.fetched_from),"
+                    " fetched_until=max(fetched_until, excluded.fetched_until), fetched_at=excluded.fetched_at",
+                    (corp_code, start.isoformat(), until.isoformat(), datetime.now(KST).isoformat(timespec="seconds")))
+        con.commit()
+
+
+def fetch_window(paths: Paths, corp_code: str, since: date, as_of: date) -> date:
+    """이번에 받을 시작일. 받아 둔 기간이 [since, …] 를 덮으면 마지막 받은 날 - DART_OVERLAP_DAYS 부터
+    (늦게 올라온 정정 확인), 아니면 since 부터 전부."""
+    got = fetched_range(paths, corp_code)
+    if got is None or got[0] > since or got[1] < since:
+        return since
+    return min(max(since, got[1] - timedelta(days=DART_OVERLAP_DAYS)), as_of)
+
+
+_DB_LOCK = threading.Lock()  # 같은 프로세스의 두 분석이 공시 DB 에 동시에 합치지 않게
+
+
+def sync_filings(paths: Paths, company: CorpEntry, since: date, as_of: date, dart) -> dict:
+    from xcheck.dart_api.sync import CompanyRef, fetch_company_filings
+
+    start = fetch_window(paths, company.corp_code, since, as_of)
+    with _DB_LOCK:
+        res = fetch_company_filings(dart, paths.dart_db, CompanyRef(company.corp_code, company.stock_code,
+                                                                     company.corp_name),
+                                    start, as_of, work_dir=paths.work / "analyze",
+                                    raw_dir=paths.data_dir / "dart_raw")
+    mark_fetched(paths, company.corp_code, start, as_of)
+    return {"window": [start.isoformat(), as_of.isoformat()], "listed": res.listed,
+            "downloaded": res.downloaded, "new_filings": res.new_filings, "registered": res.registered}
+
+
+# ---------- 3. 카드 ----------
+
+def _iso(d) -> str | None:
+    return d.isoformat() if d else None
+
+
+def filing_cards(dart_db: Path, corp_code: str, since: date, as_of: date) -> list[FilingCard]:
+    """기간 안 공급계약 공시를 계약별로 묶는다(정정은 원공시 번호 또는 (상대방, 계약명, 시작일)로 잇는다)."""
+    from xcheck.verify.disclosures import DartStore
+
+    groups: list[tuple[set, list]] = []
+    for f in DartStore(Path(dart_db)).contract_filings(corp_code, since, as_of):
+        g = next((g for g in groups if g[0] & f.contract_keys), None)
+        if g is None:
+            groups.append((set(f.contract_keys), [f]))
+        else:
+            g[0].update(f.contract_keys)
+            g[1].append(f)
+    cards = []
+    for _, fs in groups:
+        last = fs[-1]
+        amount = next((f.amount_krw for f in reversed(fs) if f.amount_krw is not None), None)
+        cards.append(FilingCard(
+            rcept_no=fs[0].rcept_no, rcept_dt=last.rcept_dt.isoformat(), status=last.status,
+            contract_name=last.contract_name or fs[0].contract_name,
+            counterparty=last.counterparty or fs[0].counterparty, amount_krw=amount,
+            sales_ratio=next((f.sales_ratio for f in reversed(fs) if f.sales_ratio is not None), None),
+            start_date=_iso(last.start_date), end_date=_iso(last.end_date),
+            filings=[{"rcept_no": f.rcept_no, "rcept_dt": f.rcept_dt.isoformat(), "status": f.status,
+                      "amount_krw": f.amount_krw, "amount_before": f.amount_before,
+                      "changed": sorted(f.changed), "orig_rcept_no": f.orig_rcept_no, "url": dart_url(f.rcept_no)}
+                     for f in fs]))
+    cards.sort(key=lambda c: (c.rcept_dt, c.rcept_no), reverse=True)
+    return cards
+
+
+def recent_filings(dart, corp_code: str, since: date, as_of: date) -> list[dict]:
+    rows = dart.list_filings(corp_code, since.strftime("%Y%m%d"), as_of.strftime("%Y%m%d"), pblntf_ty=None)
+    rows = [r for r in rows if r.get("rcept_dt", "") <= as_of.strftime("%Y%m%d")]
+    rows.sort(key=lambda r: (r["rcept_dt"], r["rcept_no"]), reverse=True)
+    return [{"rcept_no": r["rcept_no"], "date": f"{r['rcept_dt'][:4]}-{r['rcept_dt'][4:6]}-{r['rcept_dt'][6:8]}",
+             "title": " ".join((r.get("report_nm") or "").split()), "url": dart_url(r["rcept_no"])}
+            for r in rows[:MAX_RECENT_FILINGS]]
+
+
+# ---------- 주 경계 ----------
+
+def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | None = None, *,
+                    data_dir: Path, clients: Clients | None = None) -> Result:
+    """기업 하나를 분석한다. query 는 기업명·종목코드·별칭, 또는 이미 고른 CorpEntry."""
+    paths = Paths(Path(data_dir))
+    clients = clients or Clients.from_env()
+    report = progress or (lambda _stage, _info: None)
+    dart = clients.dart()
+
+    if isinstance(query, CorpEntry):
+        company = query
+    else:
+        found = load_finder(paths, dart).find(query)
+        if not isinstance(found, Found):
+            return found
+        company = found.company
+    report("company", {"corp_code": company.corp_code, "stock_code": company.stock_code,
+                       "corp_name": company.corp_name})
+
+    since = as_of - timedelta(days=ANALYSIS_DAYS)
+    if dart is None:
+        raise AnalysisError("filings", "DART_API_KEY 없음")
+    try:
+        sync = sync_filings(paths, company, since, as_of, dart)
+        cards = filing_cards(paths.dart_db, company.corp_code, since, as_of)
+        recent = [] if cards else recent_filings(dart, company.corp_code, since, as_of)
+    except AnalysisError:
+        raise
+    except Exception as e:
+        raise AnalysisError("filings", f"{type(e).__name__}: {e}") from e
+    report("filings", {"filings": sum(len(c.filings) for c in cards), "cards": len(cards),
+                       "new_filings": len(sync["new_filings"])})
+    return Analysis(company, as_of, since, cards, recent, sync)
+
+
+# ---------- 백그라운드 작업 ----------
+
+@dataclass
+class Job:
+    id: str
+    key: str                  # 같은 기업 작업을 찾는 열쇠(corp_code)
+    company: dict
+    status: str = "running"   # running / done / error
+    stage: str | None = None  # 마지막 진행 단계
+    info: dict = field(default_factory=dict)
+    result: dict | None = None
+    error: dict | None = None  # {stage, message}
+    started_at: str = ""
+    finished_at: str | None = None
+
+    def progress(self, stage: str, info: dict) -> None:
+        self.stage, self.info = stage, dict(info)
+
+    def to_json(self) -> dict:
+        return {"job_id": self.id, "status": self.status, "company": self.company, "stage": self.stage,
+                "info": self.info, "result": self.result, "error": self.error,
+                "started_at": self.started_at, "finished_at": self.finished_at}
+
+
+class Jobs:
+    """프로세스 안 백그라운드 분석 작업. 같은 기업 작업이 돌고 있으면 새로 만들지 않고 그 작업을 돌려준다."""
+
+    def __init__(self, keep: int = 200):
+        self._lock = threading.Lock()
+        self._jobs: dict[str, Job] = {}
+        self._keep = keep
+
+    def get(self, job_id: str) -> Job | None:
+        return self._jobs.get(job_id)
+
+    def start(self, key: str, company: dict, run: Callable[[Progress], Result],
+              on_done: Callable[[], None] = lambda: None) -> Job:
+        with self._lock:
+            for j in self._jobs.values():
+                if j.key == key and j.status == "running":
+                    return j
+            job = Job(uuid.uuid4().hex[:12], key, company, started_at=datetime.now(KST).isoformat(timespec="seconds"))
+            self._jobs[job.id] = job
+            for old in list(self._jobs)[:-self._keep]:
+                if self._jobs[old].status != "running":
+                    del self._jobs[old]
+
+        def work():
+            try:
+                job.result = run(job.progress).to_json()
+                job.status = "done"
+            except AnalysisError as e:
+                job.error, job.status = {"stage": e.stage, "message": e.message}, "error"
+            except Exception as e:
+                job.error = {"stage": job.stage or "unknown", "message": f"{type(e).__name__}: {e}",
+                             "trace": traceback.format_exc()[-2000:]}
+                job.status = "error"
+            finally:
+                job.finished_at = datetime.now(KST).isoformat(timespec="seconds")
+                try:
+                    on_done()
+                except Exception:
+                    pass
+
+        threading.Thread(target=work, name=f"xcheck-analyze-{job.id}", daemon=True).start()
+        return job

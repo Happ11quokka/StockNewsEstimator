@@ -76,6 +76,16 @@ class Paths:
     def work(self) -> Path:
         return self.data_dir / "live" / "refresh_work"
 
+    @property
+    def corp_list(self) -> Path:
+        """상장사 목록(OpenDART 기업 고유번호 목록 중 종목코드 있는 것). xcheck.dart_api.corp_codes"""
+        return self.data_dir / "live" / "corp_list.json"
+
+    @property
+    def company_fetch(self) -> Path:
+        """기업별 실시간 분석이 공시를 마지막으로 받은 날(기업마다). xcheck.web.analyze"""
+        return self.data_dir / "live" / "company_fetch.sqlite"
+
 
 def seed_state(seed_dir: Path, data_dir: Path) -> list[str]:
     """영구 볼륨(data_dir)이 비어 있으면 이미지에 든 초기 데이터(seed_dir)를 복사한다. 있는 파일은 덮지 않는다."""

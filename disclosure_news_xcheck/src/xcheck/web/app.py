@@ -1,4 +1,4 @@
-"""웹 화면: 실시간 뉴스 · 실시간 공시 · 질문 챗봇.  실행: uv run xcheck web  (기본 http://127.0.0.1:8000)
+"""웹 화면: 기업 분석 · 실시간 뉴스 · 실시간 공시 · 질문 챗봇.  실행: uv run xcheck web  (기본 http://127.0.0.1:8000)
 
 기존 HTTP API(POST /verify, GET /health)도 같은 서버에 붙는다.
 """
@@ -10,6 +10,7 @@ import secrets
 from contextlib import asynccontextmanager
 from datetime import date
 from functools import lru_cache
+from typing import Callable
 from pathlib import Path
 
 import anthropic
@@ -21,9 +22,10 @@ from xcheck.api import app as api_app
 from xcheck import config
 from xcheck.verify import Article, verify
 from xcheck.verify.disclosures import DartStore
+from xcheck.web import analyze as az
 from xcheck.web import chat
 from xcheck.web.live_data import LiveData
-from xcheck.web.refresh import Refresher, seed_state
+from xcheck.web.refresh import Clients, Refresher, now_kst, seed_state
 
 STATIC = Path(__file__).parent / "static"
 refresher: Refresher | None = None
@@ -162,3 +164,49 @@ def post_chat(req: ChatRequest) -> dict:
         raise HTTPException(401, "Anthropic 인증 실패: .env 의 ANTHROPIC_API_KEY 를 확인하세요") from e
     except anthropic.APIError as e:
         raise HTTPException(502, f"LLM 호출 실패: {e}") from e
+
+
+# ---------- 기업별 실시간 분석 ----------
+
+analysis_clients: Callable[[], Clients] = Clients.from_env  # 테스트에서 대역으로 바꾼다
+jobs = az.Jobs()
+
+
+def today_kst() -> date:
+    return now_kst().date()
+
+
+class AnalyzeRequest(BaseModel):
+    query: str = Field(min_length=1, max_length=100)
+
+
+@app.post("/api/analyze")
+def analyze_start(req: AnalyzeRequest) -> dict:
+    """기업명·종목코드·별칭으로 분석 시작. 모호하면 후보(candidates), 없으면 not_found, 정해지면 작업(job_id).
+    같은 기업 작업이 돌고 있으면 그 작업을 돌려준다. 결과는 GET /api/analyze/{job_id} 로 조회."""
+    clients = analysis_clients()
+    dart = clients.dart()
+    if dart is None:
+        raise HTTPException(503, "기업 분석이 꺼져 있습니다: 서버에 DART_API_KEY 가 없습니다")
+    fixed = Clients(dart=lambda: dart, naver=clients.naver, llm=clients.llm)
+    data_dir, as_of = config.DATA_DIR, today_kst()
+    try:
+        found = az.find_company(req.query, data_dir=data_dir, dart=dart)
+    except az.AnalysisError as e:
+        raise HTTPException(502, str(e)) from e
+    if not isinstance(found, az.Found):
+        return found.to_json()
+    co = found.company
+    job = jobs.start(co.corp_code, co.to_json(),
+                     lambda progress: az.analyze_company(co, as_of, progress, data_dir=data_dir, clients=fixed),
+                     on_done=data.cache_clear)
+    return {"kind": "job", "job_id": job.id, "company": co.to_json(), "status": job.status}
+
+
+@app.get("/api/analyze/{job_id}")
+def analyze_job(job_id: str) -> dict:
+    """작업 상태: running / done(result) / error(error.stage, error.message)."""
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404, "작업 없음")
+    return job.to_json()
