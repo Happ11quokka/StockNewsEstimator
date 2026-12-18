@@ -478,14 +478,14 @@ async function send(){
   $("#q").value = ""; $("#send").disabled = true;
   const gen = state.chatGen, co = state.company;
   state.chat.push({role:"user", content:q}); state.chatPending = true; drawChat(true);
-  const body = {messages: state.chat.filter(m=>!m.error).map(({role,content})=>({role,content}))};
+  const body = {messages: state.chat.filter(m=>!m.error).map(({role,content,tools})=>(tools&&tools.length?{role,content,tools}:{role,content}))};
   if (co) body.company = {stock_code:co.stock_code, corp_code:co.corp_code, corp_name:co.corp_name};
   let reply;
   try{
     const r = await api("/api/chat", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
     const tools = [...new Set(r.tools)];
     if (tools.includes("start_refresh")) followRefresh();
-    reply = {role:"assistant", content:r.text, meta:`${co?co.corp_name+" 기준 · ":""}조회: ${tools.join(", ")||"없음"} · ${r.model||""}`};
+    reply = {role:"assistant", content:r.text, tools, meta:`${co?co.corp_name+" 기준 · ":""}조회: ${tools.join(", ")||"없음"} · ${r.model||""}`};
   }catch(err){
     reply = {role:"assistant", content:`오류: ${err.message}`, error:true};
   }
