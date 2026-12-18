@@ -106,4 +106,6 @@ def test_refresh_update_dart_uses_the_company_fetch_for_every_company_in_the_tab
 
     assert res["window"] == ["2026-06-20", "2026-11-13"] and res["companies"] == 1
     assert res["fetched"] == 10 and res["new_filings"] == SHI_FILINGS
+    assert rf.dart_fetched_through(paths) == date(2026, 11, 13)  # 다음 갱신은 11-10 부터
+    paths.state.unlink()  # 같은 창을 다시 받아도 중복이 없다(녹화 응답이 06-20 창만 있다)
     assert rf.update_dart(paths, date(2026, 11, 13), dart_client)["new_filings"] == []

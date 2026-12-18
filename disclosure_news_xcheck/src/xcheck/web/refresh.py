@@ -1,18 +1,19 @@
-"""웹 화면 자동 갱신: 새 공급계약 공시(OpenDART) → 관련 기사(NAVER API HUB) → Claude Opus 판정 → 화면 데이터에 덧붙임.
+"""웹 화면 자동 갱신(하루 두 번): 새 공급계약 공시(OpenDART)를 공시 DB 에 합치고, 상장사 목록을 하루 1회 다시 받는다.
 
-동결된 live 분할(평가용)은 건드리지 않는다. 화면용 데이터 파일(DATA_DIR/live/*.sqlite, labels/live.run1.jsonl)에
-**새 것만 덧붙이는** 방식이다. 이미 판정한 기사(URL)는 다시 판정하지 않는다.
+기사 검색(NAVER)과 판정(Opus judge)은 하지 않는다. 기사·판정은 기업 분석(xcheck.web.analyze)이 물을 때 한다.
+동결된 live 분할(평가용)은 건드리지 않는다.
 
 한 번 갱신(refresh_once)
-1. DART   DB 의 마지막 2026 공시일 - 3일 ~ 오늘(KST), 기업 표(companies)의 기업마다 공급계약 공시를 받아
-          dart_2026.sqlite 에 없는 접수번호만 넣는다(xcheck.dart_api.sync.fetch_company_filings).
-2. 사건   02 묶기 규칙(group_events)으로 다시 묶고, 최근 공시(since 이후)가 있는 2026 사건만 대상으로 한다.
-3. 기사   대상 사건의 live 검색 계획(plan_requests) + 기업별 최신순 1쪽을 이번 실행 전용 캐시에 받아,
-          02 연결 규칙(attach_news) → live 선별(select_articles, 공시일당 3건)을 그대로 쓴다. 판정한 URL 은 뺀다.
-4. 판정   label.judge 와 같은 프롬프트·모델(claude-opus-5-5)로 1회 판정. 한 번에 max_calls 회까지.
-5. 기록   live_articles 표와 라벨 jsonl 에 덧붙이고, 결과를 refresh_state.json 에 남긴다.
+1. DART      [자동 갱신이 마지막으로 다 받은 날 - 3일, 오늘(KST)], 기업 표(companies)의 기업마다 공급계약 공시를 받아
+             dart_2026.sqlite 에 없는 접수번호만 넣는다(xcheck.dart_api.sync.fetch_company_filings).
+             마지막으로 다 받은 날은 refresh_state.json 의 dart_fetched_through 에 둔다. DB 의 최대 접수일을 쓰지 않는 까닭:
+             기업 분석의 즉석 수집이 한 기업의 최신 공시를 넣으면 다른 기업의 그 사이 공시를 건너뛰게 된다.
+2. 상장사    상장사 목록(live/corp_list.json)이 오늘 받은 것이 아니면 다시 받는다(xcheck.dart_api.corp_codes).
+3. 기록      결과를 refresh_state.json 에 남긴다(Refresher.run → write_state).
 
-키가 없는 단계는 건너뛰고 그 사실을 상태에 남긴다(DART_API_KEY, NAVER_HUB_CLIENT_ID/SECRET, ANTHROPIC_API_KEY).
+키가 없는 단계는 건너뛰고 그 사실을 상태에 남긴다(DART_API_KEY).
+
+아래 '2~3. 사건 · 기사', '4~5. 판정 · 기록' 도우미는 자동 갱신이 더는 부르지 않는다. 기업 분석(03)이 옮겨 쓰는 동안 남겨 둔다.
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ KST = timezone(timedelta(hours=9))
 DART_OVERLAP_DAYS = 3       # 마지막 공시일보다 며칠 앞에서부터 다시 받나(늦게 올라온 정정 대비)
 RECENT_DAYS = 10            # 이 기간 안에 공시가 있는 사건의 기사를 다시 찾는다(기사 창 0~+3일 + 여유)
 MAX_BACK_DAYS = 45          # 오래 멈췄다 다시 돌 때 따라잡는 최대 기간
-MAX_CALLS = 60              # 한 번 갱신에서 judge 호출 상한(호출당 약 $0.05~0.1)
+MAX_CALLS = 60              # judge_and_store 호출 상한(자동 갱신은 더는 판정하지 않음, 03 이 옮겨 쓰는 동안 유지)(호출당 약 $0.05~0.1)
 HISTORY = 30
 NAVER_DELAY = 0.12          # NAVER 호출 사이 쉬는 초(호출 한도 보호)
 
@@ -113,11 +114,31 @@ def last_filing_date(dart_db: Path) -> str:
     return row[0] or "20260101"
 
 
+def dart_fetched_through(paths: Paths) -> date | None:
+    """자동 갱신이 기업 표 전체의 공시를 마지막으로 다 받은 날. 기록 키가 없던 상태 파일이면 마지막 성공 실행의 창 끝."""
+    st = read_state(paths.state)
+    if st.get("dart_fetched_through"):
+        return date.fromisoformat(st["dart_fetched_through"])
+    for run in st.get("history", []):
+        window = (run.get("dart") or {}).get("window")
+        if window:
+            return date.fromisoformat(window[1])
+    return None
+
+
+def _set_dart_fetched_through(paths: Paths, day: date) -> None:
+    st = read_state(paths.state)
+    st["dart_fetched_through"] = day.isoformat()
+    _write_json(paths.state, st)
+
+
 def update_dart(paths: Paths, today: date, client) -> dict:
-    """기업 표의 기업마다 [마지막 공시일 - DART_OVERLAP_DAYS, 오늘] 공급계약 공시를 받아 합친다(기업 단위 수집 함수)."""
+    """기업 표의 기업마다 [마지막으로 다 받은 날 - DART_OVERLAP_DAYS, 오늘] 공급계약 공시를 받아 합친다.
+    기록이 없으면(첫 실행) DB 의 마지막 공시일을 기준으로 한다. 모든 기업을 받은 뒤에만 기록을 오늘로 옮긴다."""
     from xcheck.dart_api.sync import fetch_company_filings
 
-    last = last_filing_date(paths.dart_db)
+    through = dart_fetched_through(paths)
+    last = through.strftime("%Y%m%d") if through else last_filing_date(paths.dart_db)
     start = _date(last) - timedelta(days=DART_OVERLAP_DAYS)
     with closing(sqlite3.connect(f"file:{paths.dart_db}?mode=ro", uri=True)) as con:
         corps = [r[0] for r in con.execute("select corp_code from companies order by corp_code")]
@@ -127,8 +148,20 @@ def update_dart(paths: Paths, today: date, client) -> dict:
                                   raw_dir=paths.data_dir / "dart_raw")
         listed += r.listed
         new += r.new_filings
+    _set_dart_fetched_through(paths, today)
     return {"window": [start.isoformat(), today.isoformat()], "companies": len(corps), "api_calls": client.calls,
             "fetched": listed, "new_filings": sorted(new), "last_before": last}
+
+
+def update_corp_list_daily(paths: Paths, now: datetime, client) -> dict:
+    """상장사 목록이 오늘(KST) 받은 것이 아니면 다시 받는다. 기업 찾기는 검색마다 파일을 읽으므로 다음 검색부터 반영된다."""
+    from xcheck.dart_api.corp_codes import load_corp_list, update_corp_list
+
+    if paths.corp_list.exists():
+        _, fetched_at = load_corp_list(paths.corp_list)
+        if fetched_at and fetched_at[:10] >= now.date().isoformat():
+            return {"skipped": "오늘 이미 받음"}
+    return update_corp_list(client, paths.corp_list, now=now)
 
 
 # ---------- 2~3. 사건 · 기사 ----------
@@ -277,14 +310,15 @@ class Clients:
         return cls(dart, naver, llm)
 
 
-def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date | None = None,
-                 max_calls: int = MAX_CALLS, since: date | None = None) -> dict:
-    from xcheck.label.run import _log_cost, _size
-
+def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date | None = None) -> dict:
+    """한 번 갱신: 공시 병합 + 상장사 목록(하루 1회). clients.naver / clients.llm 은 부르지 않는다."""
     paths = Paths(Path(data_dir))
     paths.work.mkdir(parents=True, exist_ok=True)
     clients = clients or Clients.from_env()
-    today = today or now_kst().date()
+    now = now_kst()
+    if today is not None:
+        now = datetime.combine(today, now.timetz())
+    today = now.date()
     res: dict = {"started_at": now_kst().isoformat(timespec="seconds"), "skipped": []}
 
     errors = res["errors"] = []
@@ -294,32 +328,12 @@ def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date 
     else:
         try:
             res["dart"] = update_dart(paths, today, dart)
-        except Exception as e:  # 공시 수집이 실패해도 이미 있는 공시로 기사 찾기는 한다
+        except Exception as e:  # 공시 수집이 실패해도 상장사 목록은 받는다
             errors.append(f"DART: {type(e).__name__}: {e}"[:500])
-
-    since = since or news_since(paths.labels, today)
-    events = target_events(paths.dart_db, _ymd(since))
-    res["events"] = {"since": since.isoformat(), "targets": len(events)}
-
-    naver = clients.naver() if events else None
-    if events and naver is None:
-        res["skipped"].append("기사: NAVER_HUB_CLIENT_ID/SECRET 없음")
-    picked = []
-    if naver is not None:
         try:
-            picked, res["news"] = find_articles(paths, events, naver, labeled_urls(paths.labels))
+            res["corp_list"] = update_corp_list_daily(paths, now, dart)
         except Exception as e:
-            errors.append(f"기사: {type(e).__name__}: {e}"[:500])
-
-    llm = clients.llm() if picked else None
-    if picked and llm is None:
-        res["skipped"].append("판정: ANTHROPIC_API_KEY 없음")
-    if llm is not None:
-        log_path = getattr(llm, "log_path", None)
-        start = _size(log_path) if log_path else 0
-        res["judge"] = judge_and_store(paths, picked, llm, max_calls=max_calls)
-        if log_path:
-            res["judge"]["cost_usd"] = round(_log_cost(log_path, start).get("cost_usd", 0.0), 4)
+            errors.append(f"상장사 목록: {type(e).__name__}: {e}"[:500])
     if errors:
         res["error"] = " / ".join(errors)
     res["finished_at"] = now_kst().isoformat(timespec="seconds")
@@ -341,10 +355,14 @@ def write_state(path: Path, result: dict) -> dict:
     st["history"] = ([result] + st.get("history", []))[:HISTORY]
     if not result.get("error") and not result.get("skipped"):  # 키가 없어 건너뛴 실행은 성공으로 치지 않는다
         st["last_success_at"] = result.get("finished_at")
-    tmp = Path(path).with_suffix(".tmp")
-    tmp.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(path)
+    _write_json(path, st)
     return st
+
+
+def _write_json(path: Path, obj: dict) -> None:
+    tmp = Path(path).with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
 
 
 def parse_times(spec: str) -> list[tuple[int, int]]:
@@ -374,15 +392,13 @@ class Refresher:
     times: list[tuple[int, int]]
     on_done: Callable[[], None] = lambda: None
     clients: Clients | None = None
-    max_calls: int = MAX_CALLS
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _running: bool = False
     _next: datetime | None = None
 
     @classmethod
     def from_env(cls, data_dir: Path, on_done: Callable[[], None]) -> "Refresher":
-        return cls(Path(data_dir), parse_times(os.environ.get("XCHECK_REFRESH_TIMES", "07:30,18:30")), on_done,
-                   max_calls=int(os.environ.get("XCHECK_REFRESH_MAX_CALLS", MAX_CALLS)))
+        return cls(Path(data_dir), parse_times(os.environ.get("XCHECK_REFRESH_TIMES", "07:30,18:30")), on_done)
 
     @property
     def state_path(self) -> Path:
@@ -401,7 +417,7 @@ class Refresher:
         self._running = True
         try:
             try:
-                res = refresh_once(self.data_dir, clients=self.clients, max_calls=self.max_calls)
+                res = refresh_once(self.data_dir, clients=self.clients)
             except Exception as e:
                 res = {"finished_at": now_kst().isoformat(timespec="seconds"),
                        "error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-2000:]}
