@@ -31,6 +31,7 @@ from typing import Callable
 KST = timezone(timedelta(hours=9))
 DART_OVERLAP_DAYS = 3       # 마지막 공시일보다 며칠 앞에서부터 다시 받나(늦게 올라온 정정 대비)
 RECENT_DAYS = 10            # 이 기간 안에 공시가 있는 사건의 기사를 다시 찾는다(기사 창 0~+3일 + 여유)
+MAX_BACK_DAYS = 45          # 오래 멈췄다 다시 돌 때 따라잡는 최대 기간
 MAX_CALLS = 60              # 한 번 갱신에서 judge 호출 상한(호출당 약 $0.05~0.1)
 HISTORY = 30
 NAVER_DELAY = 0.12          # NAVER 호출 사이 쉬는 초(호출 한도 보호)
@@ -144,6 +145,25 @@ def labeled_urls(labels_path: Path) -> set[str]:
         return set()
     with labels_path.open(encoding="utf-8") as f:
         return {json.loads(line)["url"] for line in f if line.strip()}
+
+
+def last_labeled_date(labels_path: Path) -> date | None:
+    """판정한 기사의 가장 늦은 기준일. 기사 단계가 실패했던 기간을 다음 실행이 따라잡는 기준이다."""
+    if not labels_path.exists():
+        return None
+    with labels_path.open(encoding="utf-8") as f:
+        days = [json.loads(line)["as_of"] for line in f if line.strip()]
+    return date.fromisoformat(max(days)) if days else None
+
+
+def news_since(labels_path: Path, today: date) -> date:
+    """기사를 다시 찾을 사건의 공시 시작일: 마지막 판정 기사 3일 전과 오늘-RECENT_DAYS 중 이른 날(최대 MAX_BACK_DAYS)."""
+    from xcheck.dataset.events import NEWS_WINDOW_DAYS
+
+    recent = today - timedelta(days=RECENT_DAYS)
+    last = last_labeled_date(labels_path)
+    since = min(recent, last - timedelta(days=NEWS_WINDOW_DAYS)) if last else recent
+    return max(since, today - timedelta(days=MAX_BACK_DAYS))
 
 
 def target_events(dart_db: Path, since: str):
@@ -265,7 +285,7 @@ class Clients:
 
 
 def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date | None = None,
-                 max_calls: int = MAX_CALLS) -> dict:
+                 max_calls: int = MAX_CALLS, since: date | None = None) -> dict:
     from xcheck.label.run import _log_cost, _size
 
     paths = Paths(Path(data_dir))
@@ -276,7 +296,6 @@ def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date 
 
     errors = res["errors"] = []
     dart = clients.dart()
-    before = last_filing_date(paths.dart_db)
     if dart is None:
         res["skipped"].append("DART: DART_API_KEY 없음")
     else:
@@ -285,7 +304,7 @@ def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date 
         except Exception as e:  # 공시 수집이 실패해도 이미 있는 공시로 기사 찾기는 한다
             errors.append(f"DART: {type(e).__name__}: {e}"[:500])
 
-    since = min(_date(before) - timedelta(days=DART_OVERLAP_DAYS), today - timedelta(days=RECENT_DAYS))
+    since = since or news_since(paths.labels, today)
     events = target_events(paths.dart_db, _ymd(since))
     res["events"] = {"since": since.isoformat(), "targets": len(events)}
 

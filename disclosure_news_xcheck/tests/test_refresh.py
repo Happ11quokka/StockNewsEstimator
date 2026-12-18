@@ -21,8 +21,10 @@ DEC_URL = "http://news/dec-google"
 
 
 @pytest.fixture(autouse=True)
-def _no_delay(monkeypatch):
+def _no_delay(monkeypatch, request):
     monkeypatch.setattr(rf, "NAVER_DELAY", 0)
+    if "catches_up" not in request.node.name:  # 픽스처 10월 사건이 12-18 기준 45일 밖이라 넓혀 둔다
+        monkeypatch.setattr(rf, "MAX_BACK_DAYS", 90)
 
 
 @pytest.fixture
@@ -156,6 +158,18 @@ def test_seed_copies_only_missing_files(tmp_path):
     (vol / "b.txt").write_text("volume")
     assert rf.seed_state(seed, vol) == ["live/a.sqlite"]
     assert (vol / "b.txt").read_text() == "volume" and (vol / "live" / "a.sqlite").read_text() == "seed"
+
+
+def test_news_search_catches_up_from_the_last_labelled_article_not_the_last_filing(tmp_path):
+    labels = tmp_path / "l.jsonl"
+    today = date(2026, 12, 18)
+    assert rf.news_since(labels, today) == date(2026, 12, 8)  # 라벨 없음: 최근 10일
+    labels.write_text(json.dumps({"url": "u", "as_of": "2026-11-09"}) + "\n", encoding="utf-8")
+    assert rf.news_since(labels, today) == date(2026, 11, 6)  # 기사 단계가 멈췄던 기간을 따라잡는다
+    labels.write_text(json.dumps({"url": "u", "as_of": "2026-12-17"}) + "\n", encoding="utf-8")
+    assert rf.news_since(labels, today) == date(2026, 12, 8)
+    labels.write_text(json.dumps({"url": "u", "as_of": "2026-01-02"}) + "\n", encoding="utf-8")
+    assert rf.news_since(labels, today) == date(2026, 11, 3)  # 최대 45일
 
 
 def test_schedule_picks_the_next_kst_slot():
