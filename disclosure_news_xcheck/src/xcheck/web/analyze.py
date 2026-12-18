@@ -19,6 +19,9 @@
 5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
             카드의 기사마다 judgments: [{source: "engine", source_label: "엔진", status, verdicts, …}].
             allow(기사) 훅: 티켓 04 비용 장부가 기사마다(최신 기사부터) 판정 여부를 정한다.
+6. prior    예전 Opus 라벨(labels/live.run1.jsonl, 읽기만)을 URL 로 찾아 judgments 에
+            {source: "opus", source_label: "이전 판정(Opus)", status: "prior"} 로 덧붙인다. 오늘 검색에 없던
+            Opus 판정 기사도 그 카드에 더한다(판정·예산 대상 아님) — xcheck.web.prior_labels.
 
 외부 클라이언트는 자동 갱신과 같은 Clients 묶음으로 주입한다. NAVER 키가 없으면 4·5 를, ANTHROPIC 키가 없으면
 새 판정을 건너뛰고(캐시 판정은 보여 줌) skipped 에 남긴다. 공시 카드는 그대로 나온다.
@@ -91,6 +94,7 @@ class Analysis:
     articles: dict = field(default_factory=dict)  # {found, judged, cached, skipped, failed, unjudged}
     cost_usd: float = 0.0  # 이번 분석에서 쓴 LLM 비용(엔진 호출)
     skipped: list[str] = field(default_factory=list)  # 키가 없어 건너뛴 단계
+    prior_labels: dict = field(default_factory=lambda: {"articles": 0, "only": 0})  # 이전 판정(Opus) 합친 수(06)
     kind: str = "analysis"
 
     @property
@@ -107,7 +111,8 @@ class Analysis:
                 "since": self.since.isoformat(), "no_contract_filings": self.no_contract_filings,
                 "filings": [c.to_json() for c in self.filings], "recent_filings": self.recent_filings,
                 "sync": self.sync, "articles": self.articles, "skipped_articles": self.skipped_articles,
-                "cost_usd": round(self.cost_usd, 6), "skipped": self.skipped}
+                "cost_usd": round(self.cost_usd, 6), "skipped": self.skipped,
+                "prior_labels": self.prior_labels}
 
 
 Result = Candidates | NotFound | Analysis
@@ -267,8 +272,23 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
                        "new_filings": len(sync["new_filings"])})
     result = Analysis(company, as_of, since, cards, recent, sync)
     if cards:
-        add_verdicts(result, paths, clients, report, allow)
+        try:
+            add_verdicts(result, paths, clients, report, allow)
+        finally:  # 실패해도 partial 에 이전 판정을 붙인다
+            add_prior_labels(result, paths)
     return result
+
+
+def add_prior_labels(result: Analysis, paths: Paths) -> None:
+    """예전 Opus 라벨을 카드 기사 judgments 에 "이전 판정(Opus)" 출처로 합친다(읽기만, LLM·예산 없음) — 티켓 06."""
+    from xcheck.web.prior_labels import merge_prior_labels
+
+    try:
+        result.prior_labels = merge_prior_labels(result.filings, labels_path=paths.labels, news_db=paths.news_db,
+                                                 stock_code=result.company.stock_code,
+                                                 as_of=result.as_of.isoformat())
+    except Exception as e:  # 라벨 파일이 깨져도 분석 결과는 낸다
+        result.skipped.append(f"이전 판정(Opus): {type(e).__name__}: {e}"[:200])
 
 
 # ---------- 4~5. 기사 · 판정 ----------

@@ -344,9 +344,9 @@ function stageText(j){
   if (j.stage === "verdicts") return `기사 판정 ${i.done}/${i.total}`;
   return "";
 }
-const JUDGE_STATUS = {cached:"캐시", judged:"", skipped:"비용 상한으로 생략", failed:"판정 실패", unjudged:"판정 안 함(LLM 키 없음)"};
+const JUDGE_STATUS = {cached:"캐시", judged:"", skipped:"비용 상한으로 생략", failed:"판정 실패", unjudged:"판정 안 함(LLM 키 없음)", prior:"이전 판정"};
 function drawJudgment(j){
-  const tag = `<span class="badge" style="background:var(--line,#eee);color:var(--sub)">${esc(j.source_label||j.source)}</span>`;
+  const tag = `<span class="badge" style="background:${j.source==="opus"?"#efe7fb":"var(--line,#eee)"};color:var(--sub)">${esc(j.source_label||j.source)}</span>${j.status==="prior"&&j.as_of?` <span class="note" style="margin:0">기준일 ${esc(j.as_of)}</span>`:""}`;
   if (!j.verdicts || !j.verdicts.length){
     const why = j.status==="failed" ? `${JUDGE_STATUS.failed}: ${j.error||""}` : (JUDGE_STATUS[j.status] || "판정할 주장 없음");
     return `<div class="note" style="margin:4px 0">${tag} ${esc(why)}</div>`;
@@ -362,12 +362,13 @@ function drawArticles(c){
     ${c.articles.map(a=>`<div style="margin:8px 0">
       <div style="display:flex;gap:8px;align-items:center;font-size:13px"><span style="color:var(--muted)">${esc((a.published_at||"").slice(0,10))}</span>
         <a href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.title)}</a></div>
-      ${(a.judgments||[]).map(drawJudgment).join("")}</div>`).join("")}</div>`;
+      <div style="display:flex;gap:12px;flex-wrap:wrap">${(a.judgments||[]).map(j=>`<div style="flex:1 1 320px;min-width:0">${drawJudgment(j)}</div>`).join("")}</div></div>`).join("")}</div>`;
 }
 function drawAnalysis(a){
   const co = a.company;
   const st = a.articles || {};
   const extra = [st.found!=null?`기사 ${st.found}건`:"", a.skipped_articles?`기사 ${a.skipped_articles}건은 비용 상한으로 생략`:"",
+    (a.prior_labels||{}).articles?`이전 판정(Opus) 기사 ${a.prior_labels.articles}건`:"",
     ...(a.skipped||[]).map(x=>`건너뜀 · ${x}`)].filter(Boolean);
   const head = `<div class="card" style="margin-bottom:12px"><h3>${esc(co.corp_name)} <span style="color:var(--muted)">${esc(co.stock_code)}</span></h3>
     <div class="note">${a.since} ~ ${a.as_of} 단일판매·공급계약 공시 · 공시 ${a.filings.reduce((n,c)=>n+c.filings.length,0)}건 (계약 ${a.filings.length}개)</div>${extra.length?`<div class="note">${extra.map(esc).join(" · ")}</div>`:""}</div>`;
