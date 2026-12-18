@@ -18,7 +18,7 @@
             기간 안 정정·해지의 원공시가 기간보다 오래됐으면 공시 DB 에서 찾아 카드 앞에 붙이고(before_window),
             DB 에도 없으면 카드에 "원공시 90일 이전" 표시(original_note). OpenDART 를 더 부르지는 않는다.
 4. articles 카드마다 공시일 0~+3일 NAVER 기사(계약 관련, 카드당 5건) — xcheck.web.article_search.
-5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
+5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 종목코드, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
             카드의 기사마다 judgments: [{source: "engine", source_label: "엔진", status, verdicts, …}].
             ledger(비용 장부, xcheck.web.cost_ledger)가 있으면 기사마다(최신 기사부터) 질문당·하루 남은 예산이
             기사 1건 예상 비용 이상일 때만 그만큼 예약하고 판정하고, 예약을 실제 비용으로 정산한다. 하루 상한이면 캐시만(daily_cap_reached).

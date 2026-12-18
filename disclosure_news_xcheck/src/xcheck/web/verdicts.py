@@ -1,7 +1,9 @@
 """실시간 분석의 기사 판정: 튜닝한 엔진(xcheck.verify.engine.verify) + 영구 판정 캐시.
 
 캐시(데이터 폴더 live/verdict_cache.sqlite, 볼륨이라 재배포해도 남는다)
-- 키: (기사 URL, engine.ENGINE_VERSION). 값: 엔진 판정 목록(Verdict JSON), 기준일, 판정 시각, 비용(USD).
+- 키: (기사 URL, 종목코드, engine.ENGINE_VERSION). 값: 엔진 판정 목록(Verdict JSON), 기준일, 판정 시각, 비용(USD).
+  한 기사가 두 회사를 다루면 회사마다 따로 판정한다(엔진은 종목코드의 공시로 판정). 표 이름은 engine_verdicts —
+  종목코드가 없던 예전 표(verdicts)는 읽지 않는다(그 기사는 다음 질문 때 다시 판정).
 - 엔진 버전 상수를 올리면 키가 달라져 다음 질문 때 다시 판정한다. 실패한 판정은 넣지 않는다(다음에 다시).
 - 예전 Opus 라벨(labels/live.run1.jsonl)은 여기 넣지 않는다. 화면에서 출처를 붙여 합친다(티켓 06).
 
@@ -42,26 +44,28 @@ class VerdictCache:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._con()) as con:
-            con.execute("create table if not exists verdicts(url TEXT NOT NULL, engine_version TEXT NOT NULL,"
-                        " as_of TEXT NOT NULL, judged_at TEXT NOT NULL, cost_usd REAL NOT NULL,"
-                        " verdicts TEXT NOT NULL, PRIMARY KEY (url, engine_version))")
+            con.execute("create table if not exists engine_verdicts(url TEXT NOT NULL, stock_code TEXT NOT NULL,"
+                        " engine_version TEXT NOT NULL, as_of TEXT NOT NULL, judged_at TEXT NOT NULL,"
+                        " cost_usd REAL NOT NULL, verdicts TEXT NOT NULL, PRIMARY KEY (url, stock_code, engine_version))")
             con.commit()
 
     def _con(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=30)
 
-    def get(self, url: str, version: str) -> dict | None:
+    def get(self, url: str, stock_code: str, version: str) -> dict | None:
         with closing(self._con()) as con:
-            row = con.execute("select as_of, judged_at, cost_usd, verdicts from verdicts where url=? and"
-                              " engine_version=?", (url, version)).fetchone()
+            row = con.execute("select as_of, judged_at, cost_usd, verdicts from engine_verdicts where url=? and"
+                              " stock_code=? and engine_version=?", (url, stock_code, version)).fetchone()
         if row is None:
             return None
         return {"as_of": row[0], "judged_at": row[1], "cost_usd": row[2], "verdicts": json.loads(row[3])}
 
-    def put(self, url: str, version: str, *, as_of: str, judged_at: str, cost_usd: float, verdicts: list) -> None:
+    def put(self, url: str, stock_code: str, version: str, *, as_of: str, judged_at: str, cost_usd: float,
+            verdicts: list) -> None:
         with closing(self._con()) as con:
-            con.execute("insert or replace into verdicts values (?,?,?,?,?,?)",
-                        (url, version, as_of, judged_at, cost_usd, json.dumps(verdicts, ensure_ascii=False)))
+            con.execute("insert or replace into engine_verdicts values (?,?,?,?,?,?,?)",
+                        (url, stock_code, version, as_of, judged_at, cost_usd,
+                         json.dumps(verdicts, ensure_ascii=False)))
             con.commit()
 
 
@@ -131,7 +135,7 @@ def judge_articles(items: list[FoundArticle], *, stock_code: str, llm, store, ca
 
     pending = []
     for item in items:
-        hit = cache.get(item.url, version)
+        hit = cache.get(item.url, stock_code, version)
         if hit is None:
             pending.append(item)
         else:
@@ -161,7 +165,7 @@ def judge_articles(items: list[FoundArticle], *, stock_code: str, llm, store, ca
             on_cost(c)
         verdicts = [verdict_json(v) for v in vs]
         at = now_kst().isoformat(timespec="seconds")
-        cache.put(item.url, version, as_of=item.as_of, judged_at=at, cost_usd=c, verdicts=verdicts)
+        cache.put(item.url, stock_code, version, as_of=item.as_of, judged_at=at, cost_usd=c, verdicts=verdicts)
         done(item, _judgment("judged", version, item, verdicts=verdicts, judged_at=at, cost_usd=c))
     if not items:
         report(dict(counts))

@@ -178,6 +178,24 @@ def test_bumping_the_engine_version_judges_again(world, monkeypatch):
     assert j["engine_version"] == "engine-next" and j["cached"] is False
 
 
+def test_the_same_article_is_judged_separately_for_each_company(tmp_path, monkeypatch):
+    """한 기사가 두 회사를 다루면(예: 공급사와 고객사) 회사마다 따로 판정·캐시한다 — 키는 (URL, 종목코드, 엔진 버전)."""
+    from xcheck.web.article_search import FoundArticle
+    from xcheck.web.verdicts import VerdictCache, judge_articles
+
+    seen = []
+    monkeypatch.setattr(engine, "verify", lambda article, as_of, **kw: seen.append(article["stock_code"]) or [])
+    item = FoundArticle("http://news/both", "삼성중공업·HD현대 수주", "두 회사", "2026-10-02T09:00:00+09:00",
+                        "http://news/both", "q")
+    cache = VerdictCache(tmp_path / "verdict_cache.sqlite")
+
+    for stock in ("010140", "267250", "010140"):
+        judge_articles([item], stock_code=stock, llm=object(), store=None, cache=cache)
+
+    assert seen == ["010140", "267250"]  # 세 번째(삼성중공업 다시)는 캐시
+    assert cache.get(item.url, "267250", engine.ENGINE_VERSION) is not None
+
+
 def test_one_failing_article_does_not_stop_the_others_and_is_not_cached(world, tmp_path):
     world["llm"] = FakeEngineLLM(tmp_path / "log.jsonl", fail_on="VLGC")
 
