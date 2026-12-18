@@ -380,7 +380,7 @@ function drawAnalysis(a, running){
     (a.prior_labels||{}).articles?`이전 판정(Opus) 기사 ${a.prior_labels.articles}건`:"",
     ...(a.skipped||[]).map(x=>`건너뜀 · ${x}`)].filter(Boolean);
   const head = `<div class="card" style="margin-bottom:12px"><h3>${esc(co.corp_name)} <span style="color:var(--muted)">${esc(co.stock_code)}</span></h3>
-    <div class="note">${a.since} ~ ${a.as_of} 단일판매·공급계약 공시 · 공시 ${a.filings.reduce((n,c)=>n+c.filings.length,0)}건 (계약 ${a.filings.length}개)</div>${extra.length?`<div class="note">${extra.map(esc).join(" · ")}</div>`:""}</div>`;
+    <div class="note">${a.since} ~ ${a.as_of} 단일판매·공급계약 공시 · 공시 ${a.filings.reduce((n,c)=>n+c.filings.length,0)}건 (계약 ${a.filings.length}개)</div>${extra.length?`<div class="note">${extra.map(esc).join(" · ")}</div>`:""}${a.daily_cap_reached?`<div class="note" style="color:var(--bad,#b42318)">${esc(a.notice||"오늘 비용 상한에 닿아 새 판정은 내일 가능합니다.")}</div>`:""}</div>`;
   if (a.no_contract_filings){
     return head + `<div class="card"><h3>검증 대상 공시 없음</h3><p class="note">이 기간에 단일판매·공급계약 공시가 없습니다. 최근 공시:</p>
       ${a.recent_filings.length ? `<table><thead><tr><th>접수일</th><th>제목</th></tr></thead><tbody>${a.recent_filings.map(r=>`<tr><td style="white-space:nowrap">${r.date}</td><td><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.title)}</a></td></tr>`).join("")}</tbody></table>` : `<p class="note">최근 공시도 없습니다.</p>`}</div>`;
@@ -464,6 +464,7 @@ function snapText(st){
     t += f.running ? " · 갱신 중…" : (f.last_success_at ? ` · ${hm(f.last_success_at)} 갱신` : " · 첫 갱신 대기");
     if (!f.running && f.next_run) t += ` · 다음 ${hm(f.next_run)}`;
   } else t += " · 자동 갱신 꺼짐";
+  if (f.cost) t += ` · 오늘 비용 $${f.cost.spent_usd.toFixed(2)} / 남은 $${f.cost.remaining_usd.toFixed(2)}`;
   return t;
 }
 
