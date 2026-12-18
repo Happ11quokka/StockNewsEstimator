@@ -15,8 +15,9 @@
             기업마다 마지막으로 받은 날(live/company_fetch.sqlite)을 남겨, 다시 물으면 그날 - 3일부터만 받는다
             (늦게 올라온 정정 확인).
 3. 카드     공시 DB(DartStore)에서 기간 안 공시를 읽어 계약별 카드로 묶는다. 기준일 이후 공시는 넣지 않는다.
-            기간 안 정정·해지의 원공시가 기간보다 오래됐으면 공시 DB 에서 찾아 카드 앞에 붙이고(before_window),
-            DB 에도 없으면 카드에 "원공시 90일 이전" 표시(original_note). OpenDART 를 더 부르지는 않는다.
+            기간 안 정정·해지의 원공시가 기간보다 오래됐으면 공시 DB 에서(기간 앞 3년까지) 찾아 카드 앞에 붙인다
+            (before_window). DB 에 없고 원공시 날짜(정정이 적은 원공시 번호, 없으면 원공시 제출일)를 알면 그날 하루만
+            OpenDART 에서 받아 합친다(기업·날짜마다 한 번). 그래도 없으면 카드에 "원공시 90일 이전" 표시(original_note).
 4. articles 카드마다 공시일 0~+3일 NAVER 기사(계약 관련, 카드당 5건) — xcheck.web.article_search.
             같은 기업·카드 공시·기준일의 검색 결과는 6시간 캐시(live/article_search_cache.sqlite, NAVER 안 부름).
 5. verdicts 기사마다 튜닝한 엔진 판정, (URL, 종목코드, 엔진 버전) 영구 캐시 — xcheck.web.verdicts.
@@ -62,7 +63,7 @@ from xcheck.web.verdicts import Allow
 
 ANALYSIS_DAYS = 90       # 분석 기간: 기준일 - 90일 ~ 기준일
 MAX_RECENT_FILINGS = 20  # 공급계약 공시가 없을 때 보여 줄 최근 공시 수
-ORIGINAL_BEFORE_WINDOW = "원공시 90일 이전"  # 기간 안 정정·해지의 원공시가 공시 DB 에도 없을 때 카드 표시
+ORIGINAL_BEFORE_WINDOW = f"원공시 {ANALYSIS_DAYS}일 이전"  # 기간 안 정정·해지의 원공시가 공시 DB 에도 없을 때 카드 표시
 
 Progress = Callable[[str, dict], None]
 Partial = Callable[[dict], None]
@@ -171,6 +172,8 @@ def _fetch_state_con(path: Path) -> sqlite3.Connection:
     con = sqlite3.connect(path, timeout=30)
     con.execute("create table if not exists company_fetch(corp_code TEXT PRIMARY KEY, fetched_from TEXT,"
                 " fetched_until TEXT, fetched_at TEXT)")
+    con.execute("create table if not exists original_fetch(corp_code TEXT, day TEXT, fetched_at TEXT,"
+                " PRIMARY KEY (corp_code, day))")
     return con
 
 
@@ -214,17 +217,113 @@ def sync_filings(paths: Paths, company: CorpEntry, since: date, as_of: date, dar
             "downloaded": res.downloaded, "new_filings": res.new_filings, "registered": res.registered}
 
 
+def fetch_original_day(paths: Paths, company: CorpEntry, day: date, dart) -> bool:
+    """기간 앞 원공시가 공시 DB 에 없을 때 그날 하루의 공급계약 공시를 OpenDART 에서 받아 합친다(목록 한 번 +
+    새 공시 원문). 기업·날짜마다 한 번만(live/company_fetch.sqlite 의 original_fetch). 받았으면 True."""
+    from xcheck.dart_api.sync import CompanyRef, fetch_company_filings
+
+    with closing(_fetch_state_con(paths.company_fetch)) as con:
+        if con.execute("select 1 from original_fetch where corp_code=? and day=?",
+                       (company.corp_code, day.isoformat())).fetchone():
+            return False
+    with FILINGS_DB_LOCK:
+        fetch_company_filings(dart, paths.dart_db, CompanyRef(company.corp_code, company.stock_code, company.corp_name),
+                              day, day, work_dir=paths.work / "analyze", raw_dir=paths.data_dir / "dart_raw")
+    with closing(_fetch_state_con(paths.company_fetch)) as con:
+        con.execute("insert or ignore into original_fetch values (?,?,?)",
+                    (company.corp_code, day.isoformat(), now_kst().isoformat(timespec="seconds")))
+        con.commit()
+    return True
+
+
 # ---------- 3. 카드 ----------
 
-EARLIEST = date(1990, 1, 1)  # 기간 앞 원공시를 찾을 때 시작일
+ORIGINAL_LOOKBACK = timedelta(days=3 * 365)  # 기간 앞 원공시를 공시 DB 에서 거슬러 찾는 한도(원공시 날짜를 알면 그날은 따로 본다)
 
 
 def _iso(d) -> str | None:
     return d.isoformat() if d else None
 
 
-def filing_cards(dart_db: Path, corp_code: str, since: date, as_of: date) -> list[FilingCard]:
-    """기간 안 공급계약 공시를 계약별로 묶는다(정정은 원공시 번호 또는 (상대방, 계약명, 시작일)로 잇는다)."""
+def _orig_submit_dates(dart_db: Path, rcept_nos: list[str]) -> dict[str, date]:
+    """정정 공시가 적어 둔 원공시 제출일(corrections.orig_submit_date). 원공시 번호를 모를 때 그날을 찾는 단서."""
+    if not rcept_nos:
+        return {}
+    with closing(sqlite3.connect(f"file:{Path(dart_db).resolve()}?mode=ro", uri=True)) as con:
+        rows = con.execute(f"select rcept_no, orig_submit_date from corrections"
+                           f" where rcept_no in ({','.join('?' * len(rcept_nos))})", rcept_nos).fetchall()
+    out = {}
+    for rno, d in rows:
+        try:
+            out[rno] = datetime.strptime(d, "%Y%m%d").date() if d else None
+        except ValueError:
+            continue
+    return {k: v for k, v in out.items() if v}
+
+
+def _original_ref(in_window: list, submit_dates: dict[str, date]) -> tuple[str | None, date | None]:
+    """기간 안 정정·해지가 가리키는 원공시: (접수번호, 접수일). 번호가 있으면 날짜는 번호 앞 8자리."""
+    for f in in_window:
+        if f.orig_rcept_no:
+            try:
+                return f.orig_rcept_no, datetime.strptime(f.orig_rcept_no[:8], "%Y%m%d").date()
+            except ValueError:
+                return f.orig_rcept_no, None
+    for f in in_window:
+        if f.rcept_no in submit_dates:
+            return None, submit_dates[f.rcept_no]
+    return None, None
+
+
+def _match_keys(keys: set) -> set:
+    """기간 앞 공시와 맞춰 볼 열쇠: 원공시 번호, 그리고 시작일까지 있는 (상대방, 계약명, 시작일).
+    시작일이 없는 설명 열쇠는 해마다 같은 이름의 계약을 잘못 잇는다."""
+    return {k for k in keys if k[0] == "no" or k[3] is not None}
+
+
+def _is_original(f, ref_no: str | None) -> bool:
+    return f.status == "체결" and (ref_no is None or f.rcept_no == ref_no)
+
+
+def _before_window(older: list, keys: set, ref_no: str | None, ref_day: date | None, taken: set) -> list:
+    """기간 앞 공시에서 이 계약의 것만(최근 것부터 거슬러) 모은다. 원공시(체결)를 만나면 멈추고, 열쇠는 넓히지 않는다.
+    원공시 날짜를 알면 그보다 오래된 공시는 보지 않는다. 이미 다른 카드가 가져간 공시(taken)는 건너뛴다."""
+    match = _match_keys(keys)
+    if ref_no:
+        match.add(("no", ref_no))
+    got = []
+    for f in reversed(older):
+        if ref_day is not None and f.rcept_dt < ref_day:
+            break
+        if f.rcept_no in taken or not (f.contract_keys & match):
+            continue
+        if f.status == "체결" and not _is_original(f, ref_no):
+            continue
+        got.insert(0, f)
+        if f.status == "체결":
+            break
+    return got
+
+
+def _original_on_day(store, corp_code: str, day: date, in_window: list, ref_no: str | None, taken: set):
+    """원공시 날짜 하루의 공시 DB 에서 원공시를 찾는다: 번호가 같거나, 열쇠가 맞거나, 그날 체결이 하나뿐이면 그것."""
+    same_day = [f for f in store.contract_filings(corp_code, day, day)
+                if f.status == "체결" and f.rcept_no not in taken]
+    if ref_no:
+        return next((f for f in same_day if f.rcept_no == ref_no), None)
+    keys = _match_keys(set().union(*(f.contract_keys for f in in_window)))
+    hit = [f for f in same_day if f.contract_keys & keys]
+    if len(hit) == 1:
+        return hit[0]
+    return same_day[0] if len(same_day) == 1 and not hit else None
+
+
+def filing_cards(dart_db: Path, corp_code: str, since: date, as_of: date, *,
+                 fetch_day: Callable[[date], None] | None = None) -> list[FilingCard]:
+    """기간 안 공급계약 공시를 계약별로 묶는다(정정은 원공시 번호 또는 (상대방, 계약명, 시작일)로 잇는다).
+    정정·해지로 시작하는 계약은 원공시를 기간 앞(ORIGINAL_LOOKBACK 까지)에서 찾아 붙인다. 공시 DB 에 없고
+    원공시 날짜(정정이 적은 원공시 번호, 없으면 원공시 제출일)를 알면 fetch_day(그날) 로 그날 하루를 OpenDART 에서
+    받아 합친 뒤 다시 찾는다. 그래도 없으면 original_note. 옛 공시 하나는 카드 하나에만 붙는다."""
     from xcheck.verify.disclosures import DartStore
 
     store = DartStore(Path(dart_db))
@@ -236,18 +335,30 @@ def filing_cards(dart_db: Path, corp_code: str, since: date, as_of: date) -> lis
         else:
             g[0].update(f.contract_keys)
             g[1].append(f)
-    older: list | None = None  # 기간 앞 공시(필요할 때 한 번만 읽음)
+    needs = [i for i, (_, fs) in enumerate(groups) if fs[0].status != "체결"]  # 원공시 없이 정정·해지로 시작
+    befores: dict[int, list] = {}
+    if needs:
+        older = store.contract_filings(corp_code, since - ORIGINAL_LOOKBACK, since - timedelta(days=1))
+        submit_dates = _orig_submit_dates(dart_db, [f.rcept_no for i in needs for f in groups[i][1]
+                                                    if f.status != "체결"])
+        refs = {i: _original_ref(groups[i][1], submit_dates) for i in needs}
+        taken: set[str] = set()
+        for i in sorted(needs, key=lambda i: refs[i][0] is None):  # 원공시 번호를 가진 카드가 먼저 가져간다
+            keys, in_window = groups[i]
+            ref_no, ref_day = refs[i]
+            before = _before_window(older, keys, ref_no, ref_day, taken)
+            if not (before and before[0].status == "체결") and ref_day is not None and ref_day < since:
+                orig = _original_on_day(store, corp_code, ref_day, in_window, ref_no, taken)
+                if orig is None and fetch_day is not None:
+                    fetch_day(ref_day)
+                    orig = _original_on_day(store, corp_code, ref_day, in_window, ref_no, taken)
+                if orig is not None:
+                    before = [orig] + [f for f in before if f.rcept_dt >= orig.rcept_dt]
+            taken.update(f.rcept_no for f in before)
+            befores[i] = before
     cards = []
-    for keys, in_window in groups:
-        before: list = []
-        if in_window[0].status != "체결":  # 원공시 없이 정정·해지로 시작하는 계약
-            if older is None:
-                older = store.contract_filings(corp_code, EARLIEST, since - timedelta(days=1))
-            for f in reversed(older):  # 최근 것부터 이어 가며(정정의 정정) 같은 계약을 모은다
-                if f.contract_keys & keys:
-                    keys |= f.contract_keys
-                    before.insert(0, f)
-        fs = before + in_window
+    for i, (keys, in_window) in enumerate(groups):
+        fs = befores.get(i, []) + in_window
         last = fs[-1]
         amount = next((f.amount_krw for f in reversed(fs) if f.amount_krw is not None), None)
         cards.append(FilingCard(
@@ -304,9 +415,17 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
     since = as_of - timedelta(days=ANALYSIS_DAYS)
     if dart is None:
         raise AnalysisError("filings", "DART_API_KEY 없음")
+    original_errors: list[str] = []
+
+    def fetch_day(day: date) -> None:  # 원공시 하루 받기가 실패해도 분석은 이어 간다(카드에 원공시 표시가 남는다)
+        try:
+            fetch_original_day(paths, company, day, dart)
+        except Exception as e:
+            original_errors.append(f"원공시 {day.isoformat()} 받기: {type(e).__name__}: {e}"[:200])
+
     try:
         sync = sync_filings(paths, company, since, as_of, dart)
-        cards = filing_cards(paths.dart_db, company.corp_code, since, as_of)
+        cards = filing_cards(paths.dart_db, company.corp_code, since, as_of, fetch_day=fetch_day)
         recent = [] if cards else recent_filings(dart, company.corp_code, since, as_of)
     except AnalysisError:
         raise
@@ -314,7 +433,7 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
         raise AnalysisError("filings", f"{type(e).__name__}: {e}") from e
     report("filings", {"filings": sum(len(c.filings) for c in cards), "cards": len(cards),
                        "new_filings": len(sync["new_filings"])})
-    result = Analysis(company, as_of, since, cards, recent, sync)
+    result = Analysis(company, as_of, since, cards, recent, sync, skipped=original_errors)
     if cards:
         for c in cards:
             c.pending = True

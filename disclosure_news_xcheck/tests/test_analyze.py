@@ -264,9 +264,155 @@ def test_correction_without_its_original_in_the_db_is_marked(tmp_path):
     pfizer = next(c for c in cards if CORRECTION in [f["rcept_no"] for f in c.filings])
     assert [f["rcept_no"] for f in pfizer.filings] == [CORRECTION]
     assert pfizer.original_note == az.ORIGINAL_BEFORE_WINDOW == "원공시 90일 이전"
-    assert pfizer.to_json()["original_note"] == "원공시 90일 이전"
+    assert pfizer.to_json()["original_note"] == az.ORIGINAL_BEFORE_WINDOW
     plain = next(c for c in cards if c.rcept_no == ORIGINAL)  # 원공시가 기간 안인 계약은 표시 없음
     assert plain.original_note is None
+
+
+def test_original_note_follows_the_analysis_window():
+    assert az.ORIGINAL_BEFORE_WINDOW == f"원공시 {az.ANALYSIS_DAYS}일 이전"
+
+
+# ---------- 기간 앞 원공시: 합성 공시 DB ----------
+X_CORP = "00000001"
+
+
+def synth_db(path, filings):
+    """filings: (rcept_no, status, contract_name, counterparty, start_date | None, orig_rcept_no | None,
+    orig_submit_date | None). 접수일은 rcept_no 앞 8자리."""
+    from xcheck.dart_api.contracts import open_store
+
+    con = open_store(path)
+    for rno, status, name, cp, start, orig, odate in filings:
+        con.execute("insert into documents(rcept_no, corp_code, corp_name, doc_group, doc_subtype, report_nm,"
+                    " report_nm_norm, rcept_dt, is_correction) values (?,?,?,?,?,?,?,?,?)",
+                    (rno, X_CORP, "합성", "exchange", "단일판매공급계약체결", "단일판매ㆍ공급계약체결",
+                     "단일판매공급계약체결", rno[:8], 1 if status == "정정" else 0))
+        fields = [("- 체결계약명", name, None), ("3. 계약상대", cp, None), ("계약금액(원)", "100", 100.0)]
+        if start:
+            fields.append(("시작일", start, None))
+        for i, (label, value, num) in enumerate(fields):
+            con.execute("insert into exchange_fields values (?,?,?,?,?,?,?,?)",
+                        (rno, str(i), i, label, value, num, "numeric" if num else "text", "kv"))
+        if status == "정정":
+            con.execute("insert into corrections values (?,?,?,?,?,?,?,?)",
+                        (rno, "exchange", X_CORP, odate, None, orig, "사유", None))
+    con.commit()
+    con.close()
+    return path
+
+
+def card_of(cards, rcept_no):
+    return next(c for c in cards if rcept_no in [f["rcept_no"] for f in c.filings])
+
+
+def test_before_window_original_is_the_newest_match_not_last_years_same_name_contract(tmp_path):
+    # 해마다 같은 이름·상대방(시작일 없음)으로 맺는 계약: 정정은 2025-01-10 원공시의 정정이다
+    db = synth_db(tmp_path / "x.sqlite", [
+        ("20240110800001", "체결", "연간 공급", "갑", None, None, None),
+        ("20250110800001", "체결", "연간 공급", "갑", None, None, None),
+        ("20250701800001", "정정", "연간 공급", "갑", None, None, "20250110"),
+    ])
+    card = card_of(az.filing_cards(db, X_CORP, date(2025, 6, 1), date(2025, 8, 1)), "20250701800001")
+
+    assert [f["rcept_no"] for f in card.filings] == ["20250110800001", "20250701800001"]
+    assert card.original_note is None
+
+
+def test_before_window_scan_stops_at_the_original_and_does_not_widen_keys(tmp_path):
+    # 원공시(2025-01-10)의 열쇠로 더 거슬러 가면 2024 년의 다른 계약(시작일이 같은 이름)이 붙을 수 있었다
+    db = synth_db(tmp_path / "x.sqlite", [
+        ("20240301800001", "체결", "설비 공급", "을", "2025-01-01", None, None),
+        ("20250110800001", "체결", "설비 공급", "을", "2025-01-01", None, None),
+        ("20250301800001", "정정", "설비 공급", "을", "2025-01-01", "20250110800001", "20250110"),
+        ("20250701800001", "정정", "설비 공급", "을", "2025-01-01", "20250110800001", "20250110"),
+    ])
+    card = card_of(az.filing_cards(db, X_CORP, date(2025, 6, 1), date(2025, 8, 1)), "20250701800001")
+
+    assert [f["rcept_no"] for f in card.filings] == ["20250110800001", "20250301800001", "20250701800001"]
+
+
+def test_before_window_lookback_is_limited(tmp_path):
+    db = synth_db(tmp_path / "x.sqlite", [
+        ("20200110800001", "체결", "장기 공급", "병", "2020-01-01", None, None),  # 기간 앞 3년보다 오래됨
+        ("20250701800001", "정정", "장기 공급", "병", "2020-01-01", None, None),
+    ])
+    card = card_of(az.filing_cards(db, X_CORP, date(2025, 6, 1), date(2025, 8, 1)), "20250701800001")
+
+    assert [f["rcept_no"] for f in card.filings] == ["20250701800001"]
+    assert card.original_note == az.ORIGINAL_BEFORE_WINDOW
+
+
+def test_one_old_filing_is_never_attached_to_two_cards(tmp_path):
+    # 두 정정이 기간 안에서는 다른 계약(열쇠가 겹치지 않음)이지만 같은 옛 원공시와 맞는다:
+    # 원공시 번호를 가진 정정이 가져가고, 다른 카드에는 붙지 않는다
+    db = synth_db(tmp_path / "x.sqlite", [
+        ("20250110800001", "체결", "부품 공급", "정", "2025-01-01", None, None),
+        ("20250701800001", "정정", "부품 공급", "정", "2025-01-01", None, None),
+        ("20250801800001", "정정", "부품 공급(변경)", "정", "2025-01-01", "20250110800001", "20250110"),
+    ])
+    cards = az.filing_cards(db, X_CORP, date(2025, 6, 1), date(2025, 9, 1))
+
+    owners = [c for c in cards if "20250110800001" in [f["rcept_no"] for f in c.filings]]
+    assert len(owners) == 1 and "20250801800001" in [f["rcept_no"] for f in owners[0].filings]
+    assert card_of(cards, "20250701800001").original_note == az.ORIGINAL_BEFORE_WINDOW
+
+
+def test_missing_original_is_fetched_once_from_opendart_by_its_date(tmp_path):
+    # 정정이 원공시 번호(20230302800001)를 갖고 있지만 공시 DB 에 없다 → 그날 하루만 받아 합친다
+    from xcheck.dart_api.sync import merge_new_filings
+
+    db = build_dart_db(tmp_path / "no_original.sqlite", drop_rcept_nos=("20230302800001",))
+    full = build_dart_db(tmp_path / "full.sqlite")
+    asked = []
+
+    def fetch_day(day):
+        asked.append(day)
+        merge_new_filings(db, full)  # OpenDART 대역: 빠진 원공시만 들어간다
+
+    cards = az.filing_cards(db, "00877059", date(2023, 3, 3), date(2023, 7, 4), fetch_day=fetch_day)
+
+    pfizer = card_of(cards, CORRECTION)
+    assert asked.count(date(2023, 3, 2)) == 1  # (다른 옛 정정들의 원공시 날도 묻는다 — 대역에는 없다)
+    assert [(f["rcept_no"], f["before_window"]) for f in pfizer.filings] == [
+        ("20230302800001", True), (CORRECTION, False)]
+    assert pfizer.original_note is None
+
+
+def test_original_not_found_even_after_fetch_keeps_the_note(tmp_path):
+    db = build_dart_db(tmp_path / "no_original.sqlite", drop_rcept_nos=("20230302800001",))
+    asked = []
+    cards = az.filing_cards(db, "00877059", date(2023, 3, 3), date(2023, 7, 4), fetch_day=asked.append)
+
+    assert date(2023, 3, 2) in asked
+    assert card_of(cards, CORRECTION).original_note == az.ORIGINAL_BEFORE_WINDOW
+
+
+def test_company_analysis_fetches_the_missing_originals_day_once(fake_dart, paths):
+    # 녹화된 삼성중공업 정정 둘은 원공시 번호가 없고(목록 기간 밖) 원공시 제출일만 있다: 2026-03-16, 2025-10-24
+    res = run("삼성중공업", fake_dart, paths)
+
+    assert (SHI_CORP, "20260316", "20260316", "I") in fake_dart.lists
+    assert (SHI_CORP, "20251024", "20251024", "I") in fake_dart.lists
+    assert card_of(res.filings, "20260911800485").original_note == az.ORIGINAL_BEFORE_WINDOW  # 대역에 없음
+    fake_dart.lists.clear()
+    run("삼성중공업", fake_dart, paths)
+    assert not [x for x in fake_dart.lists if x[1] == x[2]]  # 한 번 찾아본 날은 다시 받지 않는다
+
+
+def test_failing_original_fetch_keeps_the_analysis_and_the_note(fake_dart, paths):
+    real = fake_dart.list_filings
+
+    def flaky(corp_code, bgn_de, end_de, pblntf_ty="I"):
+        if bgn_de == end_de:
+            raise httpx.ConnectError("down")
+        return real(corp_code, bgn_de, end_de, pblntf_ty)
+
+    fake_dart.list_filings = flaky
+    res = run("삼성중공업", fake_dart, paths)
+
+    assert card_of(res.filings, "20260911800485").original_note == az.ORIGINAL_BEFORE_WINDOW
+    assert any(s.startswith("원공시 ") for s in res.skipped)
 
 
 def test_asking_again_does_not_refetch_except_the_overlap_for_late_corrections(fake_dart, paths):
