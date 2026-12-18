@@ -118,6 +118,40 @@ def find_analysis(data_dir: Path, query: str) -> dict:
     return out
 
 
+COMPANY_HEADER = "\n\n## 지금 화면의 기업\n사용자는 기업 분석 화면에서 이 기업을 보고 있습니다. 기업 이름 없이 묻는 질문(\"이 기사 왜 불일치야?\")은 이 기업에 대한 질문입니다."
+CONTEXT_NOT_ANALYZED = "이 기업은 아직 분석되지 않았습니다(저장된 분석 결과 없음). 판정을 물으면 화면의 검색창(기업 분석)에서 먼저 분석하라고 안내하세요."
+CONTEXT_RUNNING = "이 기업의 분석이 지금 진행 중입니다. 끝나야 새 결과를 볼 수 있습니다. 판정을 물으면 분석이 아직 진행 중이라고 먼저 알리세요."
+CONTEXT_RUNNING_OLD = " 아래는 그 전에 끝난 분석의 저장본이므로 기준일을 함께 밝히세요."
+
+
+def company_context(data_dir: Path, *, stock_code: str | None = None, corp_code: str | None = None,
+                    corp_name: str | None = None, running: bool = False) -> str:
+    """화면에 떠 있는 기업의 맥락(시스템 프롬프트 뒤에 붙일 글). 저장된 분석이 있으면 get_company_analysis 와 같은
+    요약(analysis_brief)을 한 줄 JSON 으로 넣는다 — 분석 JSON 전체가 아니라 요약만(토큰 절약).
+    없으면 '아직 분석 안 됨', 분석 작업이 돌고 있으면(running) '진행 중'을 알린다."""
+    from xcheck.web import analyze
+    from xcheck.web.runtime import Paths
+
+    paths = Paths(Path(data_dir))
+    saved = analyze.load_analysis(paths, stock_code) if stock_code else None
+    if saved is None and corp_code:
+        saved = next((a for a in analyze.list_analyses(paths)
+                      if (a.get("company") or {}).get("corp_code") == corp_code), None)
+    co = (saved or {}).get("company") or {}
+    ident = {"corp_name": co.get("corp_name") or corp_name, "stock_code": co.get("stock_code") or stock_code,
+             "corp_code": co.get("corp_code") or corp_code}
+    lines = [COMPANY_HEADER, "기업: " + json.dumps({k: v for k, v in ident.items() if v}, ensure_ascii=False)]
+    if running:
+        lines.append(CONTEXT_RUNNING + (CONTEXT_RUNNING_OLD if saved else ""))
+    if saved is None:
+        if not running:
+            lines.append(CONTEXT_NOT_ANALYZED)
+        return "\n".join(lines)
+    lines.append("저장된 분석 요약(get_company_analysis 결과와 같음, 이 기업이면 다시 조회하지 않아도 됩니다):")
+    lines.append(json.dumps(analysis_brief(saved), ensure_ascii=False, separators=(",", ":"), default=str))
+    return "\n".join(lines)
+
+
 def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
     """데이터를 닫아 넣은 조회 전용 도구 함수들. 반환값은 JSON 문자열.
     data_dir 가 있으면 기업 분석 결과 조회 도구(list_analyzed_companies, get_company_analysis)를 더한다."""
@@ -209,8 +243,9 @@ def make_tools(data: LiveData, data_dir: Path | None = None) -> list:
 
 def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic | None = None,
            data_dir: Path | None = None, on_cost: Callable[[float, str], None] | None = None,
-           budget_usd: float | None = None) -> dict:
+           budget_usd: float | None = None, context: str | None = None) -> dict:
     """대화 기록(messages: role/content 텍스트)을 받아 마지막 질문에 답한다. data_dir: 분석 결과가 있는 데이터 폴더.
+    context: 시스템 프롬프트 뒤에 붙일 글(화면에 떠 있는 기업의 맥락, company_context). 없으면 SYSTEM 그대로.
     on_cost(비용, 모델): 도구 루프의 응답마다 그 응답의 비용과 실제로 답한 모델(fallback 이면 다른 모델) — 루프가
     중간에 실패해도 그때까지 쓴 비용이 장부에 남는다.
     budget_usd: 쓴 비용이 이만큼에 닿으면 도구 루프를 멈추고 그때까지의 답에 BUDGET_NOTICE 를 붙인다(stopped="budget").
@@ -218,7 +253,7 @@ def answer(data: LiveData, messages: list[dict], *, client: anthropic.Anthropic 
     client = client or anthropic.Anthropic()
     t0 = time.monotonic()
     runner = client.beta.messages.tool_runner(
-        model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM, tools=make_tools(data, data_dir),
+        model=MODEL, max_tokens=MAX_TOKENS, system=SYSTEM + (context or ""), tools=make_tools(data, data_dir),
         messages=[{"role": m["role"], "content": m["content"]} for m in messages],
         output_config={"effort": "low"}, max_iterations=MAX_ITERATIONS,
         betas=[llm_log.FALLBACK_BETA], fallbacks="default",
