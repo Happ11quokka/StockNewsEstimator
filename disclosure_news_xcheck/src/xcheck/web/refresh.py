@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
+from xcheck.dart_api.redact import redact
 from xcheck.fsutil import atomic_write_text
 from xcheck.timeutil import now_kst
 from xcheck.web.runtime import FILINGS_DB_LOCK, Clients, Paths
@@ -143,11 +144,11 @@ def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date 
         try:
             res["dart"] = update_dart(paths, today, dart)
         except Exception as e:  # 공시 수집이 실패해도 상장사 목록은 받는다
-            errors.append(f"DART: {type(e).__name__}: {e}"[:500])
+            errors.append(redact(f"DART: {type(e).__name__}: {e}")[:500])
         try:
             res["corp_list"] = update_corp_list_daily(paths, now, dart)
         except Exception as e:
-            errors.append(f"상장사 목록: {type(e).__name__}: {e}"[:500])
+            errors.append(redact(f"상장사 목록: {type(e).__name__}: {e}")[:500])
     if errors:
         res["error"] = " / ".join(errors)
     res["finished_at"] = now_kst().isoformat(timespec="seconds")
@@ -157,8 +158,9 @@ def refresh_once(data_dir: Path, *, clients: Clients | None = None, today: date 
 # ---------- 상태 · 스케줄 ----------
 
 def read_state(path: Path) -> dict:
+    """갱신 상태. 전에 저장한 오류 문구에 인증키가 든 주소가 있을 수 있어 가리고 읽는다(다음 저장 때 파일에서도 없어진다)."""
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(redact(Path(path).read_text(encoding="utf-8")))
     except (FileNotFoundError, ValueError):
         return {"history": []}
 
@@ -232,7 +234,7 @@ class Refresher:
                 res = refresh_once(self.data_dir, clients=self.clients)
             except Exception as e:
                 res = {"finished_at": now_kst().isoformat(timespec="seconds"),
-                       "error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-2000:]}
+                       "error": redact(f"{type(e).__name__}: {e}"), "trace": redact(traceback.format_exc())[-2000:]}
             write_state(self.state_path, res)
             self.on_done()
             return res

@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from xcheck.api import app as api_app
 from xcheck import config
+from xcheck.dart_api.redact import redact
 from xcheck.timeutil import now_kst
 from xcheck.verify import Article, verify
 from xcheck.verify.disclosures import DartStore
@@ -175,7 +176,7 @@ def engine_verify(article_id: str) -> dict:
     try:
         verdicts = verify(Article.model_validate(raw), date.fromisoformat(a["as_of"]), store=DartStore(d.dart_db))
     except anthropic.APIError as e:
-        raise HTTPException(502, f"LLM 호출 실패: {e}") from e
+        raise HTTPException(502, redact(f"LLM 호출 실패: {e}")) from e
     return {"article_id": article_id, "as_of": a["as_of"], "verdicts": [v.model_dump() for v in verdicts]}
 
 
@@ -250,7 +251,7 @@ def post_chat(req: ChatRequest) -> dict:
     except anthropic.AuthenticationError as e:
         raise HTTPException(401, "Anthropic 인증 실패: .env 의 ANTHROPIC_API_KEY 를 확인하세요") from e
     except anthropic.APIError as e:
-        raise HTTPException(502, f"LLM 호출 실패: {e}") from e
+        raise HTTPException(502, redact(f"LLM 호출 실패: {e}")) from e
     finally:
         ledger.release(hold)
 
