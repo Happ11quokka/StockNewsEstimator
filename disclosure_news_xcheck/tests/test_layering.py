@@ -6,7 +6,7 @@ import pytest
 
 
 DART_API = "xcheck.dart_api, xcheck.dart_api.corp_codes, xcheck.dart_api.sync, xcheck.dart_api.client"
-RESEARCH = ", ".join(f"xcheck.research{m}" for m in ("", ".agent", ".budget", ".check", ".cli", ".core", ".korea", ".synthesis", ".types"))
+RESEARCH = ", ".join(f"xcheck.research{m}" for m in ("", ".agent", ".budget", ".check", ".cli", ".core", ".engine_tool", ".korea", ".synthesis", ".types"))
 
 
 @pytest.mark.parametrize("modules", [DART_API, RESEARCH + ", xcheck.company_search"])

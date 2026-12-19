@@ -1,8 +1,13 @@
-"""파일 쓰기 조각. 웹(xcheck.web)과 OpenDART 수집(xcheck.dart_api)이 같이 쓴다."""
+"""파일 쓰기 조각. 웹(xcheck.web), OpenDART 수집(xcheck.dart_api), 종합 분석(xcheck.research)이 같이 쓴다."""
 from __future__ import annotations
 
+import threading
 import uuid
 from pathlib import Path
+
+# 공시 DB(dart_2026.sqlite)에 쓰는 쪽(자동 갱신 update_dart, 기업 분석 sync_filings, 종합 분석의 대조 도구)이 같은
+# 프로세스 안에서 함께 잡는다.
+FILINGS_DB_LOCK = threading.Lock()
 
 
 def atomic_write_text(path: Path, text: str) -> None:

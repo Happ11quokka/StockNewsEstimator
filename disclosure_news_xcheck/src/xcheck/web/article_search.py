@@ -35,6 +35,7 @@ from xcheck.dataset.live import (DISPLAY, GENERIC_KEYWORDS, SearchRequest, _cont
                                  mentions, mentions_contract, query_names)
 from xcheck.news_api import NaverHubError, _amount_keywords, _counterparty_keyword, parse_naver_items
 from xcheck.verify.disclosures import Filing
+from xcheck.verify.saved import article_id
 
 MAX_ARTICLES_PER_CARD = 5
 DATE_PAGES = 2        # 기업 단위 최신순 질의 쪽수(100건 × 2)
@@ -60,7 +61,7 @@ class FoundArticle:
 
     @property
     def article_id(self) -> str:
-        return "n-" + hashlib.sha256(self.url.encode()).hexdigest()[:12]
+        return article_id(self.url)
 
     def to_json(self) -> dict:
         return {"url": self.url, "title": self.title, "description": self.description,

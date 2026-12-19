@@ -72,43 +72,51 @@ class Run:
 
         예약할 수 없으면 부르지 않고 BudgetExhausted, 실패와 거절은 StageError. synthesis=True 만 종합에 떼어 둔 금액을 쓴다.
         """
-        request = {"model": model(), **request}
-        usd = max_cost(request["model"], self._max_input_tokens(request), request["max_tokens"])
-        for attempt in range(RETRIES + 1):
-            hold = self.budget.reserve(usd, synthesis=synthesis)
-            if hold is None:
-                raise BudgetExhausted(stage, "남은 금액으로 LLM 을 더 부를 수 없습니다")
-            t0 = self.clock()
-            try:
-                msg = self.llm.create(purpose="research", log={"agent": agent, "stage": stage}, max_retries=0, **request)
-            except anthropic.APIError as e:
-                (hold.release if _not_billed(e) else hold.forfeit)()
-                if attempt < RETRIES and _retryable(e):
-                    self.sleep(_wait(e, attempt))
-                    continue
-                raise StageError(stage, f"LLM 호출 실패({type(e).__name__}): {e.message}") from e
-            except LLMCacheMiss:  # 오프라인: 보내지 않았다
-                hold.release()
-                raise
-            except BaseException:
-                hold.forfeit()
-                raise
-            cost = message_cost(msg) if has_known_prices(msg) else usd  # 단가를 모르는 모델이면 최대 비용으로 센다
-            hold.settle(cost)
-            self.record(CallRecord(agent, stage, msg.model, usage_of(msg), cost,
-                                   round((self.clock() - t0).total_seconds(), 2), msg.stop_reason))
-            if msg.stop_reason == "refusal":
-                raise StageError(stage, "모델이 답변을 거절했습니다")
-            return msg
+        return reserved_call(self.llm, self.budget, self.record, self.clock, self.sleep, agent=agent, stage=stage,
+                             purpose="research", synthesis=synthesis, **{"model": model(), **request})
 
-    def _max_input_tokens(self, request: dict) -> int:
-        """입력 토큰의 상한. 세지 못하면 UTF-8 바이트 수를 쓴다(토큰 하나는 1바이트 이상이라 넘지 않는다)."""
-        body = {k: v for k, v in request.items() if k != "max_tokens"}
+
+def reserved_call(llm: LLM, budget: Budget, record: Callable[[CallRecord], None], clock: Callable[[], datetime],
+                  sleep: Callable[[float], None], *, agent: str, stage: str, purpose: str, synthesis: bool = False,
+                  **request):
+    """Run.call 의 본체. LLM 을 부르는 도구(engine_tool)도 같은 예약·재시도·정산을 쓴다."""
+    usd = max_cost(request["model"], _max_input_tokens(llm, request), request["max_tokens"])
+    for attempt in range(RETRIES + 1):
+        hold = budget.reserve(usd, synthesis=synthesis)
+        if hold is None:
+            raise BudgetExhausted(stage, "남은 금액으로 LLM 을 더 부를 수 없습니다")
+        t0 = clock()
         try:
-            return math.ceil(self.llm.count_tokens(**body) * COUNT_MARGIN) + COUNT_EXTRA
-        except anthropic.APIError:
-            text = json.dumps(body, ensure_ascii=False, default=lambda o: o.to_dict() if hasattr(o, "to_dict") else vars(o))
-            return len(text.encode()) + BYTES_EXTRA
+            msg = llm.create(purpose=purpose, log={"agent": agent, "stage": stage}, max_retries=0, **request)
+        except anthropic.APIError as e:
+            (hold.release if _not_billed(e) else hold.forfeit)()
+            if attempt < RETRIES and _retryable(e):
+                sleep(_wait(e, attempt))
+                continue
+            raise StageError(stage, f"LLM 호출 실패({type(e).__name__}): {e.message}") from e
+        except LLMCacheMiss:  # 오프라인: 보내지 않았다
+            hold.release()
+            raise
+        except BaseException:
+            hold.forfeit()
+            raise
+        cost = message_cost(msg) if has_known_prices(msg) else usd  # 단가를 모르는 모델이면 최대 비용으로 센다
+        hold.settle(cost)
+        record(CallRecord(agent, stage, msg.model, usage_of(msg), cost,
+                          round((clock() - t0).total_seconds(), 2), msg.stop_reason))
+        if msg.stop_reason == "refusal":
+            raise StageError(stage, "모델이 답변을 거절했습니다")
+        return msg
+
+
+def _max_input_tokens(llm: LLM, request: dict) -> int:
+    """입력 토큰의 상한. 세지 못하면 UTF-8 바이트 수를 쓴다(토큰 하나는 1바이트 이상이라 넘지 않는다)."""
+    body = {k: v for k, v in request.items() if k != "max_tokens"}
+    try:
+        return math.ceil(llm.count_tokens(**body) * COUNT_MARGIN) + COUNT_EXTRA
+    except anthropic.APIError:
+        text = json.dumps(body, ensure_ascii=False, default=lambda o: o.to_dict() if hasattr(o, "to_dict") else vars(o))
+        return len(text.encode()) + BYTES_EXTRA
 
 
 def _never_sent(e: anthropic.APIError) -> bool:
