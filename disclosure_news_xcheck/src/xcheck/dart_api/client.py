@@ -1,4 +1,4 @@
-"""OpenDART HTTP 클라이언트 (list.json, document.xml, fnlttSinglAcntAll.json).
+"""OpenDART HTTP 클라이언트 (list.json, document.xml, fnlttSinglAcntAll.json, stockTotqySttus.json, company.json).
 
 가이드: https://opendart.fss.or.kr/guide/ — DS001 공시검색(list.json), 공시서류원본파일(document.xml),
 DS003 단일회사 전체 재무제표(fnlttSinglAcntAll.json).
@@ -111,6 +111,25 @@ class DartClient:
         if d.get("status") != "000":
             raise DartApiError(d.get("status", "?"), d.get("message", ""))
         return d.get("list", [])
+
+    def _rows(self, endpoint: str, **params) -> list[dict]:
+        d = self.get(endpoint, **params).json()
+        if d.get("status") == NO_DATA:
+            return []
+        if d.get("status") != "000":
+            raise DartApiError(d.get("status", "?"), d.get("message", ""))
+        return d.get("list", [])
+
+    def share_counts(self, corp_code: str, year: int, reprt_code: str) -> list[dict]:
+        """한 보고서의 주식의 총수 현황(se 보통주 / 우선주 / 합계). 1·3분기 보고서는 값이 모두 '-' 인 회사가 많다."""
+        return self._rows("stockTotqySttus.json", corp_code=corp_code, bsns_year=str(year), reprt_code=reprt_code)
+
+    def company_info(self, corp_code: str) -> dict:
+        """기업 개황(induty_code 업종, acc_mt 결산월 …)."""
+        d = self.get("company.json", corp_code=corp_code).json()
+        if d.get("status") != "000":
+            raise DartApiError(d.get("status", "?"), d.get("message", ""))
+        return d
 
     def document(self, rcept_no: str) -> bytes:
         """공시 원문(zip 안의 첫 파일) 바이트. 거래소공시는 확장자만 .xml 인 KRX HTML."""

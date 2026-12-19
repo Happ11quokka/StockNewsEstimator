@@ -15,7 +15,7 @@ UNKNOWN_PREFIX = "확인 못 함: "
 NO_CONCLUSION = "근거를 갖춘 결론을 내지 못했습니다."
 
 
-def _failure(s: Sentence, known: dict[str, Evidence]) -> str | None:
+def failure_of(s: Sentence, known: dict[str, Evidence]) -> str | None:
     cited = set(s.evidence_ids) | {i for m in INLINE_IDS.finditer(s.text) for i in cited_ids(m[1])}
     if missing := sorted(cited - set(known)):
         return f"조회하지 않은 근거: {', '.join(missing)}"
@@ -31,7 +31,7 @@ def _numbers(s: Sentence, cited: list[Evidence]) -> str | None:
     return None
 
 
-def _unknown(s: Sentence, known: dict[str, Evidence]) -> Sentence:
+def clean_unknown(s: Sentence, known: dict[str, Evidence]) -> Sentence:
     """처음부터 '확인 못 한 점' 에 쓴 문장. 글을 더 붙이거나 실패로 적지 않는다. 없는 근거 ID 를 빼고, 근거에 없는 수치가 있으면
     근거가 받쳐 주는 것처럼 보이지 않게 근거 ID 를 모두 뺀다. 근거가 남지 않은 '사실' 은 '해석' 으로 바꾼다."""
     cited = {*s.evidence_ids, *(i for m in INLINE_IDS.finditer(s.text) for i in cited_ids(m[1]))} & set(known)
@@ -49,7 +49,7 @@ def _unknown(s: Sentence, known: dict[str, Evidence]) -> Sentence:
 def check_report(report: Report, evidence: list[Evidence]) -> tuple[Report, list[CheckFailure]]:
     """실패한 문장을 '확인 못 한 점'으로 옮긴 보고서와 실패 목록. 한 줄 결론이 실패하면 고정 문구로 바꾼다.
 
-    옮긴 문장은 근거가 있는 것처럼 보이지 않게 근거 ID 를 모두 뺀다. 처음부터 그 칸에 있던 문장은 _unknown 이 다룬다.
+    옮긴 문장은 근거가 있는 것처럼 보이지 않게 근거 ID 를 모두 뺀다. 처음부터 그 칸에 있던 문장은 clean_unknown 이 다룬다.
     """
     known = {e.id: e for e in evidence}
     failures: list[CheckFailure] = []
@@ -59,9 +59,9 @@ def check_report(report: Report, evidence: list[Evidence]) -> tuple[Report, list
         kept = []
         for s in rows:
             if head == UNKNOWNS:
-                kept.append(_unknown(s, known))
+                kept.append(clean_unknown(s, known))
                 continue
-            reason = _failure(s, known)
+            reason = failure_of(s, known)
             if not reason and head == CONFLICTS and len(set(s.evidence_ids)) < 2:
                 reason = "어긋나는 양쪽의 근거가 붙어 있지 않음"
             if reason:

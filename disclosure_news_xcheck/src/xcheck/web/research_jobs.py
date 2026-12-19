@@ -165,7 +165,7 @@ def _public_findings(findings: Iterable[Findings]) -> list[dict]:
     return rows
 
 
-def _public_evidence(evidence: Iterable[Evidence], ids: Iterable[str]) -> list[dict]:
+def public_evidence(evidence: Iterable[Evidence], ids: Iterable[str]) -> list[dict]:
     """ids 의 근거와, 계산 근거라면 그 입력까지. 링크는 http(s) 만."""
     by_id, wanted, queue = {e.id: e for e in evidence}, set(), list(ids)
     while queue:
@@ -182,7 +182,7 @@ def public_partial(findings: list[Findings], evidence: list[Evidence]) -> dict:
     """도는 동안의 부분 결과. 최종 결과(public_result)에도 있는 칸만 쓴다."""
     rows = _public_findings(findings)
     return {"report": None, "findings": rows, "missing": [],
-            "evidence": _public_evidence(evidence, [i for r in rows for i in (*r["evidence_ids"], *cited_ids(r["memo"]))])}
+            "evidence": public_evidence(evidence, [i for r in rows for i in (*r["evidence_ids"], *cited_ids(r["memo"]))])}
 
 
 def public_result(r: ResearchResult, model_name: str) -> dict:
@@ -190,10 +190,10 @@ def public_result(r: ResearchResult, model_name: str) -> dict:
     body = public_partial([] if r.report else r.findings, r.evidence)
     if r.report:
         body["report"] = r.report.model_dump()
-        body["evidence"] = _public_evidence(r.evidence, [i for s in r.report.sentences()
+        body["evidence"] = public_evidence(r.evidence, [i for s in r.report.sentences()
                                                          for i in (*s.evidence_ids, *cited_ids(s.text))])
     return {
-        "company": _public_company(r.company), "question": r.question, "as_of": r.as_of.isoformat(), "mode": r.mode,
+        "company": public_company(r.company), "question": r.question, "as_of": r.as_of.isoformat(), "mode": r.mode,
         "model": model_name, "started_at": _iso(r.started_at), "seconds": r.seconds, "stop_reason": r.stop_reason,
         "partial": r.partial, **body,
         "missing": [{"area": m.area, "reason": public_reason(m.reason)} for m in r.missing],
@@ -201,7 +201,7 @@ def public_result(r: ResearchResult, model_name: str) -> dict:
     }
 
 
-def _public_company(c: Company) -> dict:
+def public_company(c: Company) -> dict:
     return {"corp_name": c.name, "stock_code": c.stock_code, "corp_code": c.corp_code}
 
 
@@ -257,7 +257,7 @@ class ResearchJob:
     def to_json(self) -> dict:
         with self._lock:
             return {
-                "job_id": self.id, "status": self.status, "company": _public_company(self.company),
+                "job_id": self.id, "status": self.status, "company": public_company(self.company),
                 "question": self.question, "as_of": self.as_of, "stage": self.stage, "round": self.round,
                 "agents": list(self.agents.values()),
                 "result": public_partial(self.findings, self.evidence()) if self.status == "running" else self.result,
@@ -348,7 +348,7 @@ class ResearchJobs:
         """조사 → 장부 정산 → 저장 → 상태 바꾸기. 상태가 바뀐 것을 본 쪽은 정산과 저장이 끝난 것을 본다."""
         result = error = saved = None
         stop = threading.Event()
-        threading.Thread(target=_keep_alive, args=(lease, budget, stop), name=f"xcheck-lease-{job.id}",
+        threading.Thread(target=keep_alive, args=(lease, budget, stop), name=f"xcheck-lease-{job.id}",
                          daemon=True).start()
         try:
             model_name = model()
@@ -359,35 +359,35 @@ class ResearchJobs:
             if r.error:
                 error = {"stage": r.error.stage, "message": public_reason(r.error.message)}
         except Exception as e:
-            _log_crash(job.id, e)
+            log_crash(job.id, e)
             result, error = None, {"stage": job.stage or "시작", "message": CRASH_MESSAGE}
         finally:
             stop.set()
             try:
                 lease.settle(budget.committed_usd)
             except Exception as e:  # 정산하지 못한 예약은 LEASE_TTL 뒤에 풀린다
-                _log_crash(job.id, e)
+                log_crash(job.id, e)
         try:
             if result and result["report"] and not result["partial"]:
                 saved = cache.put(key, result, self.clock())
         except Exception as e:
-            _log_crash(job.id, e)
+            log_crash(job.id, e)
         job.finish(result, error, saved, _iso(self.clock()))
         try:
             on_done()
         except Exception as e:
-            _log_crash(job.id, e)
+            log_crash(job.id, e)
 
 
-def _keep_alive(lease: Lease, budget: Budget, stop: threading.Event) -> None:
+def keep_alive(lease: Lease, budget: Budget, stop: threading.Event) -> None:
     """작업이 도는 동안 장부의 예약을 살려 두고, 확정된 비용을 옮겨 적는다."""
     while not stop.wait(RENEW_EVERY_S):
         try:
             lease.renew(budget.spent_usd + budget.unconfirmed_usd)
         except Exception as e:  # 장부가 잠깐 잠겨 있어도 다음 번에 다시 한다
-            _log_crash("장부", e)
+            log_crash("장부", e)
 
 
-def _log_crash(what: str, e: BaseException) -> None:
+def log_crash(what: str, e: BaseException) -> None:
     """예외 문구에는 API 키가 든 주소가 있을 수 있어 종류와 위치만 남긴다."""
     log.error("종합 분석 %s 오류 %s\n%s", what, type(e).__name__, "".join(traceback.format_tb(e.__traceback__)))
