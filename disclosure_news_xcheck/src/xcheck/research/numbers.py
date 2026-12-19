@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
 SCALES = {"조": 10**12, "천억": 10**11, "백억": 10**10, "십억": 10**9, "억": 10**8, "천만": 10**7, "백만": 10**6,
@@ -56,6 +56,11 @@ _ARTICLE = re.compile(r"[법령칙관약]제\s?$")  # '상법제398조', '정관
 # 어림해서 쓴 수치
 _ABOUT_BEFORE = re.compile(r"(?:약|대략|거의|얼추|about|around|nearly|almost|approximately|roughly|over|under|some|(?:more|less) than)\s*$", re.I)
 _ABOUT_AFTER = re.compile(r"\s?(?:가량|정도|남짓|안팎|내외|수준|가까이|이상|이하|대(?![가-힣])|대[의로에를다]|대이|[이가을를]?\s?(?:넘|웃|밑|육박|상회|하회))")
+# 기준을 넘거나 밑돈다는 말. 실제 값이 기준의 그쪽에 있으면 맞는 문장이다('부채비율이 100%를 넘는다' ← 148%)
+_BOUND_AFTER = re.compile(r"\s?(?:선|대)?[이가을를에]?\s?(?:(?P<up>이상|넘|웃|상회|초과|돌파)|(?P<down>이하|미만|밑|하회|못\s?미))")
+_BOUND_BEFORE = re.compile(r"(?:(?P<up>over|above|more than|at least|exceed(?:s|ed|ing)?|surpass(?:es|ed|ing)?|topped)|(?P<down>under|below|less than|at most))\s*$", re.I)
+BOUND_LIMIT = 3  # 기준에서 이 배수보다 멀면 그 말을 뒷받침하는 값으로 보지 않는다
+_RANGE = re.compile(r"\s*(?:[-–~,]|to|and|or|,\s*(?:and|or))\s*", re.I)  # '$1.2-$1.5 billion'
 _KOREAN_TIMES = {"두": "2", "세": "3", "네": "4", "다섯": "5"}
 
 
@@ -174,6 +179,7 @@ def find_numbers(text: str) -> list[Number]:
         elif scaled and rows_seen and _scope_ends(line):
             scaled = None
         rows_seen = rows_seen or is_row
+        bare: list[tuple[int, int, int, bool]] = []  # (out 의 자리, 시작, 끝, 배수가 없는 통화 금액인지)
         for m in _TOKEN.finditer(line):
             start = m.start("cur") if m.group("cur") else m.start("first")
             before, after = line[:start], line[m.end():]
@@ -224,10 +230,22 @@ def find_numbers(text: str) -> list[Number]:
             negative = (re.search(r"(?:^|[\s|(])[-−–]\s?$", before) is not None or re.search(r"△\s?$", before) is not None
                         or re.search(r"(?:^|\|)\s*\(\s?$", before) is not None
                         and re.match(r"\s?\)\s*(?:\||$)", after) is not None)
+            bare.append((len(out), m.start(), m.end(), bool(m.group("cur")) and not (english or s1 or m.group("unit") or in_table)))
             out.append(Number(s, e, text[s:e].strip(), digits.strip(), -value if negative else value, step, units,
                               bool(label), prev == "▲", "여" in s1 or m.group("more") is not None))
+        # 범위의 앞 금액에는 배수를 적지 않는다('$1.2-$1.5 billion'). 뒤에 배수가 있으면 앞의 단위는 확인하지 못한 것이다
+        shared = False
+        for (low, _, end, plain), (high, start, _, _) in reversed(list(zip(bare, bare[1:]))):
+            joined = _RANGE.fullmatch(line[end:start]) is not None or end == start
+            shared = joined and (shared or _has_scale(out[high]))
+            if plain and shared:
+                out[low] = replace(out[low], units=())
         offset += len(line)
     return out
+
+
+def _has_scale(n: Number) -> bool:
+    return re.search(r"(?:trillion|billion|million|thousand|\d\s?-?(?:tn|bn|mn|mm|bil|bln|mil|mln|[tbmk])\.?)$", n.text, re.I) is not None
 
 
 ROUNDING_LIMIT = Decimal("0.25")
@@ -239,12 +257,15 @@ def _last_place(n: Number) -> Decimal:
     return n.step if "." in whole else n.step * 10 ** (len(whole) - len(whole.rstrip("0")))
 
 
-def _close(said: Number, value: Decimal, k: Decimal, about: bool) -> bool:
+def _close(said: Number, value: Decimal, k: Decimal, about: bool, bound: str = "") -> bool:
     """보고서에 적은 수치가 근거의 값을 반올림하거나 버리거나 어림한 것인지. 부호는 보지 않는다. k 는 보고서 수치의 단위에 붙은 배수다.
 
     한 자리 정수는 바르게 반올림해도 값이 배까지 달라질 수 있어('1조원' ← 5,000억원) ROUNDING_LIMIT 를 넘으면 다른 값으로 본다.
-    about(약, 가까이, 넘게, 여 …)이면 0 이 아닌 마지막 자리 안의 차이까지 받아들인다('약 7,000억원' ← 6,722억원)."""
+    about(약, 가까이, 넘게, 여 …)이면 0 이 아닌 마지막 자리 안의 차이까지 받아들인다('약 7,000억원' ← 6,722억원).
+    bound 가 up(넘는다)이나 down(미만)이면 기준의 그쪽에 있는 값도 받아들인다."""
     a, b, step = abs(said.value * k), abs(value), said.step * k
+    if a and b and (bound == "up" and a <= b <= a * BOUND_LIMIT or bound == "down" and b <= a <= b * BOUND_LIMIT):
+        return True
     diff = abs(a - b)
     figures = re.sub(r"\D", "", said.digits).lstrip("0")
     if diff <= step / 2 and ("." in said.digits or diff <= b * ROUNDING_LIMIT) or len(figures) >= 3 and 0 <= b - a < step:
@@ -268,7 +289,11 @@ def unsupported(sentence: str, sources: list[tuple[str, tuple]]) -> list[str]:
     def about(n: Number) -> bool:
         return (n.more or _ABOUT_BEFORE.search(sentence[:n.start]) is not None
                 or _ABOUT_AFTER.match(sentence[n.end:]) is not None)
-    return [n.text for n in said if not _supported(n, written, values, about(n))]
+
+    def bound(n: Number) -> str:
+        m = _BOUND_AFTER.match(sentence[n.end:]) or _BOUND_BEFORE.search(sentence[:n.start])
+        return "" if m is None else "up" if m["up"] else "down"
+    return [n.text for n in said if not _supported(n, written, values, about(n), bound(n))]
 
 
 def _trivial(n: Number) -> bool:
@@ -280,7 +305,7 @@ def _trivial(n: Number) -> bool:
             or unit == "대" and size <= 1000 and size % 10 == 0 or unit == "시간" and size <= 100)
 
 
-def _supported(n: Number, written: list[Number], values: list, about: bool) -> bool:
+def _supported(n: Number, written: list[Number], values: list, about: bool, bound: str = "") -> bool:
     unit, scale = n.units[0] if n.units else (None, Decimal(1))
 
     def same_unit(other: str) -> bool:  # 회전율은 계산 도구가 '배' 로 낸다. 거꾸로는 횟수(회)가 배수의 근거가 되므로 안 된다
@@ -290,13 +315,19 @@ def _supported(n: Number, written: list[Number], values: list, about: bool) -> b
     def figures(x: Number) -> Decimal:  # 배수와 단위를 뺀 숫자
         return Decimal("".join(re.findall(r"[\d.]", x.digits)).strip(".") or 0)
 
-    if any(same_unit(v.unit) and _close(n, v.number, scale, about) for v in values):
+    def same(other: str, value: Decimal) -> bool:
+        if same_unit(other) and _close(n, value, scale, about, bound):
+            return True
+        # '1.2배' ← 120%, '두 배로 늘었다' ← 증가율 98%
+        return unit == "배" and other == "%" and any(_close(n, x, scale, about, bound) for x in (value / 100, 1 + value / 100))
+
+    if any(same(v.unit, v.number) for v in values):
         return True
     for w in written:
         if w.label:  # 건수나 날짜. 개수를 달리 쓴 것만 견준다(12개 계열사 ← 12곳)
             if unit in COUNTERS and n.value == w.value:
                 return True
-        elif any(same_unit(u) and _close(n, w.value * k, scale, about) for u, k in w.units):
+        elif any(same(u, w.value * k) for u, k in w.units):
             return True
         elif not (w.units and unit) and (figures(n) == figures(w) or unit not in MONEY | RATES and _close(n, w.value, scale, about)):
             return True  # 한쪽의 단위를 읽지 못했다

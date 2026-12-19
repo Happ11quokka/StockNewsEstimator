@@ -99,6 +99,27 @@ PASS = [
     ("15주 연속 올랐고 48시간 파업이 있었다", "상승세, 파업"),
     ("S&P 500에 편입됐고 ASC 606을 적용한다", "지수 편입, 수익 기준서"),
 ]
+PASS += [
+    # 기준을 넘거나 밑돈다는 말
+    ("이자보상배율은 1배 미만이다", "이자보상배율 0.6배"),
+    ("이자보상배율이 1배를 밑돈다", "이자보상배율 0.6배"),
+    ("부채비율이 100%를 넘는다", "부채비율 148%"),
+    ("부채비율은 200% 이하다", "부채비율 110%"),
+    ("유동비율은 100%를 웃돈다", "유동비율 141%"),
+    ("매출이 10% 이상 늘었다", "매출 증가율 14.2%"),
+    ("매출이 5,000억원을 돌파했다", "매출 5,340억원"),
+    ("수주가 10조원을 돌파", "수주 11조 2,000억원"),
+    ("영업이익률이 5%에 못 미쳤다", "영업이익률 3.1%"),
+    ("Backlog rose to over $1 billion", "backlog of $1.6 billion"),
+    # 배수와 증가율
+    ("매출이 두 배로 늘었다", "매출 증가율 98%"),
+    ("매출이 2.1배가 됐다", "매출 증가율 110%"),
+    ("부채비율은 1.2배다", "부채비율 120%"),
+    # 범위로 적은 영문 금액
+    ("Revenue of $1.2-$1.5 billion is expected", "We expect revenue of $1.2-$1.5 billion"),
+    ("가이던스는 12억~15억 달러다", "revenue of $1.2 billion to $1.5 billion"),
+]
+
 FAIL = [
     # 라벨로 잘못 읽히던 지어낸 수치
     ("영업이익은 실제 5,000억원을 기록했다", "영업이익 1,000억원"),
@@ -148,6 +169,15 @@ FAIL = [
 ]
 
 
+FAIL += [
+    ("매출이 5,000억원을 넘는다", "매출 1,000억원"),
+    ("부채비율이 200%를 넘는다", "부채비율 148%"),
+    ("부채비율은 100% 미만이다", "부채비율 148%"),
+    ("매출이 1,000억원을 돌파했다", "매출 9,000억원"),
+    ("매출이 5배로 늘었다", "매출 증가율 98%"),
+]
+
+
 @pytest.mark.parametrize("said, source", PASS)
 def test_supported_sentences_pass(said, source):
     assert unsupported(said, [(source, ())]) == []
@@ -194,3 +224,19 @@ def test_calculator_stays_strict(text, number, why):
     """문장 검사는 느슨하지만, 계산은 틀린 배수가 조용히 틀린 결과가 되므로 읽지 못한 것을 쓰지 않는다."""
     with pytest.raises(ToolError, match=why):
         resolve(CalcInput(evidence_id="E1", quote=text, number=number), Evidence("E1", "웹 문서", "t", "2025-01-01", "", text))
+
+
+@pytest.mark.parametrize("text, number", [
+    ("We expect revenue of $1.2-$1.5 billion", "$1.2"), ("revenue between $1.2 and $1.5 billion", "$1.2"),
+    ("revenue of $10-15 million", "$10"), ("revenue of $38 to $40 billion", "$38"),
+    ("revenue of $1.2, $1.3 and $1.5 billion", "$1.2")])
+def test_calculator_refuses_the_low_end_of_a_range(text, number):
+    e = Evidence("E1", "공시 원문", "10-K", "2025-02-01", "https://x.test", text)
+    with pytest.raises(ToolError):
+        resolve(CalcInput(evidence_id="E1", quote=text, number=number), e)
+
+
+def test_calculator_still_reads_plain_dollars_and_the_high_end():
+    for text, number, amount in (("dividends of $2.50 per share", "$2.50", "2.50"), ("revenue of $1.2-$1.5 billion", "$1.5 billion", "1500000000")):
+        e = Evidence("E1", "공시 원문", "10-K", "2025-02-01", "https://x.test", text)
+        assert resolve(CalcInput(evidence_id="E1", quote=text, number=number), e).number == Decimal(amount)
