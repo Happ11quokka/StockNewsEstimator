@@ -6,7 +6,7 @@
   공시 DB 기업 표의 상장명(listed_name). 별칭은 상장사 목록에 있는 기업에만 붙는다.
 
 순서
-1. 숫자만이면 종목코드(앞 0 생략 허용)로 정확히 찾는다.
+1. 숫자만이면 종목코드(앞 0 생략 허용)로 정확히 찾는다. 글자가 섞인 여섯 자리(0126Z0)도 같은 종목코드가 있으면 그 기업이다.
 2. 정규화한 이름(공백·(주)·주식회사·문장부호 제거, 영문은 소문자 + CO.,LTD 같은 꼬리 제거)이 정확히 같은 것.
 3. 없으면 그 이름으로 시작하는 것, 그래도 없으면 그 이름을 포함하는 것(두 글자 이상).
 한 곳과 맞으면 그 회사, 여럿이면 후보, 없으면 비슷한 이름(difflib) 몇 개.
@@ -95,6 +95,8 @@ class CompanyFinder:
         if re.fullmatch(r"\d{1,6}", q):
             hit = self._by_stock.get(q.zfill(6))
             return Found(hit) if hit else NotFound(q, [])
+        if re.fullmatch(r"[0-9A-Za-z]{6}", q) and (hit := self._by_stock.get(q.upper())):
+            return Found(hit)
         key = normalize(q)
         if not key:
             return NotFound(q, [])
