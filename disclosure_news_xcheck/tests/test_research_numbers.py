@@ -1,6 +1,7 @@
-"""수치 검사(research/numbers.py)의 표: 실제로 쓰일 법한 문장과 근거. 걸러야 할 문장과 통과해야 할 문장을 같은 수로 둔다.
+"""수치 검사(research/numbers.py)의 표: 실제로 쓰일 법한 문장과 근거. 
 
-느슨하게 고치면 지어낸 수치가 통과하고, 조이면 맞는 문장이 빠진다. 규칙을 바꿀 때는 두 표에 같이 더한다.
+맞는 문장이 빠지지 않는 것이 먼저다(사용자 결정, 2026-12-19). 애매하면 통과시키고, 어떤 반올림이나 표기로도 설명되지 않는 값만 거른다.
+그래서 통과할 문장의 표가 더 길다. 계산 도구는 그대로 엄격하다: 단위나 배수를 읽지 못하면 거절한다.
 """
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from decimal import Decimal
 import pytest
 
 from xcheck.research.calculator import CalcInput, resolve
-from xcheck.research.numbers import find_numbers, unsupported
+from xcheck.research.numbers import unsupported
 from xcheck.research.types import Evidence, ToolError, Value
 
 # (문장, 근거 글)
@@ -51,6 +52,52 @@ PASS = [
     ("매출은 11조원이다", "매출 10조 6,500억원"),
     ("영업이익률은 약 5%다", "영업이익률 4.7%"),
     ("Margin was about 25%", "operating margin of 24.6%"),
+    ("영업이익률은 0.3%다", "영업이익률 0.27%"),
+    ("매출이 약 2% 늘었다", "매출 증가율 1.7%"),
+    ("약 3조원 규모다", "2조 6,000억원"),
+    ("매출이 약 2배로 늘었다", "매출 2.3배"),
+    ("매출의 약 3배다", "매출의 2.63배"),
+    ("이익률이 0.1%p 올랐다", "이익률 0.08%p 상승"),
+    ("매출은 약 2조원이다", "매출 1조 6,000억원"),
+    ("revenue of about $2 billion", "revenue of $1,750 million"),
+    # 어림하는 말
+    ("약 7,000억원 규모다", "6,722억원"),
+    ("부채비율은 200%를 넘는다", "부채비율 203.4%"),
+    ("매출이 5,000억원 가까이 됐다", "매출 4,870억원"),
+    ("매출이 5,000억원을 웃돌았다", "매출 5,340억원"),
+    ("직원은 300명 남짓이다", "직원 312명"),
+    ("점유율은 40% 안팎이다", "점유율 38.2%"),
+    ("주가는 1,500원대다", "1,523원"),
+    ("직원 200여 명이 일한다", "직원 203명"),
+    ("5,000여억원을 들였다", "투자액 5,120억원"),
+    ("nearly $5 billion in sales", "sales of $4.8 billion"),
+    ("over $1 billion in sales", "sales of $1.2 billion"),
+    # 단위를 달리 쓰거나 한쪽에 적지 않음
+    ("마진이 50bp 하락했다", "gross margin decreased 50 basis points"),
+    ("Net debt/EBITDA was 2.5x", "leverage of 2.5 times"),
+    ("PER은 18.5배다", "PER | 18.5 | 17.2"),
+    ("P/E of 18x", "P/E ratio 18"),
+    ("총자산회전율은 0.8회다", "총자산회전율 0.8"),
+    ("ROE는 15.2%다", "ROE 15.2"),
+    ("재고자산이 연 4회 회전한다", "재고자산회전율 4.0회"),
+    ("약 3,000~4,000억원을 쓴다", "3,000억~4,000억원"),
+    ("2 x 600MW gas turbines ordered", "two 600MW gas turbines"),
+    # 띄어 쓰거나 줄인 배수
+    ("매출은 12억 달러다", "Revenue was $1.2 B"),
+    ("매출은 9억 달러다", "Revenue was $900 M in 2023"),
+    ("매출은 12억 달러다", "a $1.2-billion deal"),
+    ("매출은 12억 달러다", "Revenue was $1.2 bil. in 2024"),
+    ("매출은 €1.2B다", "sales of 1.2 billion euros"),
+    # 개수와 순위, 기간, 이름에 든 수
+    ("17개 국가에 진출했다", "17개국 진출"),
+    ("12개 회사를 거느린다", "계열사 12개사"),
+    ("12개 계열사를 거느린다", "계열사 12곳"),
+    ("100여 개국에 수출한다", "100개국에 수출"),
+    ("정관제10조에 따라 배당한다", "정관에 따른 배당"),
+    ("글로벌 100대 제약사에 들었다", "세계 상위 제약사"),
+    ("30대 고객이 늘었다", "젊은 고객 증가"),
+    ("15주 연속 올랐고 48시간 파업이 있었다", "상승세, 파업"),
+    ("S&P 500에 편입됐고 ASC 606을 적용한다", "지수 편입, 수익 기준서"),
 ]
 FAIL = [
     # 라벨로 잘못 읽히던 지어낸 수치
@@ -85,10 +132,19 @@ FAIL = [
     # 반올림
     ("매출은 1조원이다", "매출 5,000억원"),
     ("매출은 1조원이다", "매출 1조 4,900억원"),
-    ("매출은 약 2조원이다", "매출 1조 6,000억원"),
+    ("약 3조원 규모다", "2조 2,000억원"),
+    ("revenue of about $2 billion", "revenue of $1,200 million"),
+    ("매출이 5,000억원을 넘는다", "매출 1,000억원"),
     ("이자보상배율은 1배다", "이자보상배율 0.6배"),
     ("Margin was about 1%", "operating margin of 0.5%"),
     ("매출은 12조원이다", "매출 10조 6,500억원"),
+    ("마진이 50bp 하락했다", "gross margin decreased 120 basis points"),
+    ("Net debt/EBITDA was 2.5x", "leverage of 4.5 times"),
+    ("PER은 18.5배다", "PER | 12.1 | 17.2"),
+    ("재고자산이 연 99회 회전한다", "재고자산회전율 4.0회"),
+    ("매출은 $1.2 M이다", "Revenue was $1.2 B"),
+    ("매출은 12억 달러다", "a $1.2-million deal"),
+    ("매출은 €1.2B다", "sales of €900M"),
 ]
 
 
@@ -100,10 +156,6 @@ def test_supported_sentences_pass(said, source):
 @pytest.mark.parametrize("said, source", FAIL)
 def test_unsupported_numbers_are_caught(said, source):
     assert unsupported(said, [(source, ())]) != []
-
-
-def test_the_two_tables_stay_balanced():
-    assert len(PASS) == len(FAIL)
 
 
 def test_turnover_and_basis_points_match_calculated_values():
@@ -120,14 +172,25 @@ def test_turnover_and_basis_points_match_calculated_values():
     ("The fee was $5K", "$5K", "5000", "달러"),
     ("금리 인상 폭 25bp", "25bp", "0.25", "%p"),
     ("재고자산회전율 9.99회", "9.99회", "9.99", "회"),
+    ("Revenue was $1.2 B in 2024", "$1.2 B", "1200000000", "달러"),
+    ("Revenue was $1.2 bil. in 2024", "$1.2 bil.", "1200000000", "달러"),
+    ("a $1.2-billion deal", "$1.2-billion", "1200000000", "달러"),
+    ("margin fell 50 basis points", "50 basis points", "0.5", "%p"),
+    ("inventory turned 9.5 times", "9.5 times", "9.5", "배"),
 ])
 def test_calculator_reads_the_written_multiplier(text, number, amount, unit):
     got = resolve(CalcInput(evidence_id="E1", quote=text, number=number), Evidence("E1", "웹 문서", "t", "2025-01-01", "", text))
     assert (got.number, got.unit) == (Decimal(amount), unit)
 
 
-def test_unknown_suffix_leaves_the_unit_unconfirmed():
-    text = "Revenue was $1.25Z last year"
-    assert [(n.units, n.label) for n in find_numbers(text)] == [((), False)]
-    with pytest.raises(ToolError, match="단위를 근거에서 확인할 수 없어"):
-        resolve(CalcInput(evidence_id="E1", quote=text, number="$1.25"), Evidence("E1", "웹 문서", "t", "2025-01-01", "", text))
+@pytest.mark.parametrize("text, number, why", [
+    ("Revenue was $1.25Z last year", "$1.25", "단위를 근거에서 확인할 수 없어"),
+    ("Revenue was $1.25 Z last year", "$1.25", "단위를 근거에서 확인할 수 없어"),
+    ("Revenue was $1.2 B", "$1.2", "수치가 없습니다"),   # 배수를 빼고 옮김
+    ("P/E ratio was 18.5", "18.5", "단위를 근거에서 확인할 수 없어"),
+    ("투자액은 5,000여억원", "5,000여억원", "어림한 수치"),
+])
+def test_calculator_stays_strict(text, number, why):
+    """문장 검사는 느슨하지만, 계산은 틀린 배수가 조용히 틀린 결과가 되므로 읽지 못한 것을 쓰지 않는다."""
+    with pytest.raises(ToolError, match=why):
+        resolve(CalcInput(evidence_id="E1", quote=text, number=number), Evidence("E1", "웹 문서", "t", "2025-01-01", "", text))

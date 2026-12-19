@@ -237,10 +237,11 @@ def test_numbers_already_in_the_material_need_no_calculation(tools):
 @pytest.mark.parametrize("said, source, ok", [
     ("계약금액은 6,722억원", "계약금액(원) | 672,200,000,000", True),
     ("약 6,700억원 규모", "6,722억원", True),
-    ("약 7,000억원 규모", "6,722억원", False),
+    ("약 7,000억원 규모", "6,722억원", True),
+    ("7,000억원 규모", "6,722억원", False),
     ("매출액 대비 7.5%", "매출액대비(%) | 7.5", True),
     ("비중 96.03%", "(단위 : 억원,%)\n조선 | 102,268(96.03)", True),
-    ("3배 늘었다", "3. 원재료 | 3", False),                      # 단위 없는 숫자는 배·% 의 근거가 아니다
+    ("3배 늘었다", "3. 원재료 | 3", True),                       # 근거의 단위를 읽지 못하면 숫자만 견준다
     ("12% 줄었다", "(단위 : %)\n증감 | △12", True),             # 방향은 보지 않는다
     ("2026년 3분기 LNG-2 174K급 공시 3건, 업계 1위", "", True),   # 기간·모델명·건수·순위
     ("선박 12척", "선박 10척", False),
@@ -312,14 +313,14 @@ def check_unknowns(*rows):
     ("원가율은 확인하지 못했다", (), ("원가율은 확인하지 못했다", "해석", [])),
     ("원가율은 확인하지 못했다 [E9]", ("E1", "E9"), ("원가율은 확인하지 못했다", "사실", ["E1"])),      # 없는 ID 만 뺀다
     ("원가율은 기사[E1, E9]에 없다", ("E1",), ("원가율은 기사[E1]에 없다", "사실", ["E1"])),
-    ("매출이 9,999억원이라는 말은 확인되지 않았다", ("E1",), ("매출이 9,999억원이라는 말은 확인되지 않았다", "해석", ["E1"])),
+    ("매출이 9,999억원이라는 말은 확인되지 않았다", ("E1",), ("매출이 9,999억원이라는 말은 확인되지 않았다", "해석", [])),
 ])
 def test_sentences_written_as_unknown_stay_as_they_are(text, ids, kept):
     assert check_unknowns(sentence(text, "사실", ids)) == ([kept], [])  # 근거를 갖추지 못했으면 사실로 두지 않는다
 
 
-def test_invented_figure_stated_as_fact_under_unknowns_is_still_caught():
-    [(shown, kind, left)], failures = check_unknowns(sentence("매출은 9,999억원이다", "사실", ("E1",)))
-    assert (shown, kind, left) == ("확인 못 함: 매출은 9,999억원이다", "해석", []) and len(failures) == 1
-    [(shown, _, _)], _ = check_unknowns(sentence("확인 못 함: 매출은 9,999억원이다", "사실", ("E1",)))
-    assert shown == "확인 못 함: 매출은 9,999억원이다"
+def test_unsupported_figure_under_unknowns_only_loses_its_sources():
+    """말투로 가르지 않는다. 글은 그대로 두고, 근거가 받쳐 주는 것처럼 보이지 않게 근거 ID 만 모두 뺀다."""
+    for text in ("매출은 9,999억원이다 [E1]", "매출이 9,999억원인지 확인하지 못했다(E1)"):
+        [(shown, kind, left)], failures = check_unknowns(sentence(text, "사실", ("E1",)))
+        assert (shown, kind, left, failures) == (text.replace(" [E1]", "").replace("(E1)", ""), "해석", [], [])

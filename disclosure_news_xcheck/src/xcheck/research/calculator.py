@@ -68,6 +68,8 @@ def resolve(x: CalcInput, evidence: Evidence | None) -> Value:
         raise ToolError(f"quote 안에 '{number}' 라는 수치가 없습니다. 있는 수치: {', '.join(n.text for n in inside[:15]) or '없음'}")
     if any(n.unclear_sign for n in hits):
         raise ToolError("▲ 가 붙은 수치는 증가인지 감소인지 확인할 수 없어 쓰지 않습니다.")
+    if any(n.more for n in hits):
+        raise ToolError("'여' 를 붙여 어림한 수치라 계산에 쓰지 않습니다.")
     found = set()
     for n in hits:
         units = n.units

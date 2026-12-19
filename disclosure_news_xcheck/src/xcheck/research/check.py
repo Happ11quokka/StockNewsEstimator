@@ -13,9 +13,6 @@ from .types import CONFLICTS, INLINE_IDS, UNKNOWNS, CheckFailure, Evidence, Repo
 
 UNKNOWN_PREFIX = "확인 못 함: "
 NO_CONCLUSION = "근거를 갖춘 결론을 내지 못했습니다."
-# 확인하지 못했다는 말이 문장에 들어 있는지. '확인 못 한 점' 의 문장이 수치를 사실처럼 말하는 것과 가른다
-_DOUBT = re.compile(r"확인\s?(?:못|불가|필요|되지|하지|할 수|이 안|이 필요)|미확인|불분명|불확실|불명|알 수 없|알지 못|찾지 못|못 찾|모른다|"
-                    r"나오지 않|나와 있지 않|공개되지|공개하지|밝히지|밝혀지지|여부")
 
 
 def _failure(s: Sentence, known: dict[str, Evidence]) -> str | None:
@@ -34,20 +31,19 @@ def _numbers(s: Sentence, cited: list[Evidence]) -> str | None:
     return None
 
 
-def _unknown(s: Sentence, known: dict[str, Evidence]) -> tuple[Sentence, str | None]:
-    """처음부터 '확인 못 한 점' 에 쓴 문장. 없는 근거 ID 만 빼고 그대로 둔다: 확인하지 못했다는 말에 또 표시를 붙이거나 실패로 적지
-    않는다. 근거를 갖추지 못한 '사실' 은 '해석' 으로 바꾼다. 다만 근거에 없는 수치를 확인 못 했다는 말도 없이 적었으면
-    다른 칸에서 옮긴 문장처럼 다룬다."""
+def _unknown(s: Sentence, known: dict[str, Evidence]) -> Sentence:
+    """처음부터 '확인 못 한 점' 에 쓴 문장. 글을 더 붙이거나 실패로 적지 않는다. 없는 근거 ID 를 빼고, 근거에 없는 수치가 있으면
+    근거가 받쳐 주는 것처럼 보이지 않게 근거 ID 를 모두 뺀다. 근거가 남지 않은 '사실' 은 '해석' 으로 바꾼다."""
+    cited = {*s.evidence_ids, *(i for m in INLINE_IDS.finditer(s.text) for i in cited_ids(m[1]))} & set(known)
+    if _numbers(s, [known[i] for i in sorted(cited)]):
+        known = {}
+
     def real(m: re.Match) -> str:
         left = [i for i in cited_ids(m[1]) if i in known]
         return f"{m[0][0]}{', '.join(left)}{m[0][-1]}" if left else ""
 
-    out = Sentence(text=INLINE_IDS.sub(real, s.text).strip(), kind=s.kind, evidence_ids=[i for i in s.evidence_ids if i in known])
-    cited = {*out.evidence_ids, *(i for m in INLINE_IDS.finditer(out.text) for i in cited_ids(m[1]))}
-    reason = _numbers(out, [known[i] for i in sorted(cited)])
-    if reason and not _DOUBT.search(out.text):
-        return Sentence(text=UNKNOWN_PREFIX + INLINE_IDS.sub("", out.text).strip(), kind="해석", evidence_ids=[]), reason
-    return out.model_copy(update={"kind": "해석"}) if reason or not out.evidence_ids else out, None
+    ids = [i for i in s.evidence_ids if i in known]
+    return Sentence(text=INLINE_IDS.sub(real, s.text).strip(), kind=s.kind if ids else "해석", evidence_ids=ids)
 
 
 def check_report(report: Report, evidence: list[Evidence]) -> tuple[Report, list[CheckFailure]]:
@@ -63,10 +59,7 @@ def check_report(report: Report, evidence: list[Evidence]) -> tuple[Report, list
         kept = []
         for s in rows:
             if head == UNKNOWNS:
-                fixed, reason = _unknown(s, known)
-                kept.append(fixed)
-                if reason:
-                    failures.append(CheckFailure(head, s.text, reason))
+                kept.append(_unknown(s, known))
                 continue
             reason = _failure(s, known)
             if not reason and head == CONFLICTS and len(set(s.evidence_ids)) < 2:
