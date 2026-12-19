@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 import threading
 from functools import lru_cache
+from urllib.parse import quote
 from typing import Callable, Literal
 from pathlib import Path
 
@@ -45,6 +46,7 @@ from xcheck.web import research_example
 from xcheck.web.desk import Desk, suggestions
 from xcheck.web.research_jobs import MAX_QUESTION, ResearchJobs, stored_job
 from xcheck.valuation.store import ReportStore
+from xcheck.web import report_page
 from xcheck.web.report_jobs import FINANCIAL, Refused, ReportJobs, Tools
 from xcheck.web.runtime import Clients, Paths
 
@@ -575,6 +577,26 @@ def report_get(report_id: str) -> dict:
     if doc is None:
         raise HTTPException(404, "보고서 없음")
     return doc
+
+
+@app.get("/api/reports/{report_id}/page")
+def report_page_get(report_id: str, download: bool = False) -> Response:
+    """완성된 보고서를 독립 HTML 문서로. download 면 파일로 저장한다. 종합 분석도 여기서 연다."""
+    paths = Paths(config.DATA_DIR)
+    doc = report_jobs.get(report_id, paths)
+    if doc is None and (found := ReportStore(paths.reports).get(report_id)) and found["kind"] == "research":
+        doc = found
+    if doc is None:
+        raise HTTPException(404, "보고서 없음")
+    try:
+        body = report_page.render(doc)
+    except ValueError:
+        raise HTTPException(409, "아직 완성되지 않은 보고서입니다") from None
+    headers = {"Content-Security-Policy": report_page.CSP + "; frame-ancestors 'self'", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
+    if download:
+        name = quote(f"{doc['company']['corp_name']}_{report_page.KIND[doc['kind']]}_{doc['as_of']}.html".replace(" ", "_"))
+        headers["Content-Disposition"] = f"attachment; filename=\"report-{doc['as_of']}.html\"; filename*=UTF-8''{name}"
+    return Response(body, media_type="text/html; charset=utf-8", headers=headers)
 
 
 @app.delete("/api/reports/{report_id}")

@@ -142,6 +142,24 @@ def sensitivity(anchor: Anchor, a: Assumptions) -> dict:
                           for x in rates]}
 
 
+def drivers(anchor: Anchor, a: Assumptions) -> list[dict]:
+    """가정 하나만 움직였을 때의 주당 가치(나머지는 그대로). 영향이 큰 것부터. 한도 밖이거나 성립하지 않는 쪽은 None."""
+    def moved(key: str, step: float) -> Assumptions:
+        v = getattr(a, key)
+        return replace(a, **{key: tuple(x + step for x in v) if isinstance(v, tuple) else v + step})
+
+    def one(b: Assumptions, rate: float | None = None) -> float | None:
+        return None if check_limits(b) else per_share(anchor, b, rate=rate)
+
+    r, capital = wacc(anchor, a), a.sales_to_capital * 0.2
+    out = [{"name": "WACC", "step": "1%p", "down": one(a, r - 1), "up": one(a, r + 1)}]
+    for key, step, label in (("growth", 2, "해마다 2%p"), ("margin", 2, "해마다 2%p"), ("terminal_growth", 0.5, "0.5%p"), ("mrp", 2, "2%p"),
+                             ("beta", 0.2, "0.2"), ("sales_to_capital", capital, "20%"), ("tax", 3, "3%p"), ("cost_of_debt", 1, "1%p")):
+        out.append({"name": NAMES[key], "step": label, "down": one(moved(key, -step)), "up": one(moved(key, step))})
+    base = per_share(anchor, a) or 0.0
+    return sorted(out, key=lambda d: -max((abs(v - base) for v in (d["down"], d["up"]) if v is not None), default=0.0))
+
+
 def implied_growth(anchor: Anchor, a: Assumptions) -> dict | None:
     """현재 주가가 나오는 5년 동안의 매출 성장률(해마다 같다고 봄, 나머지 가정은 그대로). 주가가 없으면 None.
 
@@ -190,6 +208,6 @@ def evaluate(anchor: Anchor, selected: Assumptions, low: Assumptions, high: Assu
     if any(a > b + 0.5 for a, b in zip(order, order[1:])):
         out["range_note"] = ("이 가정에서는 매출이 늘수록 이익보다 재투자가 더 커져 가치가 줄어듭니다. "
                              "그래서 비관·낙관의 순서와 주당 가치의 순서가 다릅니다")
-    return {**out, "debt_weight": debt_weight(anchor, selected) * 100, "sensitivity": sensitivity(anchor, selected),
+    return {**out, "debt_weight": debt_weight(anchor, selected) * 100, "sensitivity": sensitivity(anchor, selected), "drivers": drivers(anchor, selected),
             "alt_mrp": {"mrp": ALT_MRP, "per_share": per_share(anchor, replace(selected, mrp=ALT_MRP))},
             "implied": implied_growth(anchor, selected)}

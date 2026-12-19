@@ -35,7 +35,7 @@ from xcheck.web.research_jobs import CRASH_MESSAGE, TOOL_ACTIVITY, keep_alive, l
 
 MAX_RUNNING = 2
 RESEARCH_LIMIT_S = 600.0
-MIN_RESUME_USD = 0.40  # 검토(실제 $0.10 안팎)를 하고도 글쓰기의 최대 비용($0.18 + 입력)을 예약할 수 있는 금액
+MIN_RESUME_USD = 0.42  # 검토(실제 $0.10 안팎)를 하고도 글쓰기의 최대 비용($0.22 + 입력)을 예약할 수 있는 금액
 BUSY = "다른 보고서를 이미 만들고 있습니다. 끝난 뒤 다시 시도하세요."
 NO_MONEY = "오늘 남은 비용이 이 보고서의 상한(${cap:.2f})보다 적어 시작하지 않았습니다. 내일(KST 자정 이후) 다시 할 수 있습니다."
 FINANCIAL = "은행·보험·증권 같은 금융사는 다른 평가 방법이 필요해 아직 지원하지 않습니다."
@@ -131,7 +131,7 @@ class ReportJobs:
         if expired(doc, self.clock()):
             out["status"] = "expired"
         store = [Evidence(**{**e, "values": (), "inputs": tuple(e["inputs"])}) for e in doc.get("evidence") or []]
-        out["evidence"] = public_evidence(store, _cited([doc.get("menu"), doc.get("text")]))
+        out["evidence"] = public_evidence(store, _cited([doc.get("menu"), doc.get("text")]) + cited_ids(str(doc.get("review") or "")))
         if doc["status"] == "waiting":
             out["expires_at"] = _iso(datetime.fromisoformat(doc["waiting_since"]) + WAIT_TTL)
         return out

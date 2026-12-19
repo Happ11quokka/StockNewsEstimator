@@ -60,13 +60,15 @@ def brief(doc: dict) -> str:
             out["쟁점"] = [{"제목": t["title"], "고른 시나리오": t[c]["label"] if c else None, **({} if c else {
                 "시나리오": {k: t[k]["label"] for k in ("pessimistic", "neutral", "optimistic")}})}
                 for t, c in zip(doc["menu"]["topics"], doc.get("choices") or [None] * len(doc["menu"]["topics"]))]
-        out |= {"가정": doc.get("assumptions"), "글": _sentences(doc.get("text")), "글이 앞 판의 것": doc.get("text_stale"),
+        out |= {"가정": doc.get("assumptions"), "글이 앞 판의 것": doc.get("text_stale"),
                 "주당 가치(원)": v and {"고른 시나리오": round(v["per_share"]), "모두 비관": calc["low"]["per_share"], "모두 낙관": calc["high"]["per_share"],
                                   "WACC(%)": v["wacc"], "5년 뒤 가치 비중(%)": v["terminal_share"], "민감도": calc["sensitivity"],
                                   "시장위험프리미엄 5%": calc["alt_mrp"]["per_share"], "주가에 맞는 성장률": calc["implied"]},
                 "주당 가치가 없는 이유": calc.get("reason"), "검토": doc.get("review"), "덜 조사한 영역": doc.get("missing"), "오류": doc.get("error")}
         if doc.get("baseline"):
             out["과거 실적"] = [{"연도": y["year"], "매출": y["revenue"], "영업이익": y["operating_profit"]} for y in doc["baseline"]["years"]]
+        # 글은 길어서 맨 뒤에 둔다(잘려도 숫자는 남게). 여백의 요지와 요약은 본문과 겹쳐 뺀다
+        out["글"] = _sentences({k: v for k, v in (doc.get("text") or {}).items() if k not in ("notes", "summaries")})
     return _dump({k: v for k, v in out.items() if v not in (None, [], {})})[:MAX_BRIEF]
 
 

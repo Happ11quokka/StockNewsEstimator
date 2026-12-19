@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -39,9 +40,15 @@ def topic(title="수주", g=3, m=2, turnaround=False):
 
 MENU = {"base_growth": [10, 8, 6, 4, 3], "base_margin": [10, 10, 10, 10, 10], "base_reason": sentence("과거 흐름", "해석"),
         "topics": [topic(), topic("원가", 0, 1)]}
-TEXT = {"conclusion": sentence("고른 전제가 맞다면 범위 안이다", "해석"), "business": [sentence("배를 만든다")], "performance": [],
-        "premises": [], "valuation": [], "risks": [sentence("지금은 저평가라 매수 의견이다", "해석")],
-        "unknowns": []}
+
+
+def part(*paragraphs, note="요지다", summary="요약이다"):
+    return {"note": sentence(note, "해석"), "paragraphs": [list(p) for p in paragraphs], "summary": sentence(summary, "해석")}
+
+
+TEXT = {"conclusion": sentence("고른 전제가 맞다면 범위 안이다", "해석"), "overview": part([sentence("무엇을 가정했는지 적는다", "해석")]),
+        "business": part([sentence("배를 만든다"), sentence("두 나라와 겨룬다")], [sentence("규제를 받는다")], note="조선이 본업이다"), "performance": part(),
+        "premises": part(), "valuation": part(), "risks": part([sentence("지금은 저평가라 매수 의견이다", "해석")]), "unknowns": []}
 NEWS_TEXT = {"conclusion": sentence("수주가 늘었다", "해석"), "facts": [sentence("6,722억원 수주")], "checked": [],
              "scale": [sentence("매출의 99%다", "해석")],
              "effects": [{"driver": "매출 성장률", "direction": "올라감", "reason": sentence("수주 증가", "해석")}], "unknowns": []}
@@ -226,7 +233,7 @@ def test_numbers_from_the_sensitivity_table_are_supported(site):
         content = rows.split("<정리된 값>")[1]
         eid = content.split('"title": "DCF')[0].split('"id": "')[-1].split('"')[0]
         line = next(x for x in content.split("\\n") if x.startswith("2028년(3년째) 매출(예측)"))
-        return {**TEXT, "valuation": [sentence(line.replace(":", "은 "), "해석", (eid,))]}
+        return {**TEXT, "valuation": part([sentence(line.replace(":", "은 "), "해석", (eid,))])}
     site.llm = Writer(text=text)
     done = site.settled(site.choose(site.waiting()))
     assert len(done["text"]["valuation"]) == 1 and "(3년째) 매출" in done["text"]["valuation"][0]["text"]
@@ -418,3 +425,73 @@ def test_running_reports_are_limited_shared_and_not_deletable(site):
     finally:
         gate.set()
     assert site.settled(a)["status"] == "waiting" and site.settled(with_news)["news"]["text"] == NEWS
+
+
+# ---------- 보고서 문서(HTML) ----------
+
+def page(site, id, **kw):
+    r = site.http.get(f"/api/reports/{id}/page", **kw)
+    assert r.status_code == 200, r.text
+    return r
+
+
+def test_paragraphs_notes_and_summaries_survive_the_check(site):
+    text = {**TEXT, "business": part([sentence("배를 만든다"), sentence("매출의 99%다")], [sentence("규제를 받는다")], note="점유율이 77%다")}
+    site.llm = Writer(text=text)
+    t = site.settled(site.choose(site.waiting()))["text"]
+    assert [(x["text"], x["p"]) for x in t["business"]] == [("배를 만든다", 0), ("규제를 받는다", 1)]
+    assert "business" not in t["notes"] and t["summaries"]["business"]["text"] == "요약이다"  # 근거 없는 수치가 든 요지는 뺀다
+    assert "risks" not in t["notes"] and "99%" in t["unknowns"][0]["text"]  # 본문이 사라진 절의 요지도 남기지 않는다
+
+
+def test_finished_valuation_opens_as_a_standalone_page(site):
+    d = site.waiting()
+    assert site.http.get(f"/api/reports/{d['id']}/page").status_code == 409
+    done = site.settled(site.choose(d, price=2))
+    r = page(site, done["id"])
+    html = r.text
+    for title in ("평가 개요", "회사 및 시장", "가치평가", "결론", "부록", "5년 영업 전망", "계속가치", "자본비용", "민감도와 역산", "시나리오 비교", "근거 자료"):
+        assert title in html
+    assert "배를 만든다" in html and "조선이 본업이다" in html and "매수 의견" not in html and "늘어난다" in html
+    assert "<script" not in html and "default-src 'none'" in r.headers["content-security-policy"]
+    ids = set(re.findall(r' id="([^"]+)"', html))
+    assert set(re.findall(r'href="#([^"]+)"', html)) <= ids  # 목차와 출처 번호가 모두 이어진다
+    saved = page(site, done["id"], params={"download": True})
+    assert "attachment" in saved.headers["content-disposition"] and saved.text == html
+
+
+def test_recalculated_page_moves_the_old_words_to_the_appendix(site):
+    old = site.settled(site.choose(site.waiting()))
+    new = site.post(f"/{old['id']}/recalculate", mrp=5.0)
+    html = page(site, new["id"]).text
+    assert "가정만 바꿔 다시 계산한 판" in html and html.index("앞 판의 글</h3>") < html.index("고른 전제가 맞다면 범위 안이다")
+
+
+def test_old_reports_without_paragraphs_or_drivers_still_open(site):
+    d = site.settled(site.choose(site.waiting()))
+    store = ReportStore(site.paths.reports)
+    doc = store.get(d["id"])
+    doc["calc"].pop("drivers")
+    doc["text"] = {"conclusion": sentence("옛 결론 [E1]", "해석"), "business": [sentence("옛 문장")] * 4, "performance": [], "premises": [], "valuation": [], "risks": [], "unknowns": []}
+    store.update(doc, site.clock())
+    html = page(site, d["id"]).text
+    assert "옛 결론<sup>" in html and "[E1]" not in html and "가정 하나씩 바꾼 결과" in html
+
+
+def test_pages_without_a_value_and_news_pages_open(site):
+    news = site.settled(site.post(text=NEWS + " <script>alert(1)</script>"))
+    html = page(site, news["id"]).text
+    assert "공시와 맞춰 본 결과" in html and "올라감" in html and "<script" not in html and "&lt;script&gt;" in html
+    site.dart.info = {"induty_code": "64992"}
+    d = site.settled(site.post(text="삼성중공업"))
+    html = page(site, d["id"]).text
+    assert "주당 가치를 계산하지 않았다" in html and "지주회사" in html and "계속가치의 현재가치" not in html
+
+
+def test_research_page(site):
+    ev = {"id": "E1", "kind": "뉴스", "title": "제목", "date": "2026-12-01", "url": "javascript:alert(1)", "excerpt": "", "truncated": False, "inputs": []}
+    report = {"conclusion": sentence("결론이다", "해석"), "news_regulation": [sentence("보도가 있다")], "filings_finance": [], "business_impact": [], "conflicts": [], "unknowns": []}
+    ReportStore(site.paths.reports).put({"id": "r1", "kind": "research", "status": "done", "company": {"corp_name": "삼성중공업", "stock_code": "010140"}, "as_of": "2026-12-19",
+                                         "created_at": "2026-12-19T10:00:00+09:00", "question": "요즘 어때?", "result": {"report": report, "evidence": [ev], "missing": []}}, site.clock())
+    html = page(site, "r1").text
+    assert "요즘 어때?" in html and "보도가 있다" in html and "javascript:" not in html

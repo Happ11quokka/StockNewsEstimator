@@ -475,12 +475,6 @@ function drawPast(d){
     ${b.notes.length ? `<ul style="margin:10px 0 0;padding-left:18px">${b.notes.map(n => `<li class="small">${esc(n)}</li>`).join("")}</ul>` : ""}
     <details><summary>${last.year}년 말 부채와 영업 밖 자산에 넣은 계정</summary>${items("debt","부채")}${items("non_operating","영업 밖 자산 (장부가)")}<p class="small" style="margin-top:8px">유통주식수 ${b.shares ? num(b.shares) + "주" : "확인 못 함"}${b.shares_date ? ` (${esc(b.shares_date)}, 보통주와 우선주 합계)` : ""} · 원문 ${b.sources.map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>`).join(", ")}</p></details></section>`;
 }
-const sentenceList = (rows, book, key) => `<ul>${rows.map((s, i) => `<li>${kindTag(s)}<div class="utext">${book.text(s.text, key+i)}${s.evidence_ids.length ? book.cites(s.evidence_ids, key+i) : ""}</div></li>`).join("")}</ul>`;
-function drawText(d, names){
-  const book = sourceBook(d.evidence), t = d.text, c = t.conclusion;
-  const parts = names.filter(([k]) => (t[k]||[]).length).map(([k, name]) => `<section class="rsec"><h3>${name}</h3>${k === "effects" ? `<ul>${t.effects.map((e, i) => `<li style="display:block"><b>${esc(e.driver)}: ${esc(e.direction)}</b><div class="utext">${book.text(e.reason.text, "ef"+i)}${book.cites(e.reason.evidence_ids, "ef"+i)}</div></li>`).join("")}</ul>` : sentenceList(t[k], book, k)}</section>`).join("");
-  return {head:`<p class="rconc utext">${book.text(c.text, "c")}</p>${book.cites(c.evidence_ids, "c")}`, body: parts, sources: book.list("rp")};
-}
 function assumptionForm(a, last){
   const path = last ? `<div class="xscroll wide"><table><thead><tr><th></th>${[1,2,3,4,5].map(i => `<th class="num">${last+i}년</th>`).join("")}</tr></thead><tbody>${[["growth","매출 성장률 (%)"],["margin","영업이익률 (%)"]].map(([k, n]) =>
     `<tr><td>${n}</td>${a[k].map((v, i) => `<td class="num"><input type="number" step="any" data-path="${k}" data-i="${i}" value="${v}" aria-label="${n} ${i+1}년째"></td>`).join("")}</tr>`).join("")}</tbody></table></div>` : "";
@@ -506,11 +500,18 @@ function drawDoc(d){
   }
   d.kind === "news" ? drawNewsDoc(d) : drawValuation(d);
 }
+/* 완성본: 서버가 그린 독립 문서(/api/reports/<id>/page)를 틀에 넣고, 위에는 저장·인쇄와 이어서 할 일만 둔다 */
+function drawPage(id, title, more, body){
+  const url = `/api/reports/${encodeURIComponent(id)}/page`, view = $("#view");
+  view.classList.add("doc");
+  view.innerHTML = `<div id="report"><div class="docbar">${more ? `<button class="btn" type="button" id="rp-more" aria-expanded="false" aria-controls="rp-extra">${more}</button>` : ""}
+    <span class="gap"></span><a class="btn ghost" href="${url}" target="_blank" rel="noopener">새 창</a><a class="btn ghost" href="${url}?download=true" download>HTML 저장</a><button class="btn ghost" type="button" id="rp-print">인쇄 · PDF</button></div>
+    ${more ? `<section class="docextra" id="rp-extra" hidden>${body}<div id="rp-msg" role="status"></div></section>` : ""}<iframe id="rp-page" title="${esc(title)}" src="${url}"></iframe></div>`;
+  $("#rp-print").onclick = () => { const w = $("#rp-page").contentWindow; w.focus(); w.print(); };
+  if (more) $("#rp-more").onclick = e => { const box = $("#rp-extra"); box.hidden = !box.hidden; e.currentTarget.setAttribute("aria-expanded", String(!box.hidden)); };
+}
 async function drawNewsDoc(d){
-  const t = drawText(d, [["facts","뉴스가 전한 내용"],["checked","공시와 맞춰 본 결과"],["scale","규모"],["effects","가치평가에서 바뀌는 가정"],["unknowns","확인하지 못한 점"]]);
-  $("#view").innerHTML = `<div id="report">${docHead(d)}<section class="card">${t.head}${d.news.summary ? `<div class="rbox">기사 본문이 아니라 제목과 검색 요약만 읽고 만든 보고서입니다.</div>` : ""}${d.missing ? `<div class="rbox warn">조사가 중간에 멈췄습니다: ${esc(d.missing)}</div>` : ""}${t.body}</section>
-    <section class="card noprint"><h2>가치평가로 이어가기</h2><div id="rp-saved"></div><div class="rrow"><button class="btn" id="rp-go">이 뉴스를 넣어 가치평가 시작 (최대 ${REPORT_CAP.valuation})</button><button class="btn ghost" onclick="window.print()">인쇄 · PDF 저장</button></div><div id="rp-msg" role="status"></div></section>
-    ${drawPast(d)}<section class="card"><details><summary>${d.news.summary ? "읽은 기사 요약" : "보낸 뉴스"}</summary><p class="memo utext">${esc(d.news.text)}</p></details>${t.sources}<p class="small" style="margin-top:12px">문장의 수치가 붙은 출처에 있는지는 코드로 맞춰 봤습니다. 문장의 뜻이 맞는지는 링크를 열어 확인하세요.</p></section></div>`;
+  drawPage(d.id, `${d.company.corp_name} 뉴스 영향 보고서`, "가치평가로 이어가기", `<p class="small">이 뉴스를 근거로 넣어 가치평가를 시작합니다.</p><div id="rp-saved"></div><div class="rrow"><button class="btn" id="rp-go">가치평가 시작 (최대 ${REPORT_CAP.valuation})</button></div>`);
   $("#rp-go").onclick = () => startReport({from_report: d.id});
   const gen = rstate.gen, saved = (await api("/api/reports")).find(r => r.kind === "valuation" && r.status === "done" && r.per_share != null && r.company.stock_code === d.company.stock_code);
   if (saved && gen === rstate.gen && $("#rp-saved")) $("#rp-saved").innerHTML = `<p class="small">저장된 가치평가(${esc(saved.as_of)}, 주당 ${perShare(saved.per_share)})가 있습니다. <a href="#report/${esc(saved.id)}">열어서 가정을 바꾸면</a> 주당 가치가 얼마나 달라지는지 무료로 계산합니다.</p>`;
@@ -556,44 +557,14 @@ function drawChoice(d){
 }
 
 function drawValuation(d){
-  const c = d.calc, v = c.value, a = d.assumptions;
-  const t = drawText(d, [["business","사업"],["performance","과거 실적이 움직인 이유"],["premises","고른 전제"],["valuation","가치"],["risks","전제가 틀릴 수 있는 이유"],["unknowns","확인하지 못한 점"]]);
-  const r = d.review || {changed:[], left:[]};
-  const notice = `${d.text_stale ? `<div class="rbox warn"><b>가정만 바꿔 다시 계산한 판입니다</b><p>숫자는 새로 계산했지만 글은 <a href="#report/${esc(d.parent)}">앞 판</a>의 것이고 새로 쓰지 않았습니다.${d.previous_per_share != null && v ? ` 주당 가치는 ${perShare(d.previous_per_share)}에서 ${perShare(v.per_share)}으로 바뀌었습니다.` : ""}</p></div>` : ""}
-    ${r.changed.length ? `<div class="rbox info"><b>${d.text_stale ? "앞 판의 " : ""}검토 뒤 바뀐 값</b><ul>${r.changed.map(x => `<li>${esc(x.name)} ${x.before} → ${x.after}: ${esc(x.reason)}</li>`).join("")}</ul></div>` : ""}
-    ${r.left.length ? `<div class="rbox warn"><b>${d.text_stale ? "앞 판의 " : ""}검토에서 남은 문제</b><ul>${r.left.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : ""}
-    ${d.missing ? `<div class="rbox warn">조사가 중간에 멈춘 영역이 있습니다: ${esc(d.missing)}</div>` : ""}`;
-  let calc = `<div class="rbox warn"><b>주당 가치를 내지 않았습니다</b><p>${esc(c.reason || "")}</p></div>`;
-  if (v){
-    const s = c.sensitivity, rows = [["매출 성장률", x => p1(x.growth)], ["매출", x => money(x.revenue)], ["영업이익률", x => p1(x.margin)], ["영업이익", x => money(x.operating_profit)], ["재투자", x => money(x.reinvestment)], ["잉여현금흐름", x => money(x.fcf)]];
-    const b = d.baseline.years[d.baseline.years.length-1];
-    calc = `<div class="vrange"><div><span>모두 비관</span><b>${perShare(c.low.per_share)}</b></div><div class="mid"><span>고른 시나리오</span><b>${perShare(v.per_share)}</b></div><div><span>모두 낙관</span><b>${perShare(c.high.per_share)}</b></div></div>
-      <p class="small" style="margin-top:8px">고른 전제가 맞을 때의 주당 가치입니다. 주가 전망이나 투자 의견이 아닙니다.</p>
-      ${c.range_note ? `<div class="rbox warn">${esc(c.range_note)}.</div>` : ""}
-      ${a.price ? `<div class="rbox">${c.implied?.growth != null ? `현재 주가 ${perShare(a.price)}이 맞으려면 나머지 가정이 그대로일 때 매출이 5년 동안 해마다 ${p1(c.implied.growth)}씩 늘어야 합니다.` : `나머지 가정이 그대로라면 해마다 -30~60%의 어떤 성장률로도 현재 주가 ${perShare(a.price)}이 나오지 않습니다.`}</div>` : ""}
-      <div class="xscroll"><table><thead><tr><th>예측</th>${v.rows.map((_, i) => `<th class="num">${b.year+1+i}</th>`).join("")}</tr></thead><tbody>${rows.map(([n, f]) => `<tr><td>${n}</td>${v.rows.map(x => `<td class="num">${f(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
-      <h3 style="margin-top:18px">주주가치까지</h3><div class="xscroll"><table><tbody>${[["5년 동안의 현금흐름 현재가치", v.explicit_value],["그 뒤의 가치", v.terminal_value],["영업가치", v.operating_value],["+ 영업 밖 자산", b.non_operating],["- 부채", b.debt],["- 비지배지분", b.minority],[`주주가치 (${b.year}년 말)`, v.equity_at_year_end],[`주주가치 (${d.as_of})`, v.equity_value]].map(([n, x]) => `<tr><td>${esc(n)}</td><td class="num">${money(x)}</td></tr>`).join("")}</tbody></table></div>
-      <p class="small" style="margin-top:8px">영업 밖 자산과 부채는 ${b.year}년 말 값입니다. 그 뒤에 바뀐 현금과 차입금은 계산에 넣지 않았습니다.</p>
-      <p class="small" style="margin-top:8px">${v.terminal_share != null ? `영업가치의 ${p1(v.terminal_share)}가 5년 뒤의 가치에서 나옵니다. ` : ""}WACC는 ${p1(v.wacc)}입니다(자기자본비용 ${p1(v.cost_of_equity)}, 부채 비중 ${p1(c.debt_weight)}(${a.price ? "입력한 주가의 시가총액" : "장부 자본"} 기준)). 시장위험프리미엄이 ${c.alt_mrp.mrp}%라면 주당 ${perShare(c.alt_mrp.per_share)}입니다.</p>
-      <h3 style="margin-top:18px">민감도 (주당 가치)</h3><div class="xscroll"><table><thead><tr><th>WACC \\ 영구성장률</th>${s.terminal_growth.map(g => `<th class="num">${p1(g)}</th>`).join("")}</tr></thead><tbody>${s.wacc.map((w, i) => `<tr><td>${p1(w)}</td>${s.per_share[i].map((x, j) => `<td class="num">${i === 1 && j === 1 ? `<b>${perShare(x)}</b>` : x == null ? "-" : perShare(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-  }
-  const picked = d.menu && d.choices ? `<section class="card"><h2>사용자가 고른 전제</h2><ul style="margin:0;padding-left:18px">${d.menu.topics.map((x, i) => `<li class="utext">${esc(x.title)}: <b>${esc(x[d.choices[i]].label)}</b> <span class="small">(${CHOICE.find(([k]) => k === d.choices[i])[1]})</span></li>`).join("")}</ul>
-    <p class="small" style="margin-top:8px">${Object.entries(FIELD).map(([k, n]) => `${n.replace(/ \(.*/, "")} ${a[k]}${/%/.test(n) ? "%" : /배/.test(n) ? "배" : ""}`).join(" · ")}. 모두 가정입니다.</p></section>` : "";
-  $("#view").innerHTML = `<div id="report">${docHead(d)}<section class="card">${d.text_stale ? "" : t.head}${notice}${calc}<div class="rrow noprint"><button class="btn ghost" onclick="window.print()">인쇄 · PDF 저장</button></div></section>${picked}
-    ${d.text_stale ? `<section class="card"><details><summary>앞 판의 글 (숫자가 바뀌기 전)</summary>${t.head}${t.body}</details></section>` : `<section class="card">${t.body}</section>`}
-    ${drawPast(d)}${d.menu ? `<section class="card noprint"><h2>가정을 바꿔 다시 계산</h2><p class="small">무료입니다. 새 판으로 저장되고 이 보고서는 그대로 남습니다.</p>${assumptionForm(a, lastYear(d))}<div class="rrow"><button class="btn" id="rp-recalc">다시 계산</button></div><div id="rp-msg" role="status"></div></section>` : ""}
-    <section class="card">${t.sources || `<p class="small">붙은 출처가 없습니다.</p>`}<p class="small" style="margin-top:12px">문장의 수치가 붙은 출처나 계산 결과에 있는지는 코드로 맞춰 봤습니다. 문장의 뜻이 맞는지는 링크를 열어 확인하세요. 검토자도 같은 회사의 AI 모델이라 독립된 평가가 아닙니다.</p></section></div>`;
+  const a = d.assumptions;
+  drawPage(d.id, `${d.company.corp_name} 가치평가 보고서`, d.menu && "가정을 바꿔 다시 계산", d.menu && `<p class="small">무료입니다. 새 판으로 저장되고 이 보고서는 그대로 남습니다.</p>${assumptionForm(a, lastYear(d))}<div class="rrow"><button class="btn" id="rp-recalc">다시 계산</button></div>`);
   if ($("#rp-recalc")) $("#rp-recalc").onclick = async () => {
     const changes = readChanges(a); if (!Object.keys(changes).length){ $("#rp-msg").innerHTML = `<div class="rbox warn">바꾼 가정이 없습니다.</div>`; return; }
     $("#rp-recalc").disabled = true;
     try{ const n = await jpost(`/api/reports/${d.id}/recalculate`, changes); location.hash = `report/${n.id}`; }
     catch(e){ $("#rp-recalc").disabled = false; $("#rp-msg").innerHTML = `<div class="rbox bad">${esc(e.message)}</div>`; } };
 }
-
-/* 인쇄본에는 접어 둔 출처와 계정도 나오게 한다 */
-window.addEventListener("beforeprint", () => document.querySelectorAll("#report details:not([open])").forEach(x => { x.open = true; x.dataset.printed = "1"; }));
-window.addEventListener("afterprint", () => document.querySelectorAll("#report details[data-printed]").forEach(x => { x.open = false; delete x.dataset.printed; }));
-
 
 /* ---------------- 종합 분석 하나 ---------------- */
 function swap(el, html){
@@ -610,6 +581,8 @@ async function showResearchDoc(id, gen){
     let j;
     try{ j = await api(`/api/research/${encodeURIComponent(id)}`); misses = 0; }
     catch(e){ if (e.status || ++misses > 5) throw e; await new Promise(r => setTimeout(r, 4000)); if (gen !== rstate.gen) return; continue; }
+    if (gen !== rstate.gen) return;
+    if (j.status === "done" && j.result?.report && await api("/api/reports").then(xs => xs.some(x => x.id === id), () => false)){ if (gen === rstate.gen) drawPage(id, `${j.company.corp_name} 종합 분석 보고서`); return; }
     if (gen !== rstate.gen) return;
     const html = drawResearchDoc(j); if (html !== said){ said = html; swap($("#view"), html); }
     if (j.status !== "running") return;
@@ -657,7 +630,7 @@ async function route(){
   panelChanged();
   if (!open) return;
   $("#panel-title").textContent = PANEL_TITLE[page];
-  const view = $("#view"); view.innerHTML = `<div class="empty dots">불러오는 중</div>`; view.scrollTop = 0;
+  const view = $("#view"); view.classList.remove("doc"); view.innerHTML = `<div class="empty dots">불러오는 중</div>`; view.scrollTop = 0;
   try{
     if (page === "report") await showReportDoc(id, gen);
     else if (page === "research") await showResearchDoc(id, gen);
