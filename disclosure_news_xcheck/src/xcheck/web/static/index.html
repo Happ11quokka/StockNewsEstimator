@@ -958,12 +958,13 @@ function drawText(d, names){
   const parts = names.filter(([k]) => (t[k]||[]).length).map(([k, name]) => `<section class="rsec"><h3>${name}</h3>${k === "effects" ? `<ul>${t.effects.map((e, i) => `<li style="display:block"><b>${esc(e.driver)}: ${esc(e.direction)}</b><div class="utext">${book.text(e.reason.text, "ef"+i)}${book.cites(e.reason.evidence_ids, "ef"+i)}</div></li>`).join("")}</ul>` : sentenceList(t[k], book, k)}</section>`).join("");
   return {head:`<p class="rconc utext">${book.text(c.text, "c")}</p>${book.cites(c.evidence_ids, "c")}`, body: parts, sources: book.list("rp")};
 }
-function assumptionForm(a, withPath){
-  const path = withPath ? `<div class="xscroll wide"><table><thead><tr><th></th>${[1,2,3,4,5].map(i => `<th class="num">${i}년째</th>`).join("")}</tr></thead><tbody>${[["growth","매출 성장률 (%)"],["margin","영업이익률 (%)"]].map(([k, n]) =>
+function assumptionForm(a, last){
+  const path = last ? `<div class="xscroll wide"><table><thead><tr><th></th>${[1,2,3,4,5].map(i => `<th class="num">${last+i}년</th>`).join("")}</tr></thead><tbody>${[["growth","매출 성장률 (%)"],["margin","영업이익률 (%)"]].map(([k, n]) =>
     `<tr><td>${n}</td>${a[k].map((v, i) => `<td class="num"><input type="number" step="any" data-path="${k}" data-i="${i}" value="${v}" aria-label="${n} ${i+1}년째"></td>`).join("")}</tr>`).join("")}</tbody></table></div>` : "";
   return `${path}<div class="fields">${Object.entries(FIELD).map(([k, n]) => `<label>${n}<input type="number" step="any" data-f="${k}" value="${a[k]}"></label>`).join("")}
     <label>현재 주가 (원, 선택)<input type="number" step="any" min="0" data-f="price" value="${a.price ?? ""}"></label></div>`;
 }
+const lastYear = d => d.baseline.years[d.baseline.years.length-1].year;
 /* 입력칸 가운데 from 과 달라진 것만 */
 function readChanges(from){
   const out = {};
@@ -1000,7 +1001,7 @@ function drawChoice(d){
     ${d.missing ? `<div class="rbox warn" style="margin-bottom:14px">조사가 중간에 멈춘 영역이 있습니다: ${esc(d.missing)}</div>` : ""}
     <section class="card"><h2>쟁점마다 시나리오를 하나씩 고르세요</h2><p class="small">고른 시나리오가 이 평가의 전제가 됩니다. 결과를 보고 고르지 않도록 주당 가치는 계산한 뒤에 보여 줍니다. ${esc(hm(d.expires_at))}까지 고를 수 있습니다.</p>
       ${d.menu.topics.map((t, i) => `<fieldset style="border:0;padding:0;margin:18px 0 0"><legend style="padding:0"><b>${i+1}. ${esc(t.title)}</b> <span class="small">${esc(t.question)}</span></legend><div class="opts">
-        ${CHOICE.map(([k, n]) => { const o = t[k], moves = [o.growth_pp ? `성장률 해마다 ${pp(o.growth_pp)}` : "", o.margin_pp ? `5년째 이익률 ${pp(o.margin_pp)}` : ""].filter(Boolean).join(", ");
+        ${CHOICE.map(([k, n]) => { const o = t[k], moves = [o.growth_pp ? `성장률 해마다 ${pp(o.growth_pp)}` : "", o.margin_pp ? `${lastYear(d)+5}년 이익률 ${pp(o.margin_pp)}` : ""].filter(Boolean).join(", ");
           return `<div><label><input type="radio" name="t${i}" value="${k}" ${draft.choices[i] === k ? "checked" : ""}> <span class="small">${n}</span><b class="utext">${esc(o.label)}</b><span class="small">${moves || "기본 경로 그대로"}</span><div class="small utext" style="margin-top:6px">${book.text(o.reason.text, `o${i}${k}`)}</div></label>${book.cites(o.reason.evidence_ids, `o${i}${k}`)}</div>`; }).join("")}</div></fieldset>`).join("")}</section>
     <section class="card"><h2>가정 확인</h2><div id="rp-assume"><p class="small">시나리오를 모두 고르면 해마다의 성장률과 이익률이 나옵니다.</p></div>
       <details><summary>기본 가정의 출처</summary><ul style="margin:6px 0 0;padding-left:18px"><li class="small utext">기본 경로: ${book.text(d.menu.base_reason.text, "b")} ${book.cites(d.menu.base_reason.evidence_ids, "b")}</li>
@@ -1016,7 +1017,7 @@ function drawChoice(d){
       const plain = await jpost(`/api/reports/${d.id}/preview`, {choices: draft.choices}), p = Object.keys(kept).length ? await jpost(`/api/reports/${d.id}/preview`, {choices: draft.choices, changes: kept}) : plain;
       if (mine !== turn || !$("#rp-assume")) return;
       draft.base = plain.assumptions;
-      box.innerHTML = `<p class="small">숫자는 고칠 수 있습니다. 고친 값은 검토자가 바꾸지 않습니다.</p>${assumptionForm(p.assumptions, true)}<div id="rp-warn"></div>
+      box.innerHTML = `<p class="small">숫자는 고칠 수 있습니다. 고친 값은 검토자가 바꾸지 않습니다.</p>${assumptionForm(p.assumptions, lastYear(d))}<div id="rp-warn"></div>
         <div class="rrow"><button class="btn" id="rp-go">이 전제로 계산하고 보고서 쓰기</button><p class="small">남은 상한 $${Math.max(0, d.cap_usd - d.cost_usd).toFixed(2)} 안에서 검토와 글쓰기를 합니다.</p></div><div id="rp-msg" role="status"></div>`;
       const warn = w => { $("#rp-warn").innerHTML = w.length ? `<div class="rbox warn">${w.map(esc).join("<br>")}</div>` : ""; };
       warn(p.warnings);
@@ -1045,6 +1046,7 @@ function drawValuation(d){
     const b = d.baseline.years[d.baseline.years.length-1];
     calc = `<div class="vrange"><div><span>모두 비관</span><b>${perShare(c.low.per_share)}</b></div><div class="mid"><span>고른 시나리오</span><b>${perShare(v.per_share)}</b></div><div><span>모두 낙관</span><b>${perShare(c.high.per_share)}</b></div></div>
       <p class="small" style="margin-top:8px">고른 전제가 맞을 때의 주당 가치입니다. 주가 전망이나 투자 의견이 아닙니다.</p>
+      ${c.range_note ? `<div class="rbox warn">${esc(c.range_note)}.</div>` : ""}
       ${a.price ? `<div class="rbox">${c.implied?.growth != null ? `현재 주가 ${perShare(a.price)}이 맞으려면 나머지 가정이 그대로일 때 매출이 5년 동안 해마다 ${p1(c.implied.growth)}씩 늘어야 합니다.` : `나머지 가정이 그대로라면 해마다 -30~60%의 어떤 성장률로도 현재 주가 ${perShare(a.price)}이 나오지 않습니다.`}</div>` : ""}
       <div class="xscroll"><table><thead><tr><th>예측</th>${v.rows.map((_, i) => `<th class="num">${b.year+1+i}</th>`).join("")}</tr></thead><tbody>${rows.map(([n, f]) => `<tr><td>${n}</td>${v.rows.map(x => `<td class="num">${f(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>
       <h3 style="margin-top:18px">주주가치까지</h3><div class="xscroll"><table><tbody>${[["5년 동안의 현금흐름 현재가치", v.explicit_value],["그 뒤의 가치", v.terminal_value],["영업가치", v.operating_value],["+ 영업 밖 자산", b.non_operating],["- 부채", b.debt],["- 비지배지분", b.minority],[`주주가치 (${b.year}년 말)`, v.equity_at_year_end],[`주주가치 (${d.as_of})`, v.equity_value]].map(([n, x]) => `<tr><td>${esc(n)}</td><td class="num">${money(x)}</td></tr>`).join("")}</tbody></table></div>
@@ -1056,7 +1058,7 @@ function drawValuation(d){
     <p class="small" style="margin-top:8px">${Object.entries(FIELD).map(([k, n]) => `${n.replace(/ \(.*/, "")} ${a[k]}${/%/.test(n) ? "%" : /배/.test(n) ? "배" : ""}`).join(" · ")}. 모두 가정입니다.</p></section>` : "";
   $("#view").innerHTML = `<div id="report">${docHead(d)}<section class="card">${d.text_stale ? "" : t.head}${notice}${calc}<div class="rrow noprint"><button class="btn ghost" onclick="window.print()">인쇄 · PDF 저장</button></div></section>${picked}
     ${d.text_stale ? `<section class="card"><details><summary>앞 판의 글 (숫자가 바뀌기 전)</summary>${t.head}${t.body}</details></section>` : `<section class="card">${t.body}</section>`}
-    ${drawPast(d)}${d.menu ? `<section class="card noprint"><h2>가정을 바꿔 다시 계산</h2><p class="small">무료입니다. 새 판으로 저장되고 이 보고서는 그대로 남습니다.</p>${assumptionForm(a, true)}<div class="rrow"><button class="btn" id="rp-recalc">다시 계산</button></div><div id="rp-msg" role="status"></div></section>` : ""}
+    ${drawPast(d)}${d.menu ? `<section class="card noprint"><h2>가정을 바꿔 다시 계산</h2><p class="small">무료입니다. 새 판으로 저장되고 이 보고서는 그대로 남습니다.</p>${assumptionForm(a, lastYear(d))}<div class="rrow"><button class="btn" id="rp-recalc">다시 계산</button></div><div id="rp-msg" role="status"></div></section>` : ""}
     <section class="card">${t.sources || `<p class="small">붙은 출처가 없습니다.</p>`}<p class="small" style="margin-top:12px">문장의 수치가 붙은 출처나 계산 결과에 있는지는 코드로 맞춰 봤습니다. 문장의 뜻이 맞는지는 링크를 열어 확인하세요. 검토자도 같은 회사의 AI 모델이라 독립된 평가가 아닙니다.</p></section></div>`;
   if ($("#rp-recalc")) $("#rp-recalc").onclick = async () => {
     const changes = readChanges(a); if (!Object.keys(changes).length){ $("#rp-msg").innerHTML = `<div class="rbox warn">바꾼 가정이 없습니다.</div>`; return; }

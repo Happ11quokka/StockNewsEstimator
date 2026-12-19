@@ -39,7 +39,7 @@ CAPITAL_RANGE = (0.3, 5.0)  # 매출/투하자본. 합병 직후나 자산이 �
 _CASH_ID = "ifrs-full_CashAndCashEquivalents"  # 이름을 '현금과예금' 처럼 적는 회사가 있어 코드로도 찾는다
 _HELD_ASSET = "ifrs-full_NoncurrentAssetsOrDisposalGroupsClassifiedAsHeldForSale"
 _HELD_DEBT = "ifrs-full_LiabilitiesIncludedInDisposalGroupsClassifiedAsHeldForSale"
-_FINANCE_NAME = re.compile(r"^신한지주$|금융|은행|보험|증권|캐피탈|카드|저축|생명|화재|손해|투자신탁|자산운용|리츠|부동산투자회사|스팩|기업인수목적")
+_FINANCE_NAME = re.compile(r"^신한지주$|금융|은행|보험|증권|캐피탈|카드|저축|생명|화재|손해|투자신탁|자산운용|리츠$|부동산투자회사|스팩\d*호?$|기업인수목적")
 _HOLDING_NAME = re.compile(r"지주|홀딩스")
 
 
@@ -146,7 +146,7 @@ def is_financial(name: str, induty: str) -> bool:
     """은행·보험·증권 등. 64992(지주회사)에는 금융지주와 일반지주가 함께 있어 이름으로 가른다."""
     if induty.startswith("64992"):
         return bool(_FINANCE_NAME.search(name))
-    return induty[:2] in ("64", "65", "66") or bool(re.search(r"기업인수목적|스팩|리츠|부동산투자회사", name))
+    return induty[:2] in ("64", "65", "66") or bool(re.search(r"기업인수목적|스팩\d*호?$|리츠$|부동산투자회사", name))
 
 
 def is_holding(name: str, induty: str) -> bool:

@@ -35,7 +35,7 @@ from xcheck.web.research_jobs import CRASH_MESSAGE, TOOL_ACTIVITY, keep_alive, l
 
 MAX_RUNNING = 2
 RESEARCH_LIMIT_S = 600.0
-MIN_RESUME_USD = 0.10  # 이보다 적게 남았으면 검토와 글을 쓸 수 없다
+MIN_RESUME_USD = 0.40  # 검토(실제 $0.10 안팎)를 하고도 글쓰기의 최대 비용($0.18 + 입력)을 예약할 수 있는 금액
 BUSY = "다른 보고서를 이미 만들고 있습니다. 끝난 뒤 다시 시도하세요."
 NO_MONEY = "오늘 남은 비용이 이 보고서의 상한(${cap:.2f})보다 적어 시작하지 않았습니다. 내일(KST 자정 이후) 다시 할 수 있습니다."
 FINANCIAL = "은행·보험·증권 같은 금융사는 다른 평가 방법이 필요해 아직 지원하지 않습니다."
@@ -200,13 +200,13 @@ class ReportJobs:
         budget = Budget(cap, min(later, cap))
         before, stop = doc["spent_usd"], threading.Event()
         threading.Thread(target=keep_alive, args=(lease, budget, stop), name=f"xcheck-lease-{doc['id']}", daemon=True).start()
-        evidence = _restore(doc["evidence"])
-        started = self.clock()
-        budget.expire_when(lambda: (self.clock() - started).total_seconds() >= RESEARCH_LIMIT_S)
-        tools.llm.tag = f"report:{doc['company']['stock_code']}:{doc['id']}"
-        run = Run(tools.llm, self.clock, lambda e: self._progress(doc, e), budget, evidence=evidence)
-        final, error = "error", None
-        try:
+        final, error, evidence = "error", None, None
+        try:  # 준비하다 실패해도 예약을 풀고 상태를 바꿔야 한다
+            evidence = _restore(doc["evidence"])
+            started = self.clock()
+            budget.expire_when(lambda: (self.clock() - started).total_seconds() >= RESEARCH_LIMIT_S)
+            tools.llm.tag = f"report:{doc['company']['stock_code']}:{doc['id']}"
+            run = Run(tools.llm, self.clock, lambda e: self._progress(doc, e), budget, evidence=evidence)
             c = doc["company"]
             company = Company(c["corp_name"], c["stock_code"], c["corp_code"])
             toolset = EngineToolset(KoreaToolset(tools.dart, tools.naver), tools.llm, tools.dart, paths.data_dir, clock=self.clock)
@@ -229,7 +229,9 @@ class ReportJobs:
         with self._lock:
             doc["spent_usd"] = round(before + budget.committed_usd, 6)
             doc["cost_usd"] = doc["spent_usd"]
-            doc["evidence"], doc["error"] = _evidence_json(evidence), error
+            doc["error"] = error
+            if evidence is not None:
+                doc["evidence"] = _evidence_json(evidence)
             if error and doc["menu"] and doc["choices"]:  # 고른 뒤의 실패는 다시 시도할 수 있다
                 # 버린 계산이 다음 글의 근거로 남지 않게 뺀다. 계산은 늘 마지막에 적히므로 앞의 ID 는 그대로다
                 doc["evidence"] = [e for e in doc["evidence"] if e["kind"] != stages.CALC_KIND]
@@ -360,13 +362,13 @@ class ReportJobs:
         anchor = base.anchor(as_of)
         calc = evaluate(anchor, selected, low, high)
         picked = [{"쟁점": t["title"], "고른 시나리오": t[c]["label"], "근거": t[c]["reason"]} for t, c in zip(doc["menu"]["topics"], doc["choices"])]
-        premise = {"사용자가 고른 시나리오": picked, "사용자가 직접 고친 항목": sorted(edited), "가정": selected.to_json(),
+        premise = {"사용자가 고른 시나리오": picked, "사용자가 직접 고친 항목": sorted(edited), "예측 1년째": f"{base.last.year + 1}년", "가정": selected.to_json(),
                    "계산": calc, "자료의 한계": [*base.notes, f"순부채는 {base.last.year}년 말 값이고 그 뒤의 변화는 계산에 넣지 않았습니다"], "과거 범위를 벗어난 값": stages.warnings(selected, base)}
         out = stages.review(run, company, as_of, findings, premise)
         fixed, changed, left = stages.apply_corrections(selected, out.issues, edited)
         if changed:
             calc = evaluate(anchor, fixed, *stages.ends(doc["menu"], doc["choices"], fixed))
-        stages.record_calculation(run.evidence, as_of, fixed, calc)
+        stages.record_calculation(run.evidence, as_of, fixed, calc, base.last.year)
         self._set(doc, assumptions=fixed.to_json(), calc=calc, review={"changed": changed, "left": left})
         premise |= {"가정": fixed.to_json(), "계산": calc, "검토 뒤 바뀐 값": changed, "검토에서 남은 문제": left}
         self._set(doc, text=stages.write(run, company, as_of, findings, premise, per_share=calc["value"] is not None))

@@ -9,7 +9,7 @@ import pytest
 from xcheck.research.types import Company, EvidenceStore
 from xcheck.dart_api.corp_codes import CorpEntry
 from xcheck.valuation import baseline as bl
-from xcheck.valuation.news import companies_in
+from xcheck.valuation.news import companies_in, names_by_stock
 from xcheck.valuation.model import Anchor, Assumptions, NoValue, check_limits, evaluate, implied_growth, sensitivity, value
 
 ANCHOR = Anchor(revenue=1000, non_operating=200, debt=0, minority=50, book_equity=800, shares=10)
@@ -54,6 +54,13 @@ def test_impossible_cases_say_why(anchor, a, why):
     with pytest.raises(NoValue, match=why):
         value(anchor, a)
     assert evaluate(anchor, a, a, a)["value"] is None and why in evaluate(anchor, a, a, a)["reason"]
+
+
+def test_growth_that_destroys_value_is_explained():
+    thin = replace(A, margin=(6,) * 5, sales_to_capital=1)
+    c = evaluate(ANCHOR, thin, replace(thin, growth=(7,) * 5), replace(thin, growth=(13,) * 5))
+    assert c["low"]["per_share"] > c["value"]["per_share"] > c["high"]["per_share"] and "재투자" in c["range_note"]
+    assert evaluate(ANCHOR, A, replace(A, margin=(18,) * 5), replace(A, margin=(22,) * 5))["range_note"] is None
 
 
 def test_implied_growth_reproduces_the_price():
@@ -174,6 +181,9 @@ def test_company_names_with_particles():
     e = [CorpEntry("1", n, c, "") for n, c in (("한화오션", "042660"), ("삼성전자", "005930"), ("현대로템", "064350"), ("대상", "001680"))]
     for text, code in (("한화오션과의 계약", "042660"), ("삼성전자에서는", "005930"), ("현대로템에는", "064350"), ("한화오션이며", "042660")):
         assert [c.stock_code for c, _ in companies_in(text, e)] == [code]
+    cars = [CorpEntry("1", "현대자동차", "005380"), CorpEntry("2", "한온시스템", "018880"), CorpEntry("3", "NAVER", "035420")]
+    assert [c.stock_code for c, _ in companies_in("현대차가 한온시스템과 계약을 맺었다", cars, names_by_stock())] == ["005380", "018880"]
+    assert companies_in("네이버는", cars, names_by_stock({"035420": ("엔에이버",)}))[0][0].stock_code == "035420"
     assert companies_in("대상자와 한화오션건설", e) == [] and companies_in("대상은", e)[0][1] is False
 
 
@@ -184,4 +194,5 @@ def test_values_restated_after_the_date_are_not_used():
 
 def test_financial_and_holding_companies():
     assert bl.is_financial("KB금융", "64992") and bl.is_financial("신한지주", "64992") and not bl.is_financial("LG", "64992") and bl.is_holding("LG", "64992")
+    assert not bl.is_financial("블리츠웨이엔터테인먼트", "59114") and bl.is_financial("신한알파리츠", "68112") and bl.is_financial("하나33호스팩", "")
     assert bl.is_financial("미래에셋증권", "66121") and not bl.is_financial("NAVER", "63120")

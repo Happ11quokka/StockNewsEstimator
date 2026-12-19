@@ -181,11 +181,15 @@ def evaluate(anchor: Anchor, selected: Assumptions, low: Assumptions, high: Assu
         except NoValue as e:
             return {"per_share": None, "reason": str(e)}
 
-    out = {"value": None, "reason": None, "low": one(low), "high": one(high), "sensitivity": None, "alt_mrp": None, "implied": None}
+    out = {"value": None, "reason": None, "low": one(low), "high": one(high), "range_note": None, "sensitivity": None, "alt_mrp": None, "implied": None}
     try:
         out["value"] = value(anchor, selected)
     except NoValue as e:
         return {**out, "reason": str(e)}
+    order = [x for x in (out["low"]["per_share"], out["value"]["per_share"], out["high"]["per_share"]) if x is not None]
+    if any(a > b + 0.5 for a, b in zip(order, order[1:])):
+        out["range_note"] = ("이 가정에서는 매출이 늘수록 이익보다 재투자가 더 커져 가치가 줄어듭니다. "
+                             "그래서 비관·낙관의 순서와 주당 가치의 순서가 다릅니다")
     return {**out, "debt_weight": debt_weight(anchor, selected) * 100, "sensitivity": sensitivity(anchor, selected),
             "alt_mrp": {"mrp": ALT_MRP, "per_share": per_share(anchor, replace(selected, mrp=ALT_MRP))},
             "implied": implied_growth(anchor, selected)}

@@ -444,9 +444,11 @@ def report_start(req: ReportRequest) -> dict:
     try:
         if not code and kind == "news":
             entries = load_or_fetch(paths.corp_list, tools.dart)
-            found = valuation_news.companies_in(news["text"], entries, default_aliases()[0])
+            by_stock, by_corp = default_aliases(paths.dart_db)
+            listed = {e.stock_code: by_corp[e.corp_code] for e in entries if e.corp_code in by_corp}
+            found = valuation_news.companies_in(news["text"], entries, valuation_news.names_by_stock(by_stock, listed))
             if not found:
-                return {"kind": "not_found", "similar": [], "message": "글에서 상장사를 찾지 못했습니다. 기업명이 들어 있는지 확인하세요."}
+                return {"kind": "not_found", "similar": [], "message": "글에서 상장사를 찾지 못했습니다. 본문 첫 줄에 기업의 정식 이름을 적어 다시 시도하세요."}
             if len(found) > 1 or not found[0][1]:
                 return {"kind": "candidates", "candidates": [e.to_json() for e, _ in found]}
             code = found[0][0].stock_code

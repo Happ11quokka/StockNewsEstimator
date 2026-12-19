@@ -17,6 +17,7 @@ from test_research import World, say, sentence, tool, use
 from test_valuation_model import Dart, statements
 from xcheck.llm import LLM
 from xcheck.timeutil import KST
+from xcheck.valuation.stages import _OPINION
 from xcheck.valuation.store import ReportStore
 from xcheck.web import app as web_app
 from xcheck.web import report_jobs as rj
@@ -224,20 +225,52 @@ def test_numbers_from_the_sensitivity_table_are_supported(site):
         rows = [kw for s, kw in site.llm.requests if s == "text"][-1]["messages"][0]["content"]
         content = rows.split("<정리된 값>")[1]
         eid = content.split('"title": "DCF')[0].split('"id": "')[-1].split('"')[0]
-        line = next(x for x in content.split("\\n") if x.startswith("3년째 매출(예측)"))
+        line = next(x for x in content.split("\\n") if x.startswith("2028년(3년째) 매출(예측)"))
         return {**TEXT, "valuation": [sentence(line.replace(":", "은 "), "해석", (eid,))]}
     site.llm = Writer(text=text)
     done = site.settled(site.choose(site.waiting()))
-    assert len(done["text"]["valuation"]) == 1 and "3년째 매출" in done["text"]["valuation"][0]["text"]
+    assert len(done["text"]["valuation"]) == 1 and "(3년째) 매출" in done["text"]["valuation"][0]["text"]
 
 
 def test_report_out_of_money_does_not_block_a_new_one(site):
     d = site.waiting()
     store = ReportStore(site.paths.reports)
-    store.update({**store.get(d["id"]), "spent_usd": 1.15}, site.clock())
+    store.update({**store.get(d["id"]), "spent_usd": 0.85}, site.clock())
     assert "상한" in site.choose(d, status=409)["detail"]
     new = site.post(text="삼성중공업")
     assert new["kind"] == "job" and site.settled(new)["id"] != d["id"]
+
+
+def test_failure_while_preparing_frees_the_slot_and_the_money(site):
+    d = site.waiting()
+    store = ReportStore(site.paths.reports)
+    doc = store.get(d["id"])
+    store.update({**doc, "evidence": [{**doc["evidence"][0], "id": "E9"}, *doc["evidence"][1:]]}, site.clock())
+    back = site.settled(site.choose(d))
+    assert back["status"] == "waiting" and back["error"] and site.ledger().remaining() == pytest.approx(5 - d["cost_usd"])
+    assert site.http.delete(f"/api/reports/{d['id']}").status_code == 200
+
+
+def test_conflicts_and_skipped_checks_reach_the_report(site):
+    site.llm = Writer(check={"conflicts": ["생산능력이 뉴스와 공시에서 다르다 [E1]"], "follow_ups": []})
+    d = site.settled(site.choose(site.waiting()))
+    for stage in ("menu", "review", "text"):
+        assert "생산능력이 뉴스와 공시에서 다르다" in site.llm.of(stage)[0]["messages"][0]["content"]
+    site.llm = Writer(check=lambda: say("JSON 이 아님"))
+    assert "점검" in site.settled(site.post(text="삼성중공업", fresh=True))["missing"] and d["missing"] is None
+
+
+def test_opinion_words_in_the_menu_are_sent_back(site):
+    site.llm = Writer(menu=[{**MENU, "topics": [topic("지금은 저평가인가"), topic()]}, MENU])
+    assert site.waiting()["menu"]["topics"][0]["title"] == "수주" and len(site.llm.of("menu")) == 2
+    assert "1년째는 2026년" in site.llm.of("menu")[0]["messages"][0]["content"]
+
+
+@pytest.mark.parametrize("text, banned", [
+    ("매수를 추천한다", True), ("목표가 10만원", True), ("목표주가를 올렸다", True), ("주식을 사야 한다", True), ("매도 의견", True),
+    ("회사는 현금을 보유해야 한다", False), ("올해 수주 목표가 100억달러다", False), ("매출 비중 확대", False), ("자기주식 매수 계획", False)])
+def test_opinion_filter(text, banned):
+    assert bool(_OPINION.search(text)) is banned
 
 
 def test_crash_while_running_is_recovered_at_the_next_start(site):
