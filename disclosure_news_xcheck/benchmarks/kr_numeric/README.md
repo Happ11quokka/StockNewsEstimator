@@ -31,7 +31,7 @@ Finance Agent 공개 50문항(vals-ai/finance-agent, MIT, 커밋 72239d1)의 유
 |---|---|---|---|
 | annual_op | Simple retrieval - Quantitative | 28번 | 2025년 연결 영업이익 |
 | quarter_revenue | Simple retrieval - Quantitative | 41번 | 2026년 3분기(7~9월) 3개월 연결 매출액 |
-| separate_net | Simple retrieval - Quantitative | 45번 | 2025년 별도 당기순이익 |
+| separate_net | Simple retrieval - Quantitative | 37번 | 2025년 별도 당기순이익 |
 | float_shares | Simple retrieval - Quantitative | 11번 | 2025년 말 보통주 유통주식수 |
 | revenue_cagr | Numerical Reasoning | 10번 | 2023~2025년 연결 매출액 연평균 성장률 |
 | inventory_turnover | Numerical Reasoning | 15번 | 2025년 재고자산회전율(매출원가 ÷ 평균 재고) |
@@ -62,7 +62,8 @@ Finance Agent 공개 50문항(vals-ai/finance-agent, MIT, 커밋 72239d1)의 유
 50문항, 기업 20곳. 틀마다 5문항이 찼다. 유형별로 Simple retrieval - Quantitative 20, Numerical Reasoning 15,
 Trends 5, Market Analysis 5, Financial Modeling Projections 5다. 훑다가 뺀 7건의 이유는 `selection.json` 에 있다.
 
-규칙을 커밋한 뒤 선정 규칙은 바꾸지 않았다. 구간 둘(21~25위, 91~95위)에서 첫 후보가 빠졌는데, HD한국조선해양과 코오롱은
+규칙을 커밋한 뒤 선정 규칙은 바꾸지 않았다(위 표에서 separate_net 의 원본 번호를 45에서 37로 바로잡았을 뿐이다. 45번은
+Adjustments 유형이다). 구간 둘(21~25위, 91~95위)에서 첫 후보가 빠졌는데, HD한국조선해양과 코오롱은
 지주회사라 업종코드가 64992(금융)여서다.
 
 ## 파일

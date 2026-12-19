@@ -218,7 +218,7 @@ TEMPLATES = (
     Template("quarter_revenue", _SIMPLE, 41,
              "{name}의 2026년 3분기 매출액(영업수익)은 얼마인가? 1~9월 누적이 아니라 7~9월 3개월 값이며, "
              "2026년 3분기보고서의 연결 재무제표 기준.", quarter_revenue),
-    Template("separate_net", _SIMPLE, 45,
+    Template("separate_net", _SIMPLE, 37,
              f"{{name}}의 2025년 연간 당기순이익은 얼마인가? 연결이 아니라 {_ANNUAL}의 별도 재무제표 기준. 손실이면 음수로 적는다.",
              separate_net),
     Template("float_shares", _SIMPLE, 11,
