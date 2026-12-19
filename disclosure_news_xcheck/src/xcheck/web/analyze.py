@@ -51,12 +51,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from xcheck.dart_api.corp_codes import CorpEntry, load_corp_list, update_corp_list
+from xcheck import company_search
+from xcheck.dart_api.corp_codes import CorpEntry, CorpListError
 from xcheck.fsutil import atomic_write_text
 from xcheck.dart_api.redact import redact
 from xcheck.timeutil import now_kst
+from xcheck.verify import saved
 from xcheck.web.cost_ledger import DAILY_CAP_NOTICE, CostLedger
-from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
+from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound
 from xcheck.web.live_data import dart_url
 from xcheck.web.refresh import DART_OVERLAP_DAYS
 from xcheck.web.runtime import FILINGS_DB_LOCK, Clients, Paths
@@ -147,20 +149,10 @@ Result = Candidates | NotFound | Analysis
 
 def load_finder(paths: Paths, dart=None) -> CompanyFinder:
     """상장사 목록을 읽는다. 볼륨에 없거나 깨졌으면 dart 로 받아 저장한다(dart 가 없으면 AnalysisError)."""
-    listing = load_corp_list(paths.corp_list)
-    if listing is None:
-        if dart is None:
-            raise AnalysisError("company", "상장사 목록이 없고(또는 읽을 수 없고) DART 클라이언트도 없습니다")
-        try:
-            update_corp_list(dart, paths.corp_list)
-        except Exception as e:
-            raise AnalysisError("company", f"상장사 목록 받기 실패: {type(e).__name__}: {e}") from e
-        listing = load_corp_list(paths.corp_list)
-        if listing is None:
-            raise AnalysisError("company", "받은 상장사 목록을 읽을 수 없습니다")
-    entries, _ = listing
-    by_stock, by_corp = default_aliases(paths.dart_db)
-    return CompanyFinder(entries, by_stock, by_corp)
+    try:
+        return company_search.load_finder(paths, dart)
+    except CorpListError as e:
+        raise AnalysisError("company", str(e)) from e
 
 
 def find_company(query: str, *, data_dir: Path, dart=None) -> Found | Candidates | NotFound:
@@ -454,24 +446,16 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
 
 # ---------- 끝난 분석 저장(챗봇 조회용) ----------
 
-def _analysis_file(paths: Paths, stock_code: str) -> Path:
-    return paths.analyses / f"{str(stock_code).zfill(6)}.json"
-
-
 def save_analysis(paths: Paths, result: dict) -> Path:
     """기업의 마지막 분석 결과(Analysis JSON)를 덮어쓴다(saved_at 을 더함). 원자적으로 바꾼다."""
-    path = _analysis_file(paths, result["company"]["stock_code"])
+    path = saved.analysis_path(paths.data_dir, result["company"]["stock_code"])
     rec = {**result, "saved_at": now_kst().isoformat(timespec="seconds")}
     atomic_write_text(path, json.dumps(rec, ensure_ascii=False, default=str))
     return path
 
 
 def load_analysis(paths: Paths, stock_code: str) -> dict | None:
-    path = _analysis_file(paths, stock_code)
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return None
+    return saved.load_analysis(paths.data_dir, stock_code)
 
 
 def list_analyses(paths: Paths) -> list[dict]:

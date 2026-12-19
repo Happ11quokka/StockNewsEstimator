@@ -1,0 +1,169 @@
+{
+ "total": 50,
+ "templates": [
+  {
+   "template": "annual_op",
+   "type": "Simple retrieval - Quantitative",
+   "borrowed_from": 28,
+   "picked": [
+    "삼성전자",
+    "롯데케미칼",
+    "카카오",
+    "SK하이닉스",
+    "SK텔레콤"
+   ],
+   "dropped": []
+  },
+  {
+   "template": "quarter_revenue",
+   "type": "Simple retrieval - Quantitative",
+   "borrowed_from": 41,
+   "picked": [
+    "SK하이닉스",
+    "SK텔레콤",
+    "KG에코솔루션",
+    "POSCO홀딩스",
+    "LG유플러스"
+   ],
+   "dropped": []
+  },
+  {
+   "template": "separate_net",
+   "type": "Simple retrieval - Quantitative",
+   "borrowed_from": 37,
+   "picked": [
+    "POSCO홀딩스",
+    "LG유플러스",
+    "신세계",
+    "한국가스공사",
+    "삼성SDI"
+   ],
+   "dropped": []
+  },
+  {
+   "template": "float_shares",
+   "type": "Simple retrieval - Quantitative",
+   "borrowed_from": 11,
+   "picked": [
+    "한국가스공사",
+    "삼성SDI",
+    "케이티앤지",
+    "현대글로비스",
+    "NAVER"
+   ],
+   "dropped": []
+  },
+  {
+   "template": "revenue_cagr",
+   "type": "Numerical Reasoning",
+   "borrowed_from": 10,
+   "picked": [
+    "현대글로비스",
+    "NAVER",
+    "현대로템",
+    "삼성중공업",
+    "삼천리"
+   ],
+   "dropped": [
+    {
+     "stock_name": "CJ제일제당",
+     "reason": "ifrs-full_Revenue 2023년 값 재작성: 29023472909000 → 26822425792000"
+    }
+   ]
+  },
+  {
+   "template": "inventory_turnover",
+   "type": "Numerical Reasoning",
+   "borrowed_from": 15,
+   "picked": [
+    "삼성중공업",
+    "삼천리",
+    "LG에너지솔루션",
+    "KG케미칼",
+    "삼성전자"
+   ],
+   "dropped": [
+    {
+     "stock_name": "CJ제일제당",
+     "reason": "ifrs-full_Inventories 2024년 값 재작성: 2428544168000 → 2520540654000"
+    }
+   ]
+  },
+  {
+   "template": "effective_tax",
+   "type": "Numerical Reasoning",
+   "borrowed_from": 20,
+   "picked": [
+    "LG에너지솔루션",
+    "KG케미칼",
+    "삼성전자",
+    "SK하이닉스",
+    "SK텔레콤"
+   ],
+   "dropped": [
+    {
+     "stock_name": "롯데케미칼",
+     "reason": "ifrs-full_ProfitLossBeforeTax 2024년 값 재작성: -2258149346043 → -2279264453963"
+    },
+    {
+     "stock_name": "카카오",
+     "reason": "ifrs-full_ProfitLossBeforeTax 2024년 값 재작성: -2814796626 → 49665444511"
+    }
+   ]
+  },
+  {
+   "template": "fcf_margin",
+   "type": "Trends",
+   "borrowed_from": 14,
+   "picked": [
+    "카카오",
+    "SK하이닉스",
+    "SK텔레콤",
+    "KG에코솔루션",
+    "POSCO홀딩스"
+   ],
+   "dropped": [
+    {
+     "stock_name": "롯데케미칼",
+     "reason": "ifrs-full_Revenue 2023년 값 재작성: 19946396629902 → 19564417813545"
+    }
+   ]
+  },
+  {
+   "template": "payout",
+   "type": "Market Analysis",
+   "borrowed_from": 42,
+   "picked": [
+    "SK텔레콤",
+    "POSCO홀딩스",
+    "LG유플러스",
+    "신세계",
+    "한국가스공사"
+   ],
+   "dropped": [
+    {
+     "stock_name": "KG에코솔루션",
+     "reason": "다시 계산한 배당성향 7.64% 이 회사 기재값 3.43% 과 다름"
+    }
+   ]
+  },
+  {
+   "template": "gross_projection",
+   "type": "Financial Modeling  Projections",
+   "borrowed_from": 31,
+   "picked": [
+    "신세계",
+    "한국가스공사",
+    "삼성SDI",
+    "케이티앤지",
+    "현대글로비스"
+   ],
+   "dropped": [
+    {
+     "stock_name": "LG유플러스",
+     "reason": "ifrs-full_CostOfSales 이(가) 2025/11011/CFS 에 0줄이거나 값이 빔"
+    }
+   ]
+  }
+ ]
+}

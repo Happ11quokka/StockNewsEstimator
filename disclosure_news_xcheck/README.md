@@ -161,6 +161,7 @@ uv run xcheck web                     # http://127.0.0.1:8000
 | 기업 분석 | 기업명·종목코드·약칭으로 상장사를 찾아(LLM 없음, 모호하면 후보 선택) 그 기업만 즉석 분석. 최근 90일 단일판매·공급계약 공시를 OpenDART 에서 받아 정정과 함께 카드로 묶고, 카드마다 공시일 0~+3일 NAVER 기사 최대 5건을 튜닝한 엔진으로 판정. 진행 단계와 끝난 카드부터 보여 주고, 예전 Opus 판정은 "이전 판정(Opus)" 출처로 나란히 표시. 오른쪽(좁은 화면은 아래)에 챗봇 패널 — 아래 참고 |
 | 실시간 뉴스 | 2026년 공급계약 기사 561건과 주장별 판정(일치 / 정정 후 일치 / 불일치 / 판단불가), 근거 공시 접수번호(DART 링크). 기사마다 "xcheck 엔진으로 다시 검증" 버튼 |
 | 실시간 공시 | 2026년 DART 공급계약 공시(체결·정정·해지), 월별 추이, 계약금액 상위 기업, 공시별 연결 기사 |
+| 단일·멀티 비교 | 같은 질문을 두 방식으로 실제 실행해 저장해 둔 예시 한 쌍(보고서, 비용, 시간, 토큰). 화면을 열어도 LLM 을 부르지 않고 키가 없어도 열립니다. 만드는 법은 `src/xcheck/web/research_example.py` |
 
 챗봇(기업 분석 화면 오른쪽 패널, 예전 "질문하기" 탭을 합침): Claude(claude-sonnet-5-5, 출력 3000 토큰)가 이미 분석된 결과와 예전 판정 데이터만 도구로 조회해 답하고 접수번호를 붙입니다. 분석을 시작하지는 않습니다(분석은 왼쪽 검색창). "새 공시 갱신해줘"처럼 요청하면 자동 갱신과 같은 갱신(DART 공시·상장사 목록, LLM 없음)을 바로 시작합니다(챗봇으로 시작한 갱신 사이 최소 10분).
 - 화면은 지금 보고 있는 기업을 `POST /api/chat` 에 `company: {stock_code, corp_code, corp_name?}`(선택)로 실어 보냅니다. 서버는 그 기업의 저장된 분석 요약(`get_company_analysis` 와 같은 요약, 분석 JSON 전체가 아님)을 시스템 프롬프트 뒤에 붙여서, 기업 이름 없이 "이 기사 왜 불일치야?"라고 물어도 됩니다. 저장본이 없으면 "아직 분석 안 됨", 그 기업 분석이 돌고 있으면 "분석 진행 중"을 알립니다. `company` 가 없으면 예전처럼 동작합니다(분석된 다른 기업도 도구로 조회).
@@ -168,7 +169,7 @@ uv run xcheck web                     # http://127.0.0.1:8000
 
 비용
 - 판정은 (기사 URL, 종목코드, 엔진 버전) 키로 `data/live/verdict_cache.sqlite` 에 영구 캐시하고, 기사 검색 결과는 6시간 캐시합니다. 같은 기업을 다시 물으면 거의 비용이 들지 않습니다.
-- 상한: 질문(기업 분석 한 번)당 $0.30, KST 하루 전체(분석 + 챗봇) $5. `XCHECK_QUESTION_CAP_USD` · `XCHECK_DAILY_CAP_USD` 로 바꿀 수 있습니다. LLM 을 부르기 전에 예상 비용을 장부(`data/live/cost_ledger.sqlite`)에 예약하고 실제 비용으로 정산합니다. 질문당 상한에 닿으면 최신 기사부터 판정하고 나머지는 생략 수로, 하루 상한에 닿으면 캐시된 판정만 보여 줍니다. 오늘 사용액과 남은 금액은 `GET /api/refresh` 의 `cost` 에 있습니다.
+- 상한: 질문(기업 분석 한 번)당 $0.30, KST 하루 전체(분석 + 챗봇 + 종합 분석) $5. 종합 분석은 한 번에 최대 $1.20이고, 남은 금액이 $1.20보다 적으면 시작하지 않습니다. `XCHECK_QUESTION_CAP_USD` · `XCHECK_DAILY_CAP_USD` 로 바꿀 수 있습니다. LLM 을 부르기 전에 예상 비용을 장부(`data/live/cost_ledger.sqlite`)에 예약하고 실제 비용으로 정산합니다. 질문당 상한에 닿으면 최신 기사부터 판정하고 나머지는 생략 수로, 하루 상한에 닿으면 캐시된 판정만 보여 줍니다. 오늘 사용액과 남은 금액은 `GET /api/refresh` 의 `cost` 에 있습니다.
 - LLM 호출마다 `runs/llm_calls.jsonl`(`XCHECK_LLM_LOG`)에 한 줄이 남고, 분석의 호출 줄에는 분석 태그가 붙습니다.
 
 자동 갱신(`XCHECK_REFRESH=1`, 기본 07:30·18:30 KST)은 DART 공시와 상장사 목록만 받습니다(NAVER·LLM 없음). 필요한 키: 기업 분석은 `DART_API_KEY`(기사·판정은 `NAVER_HUB_CLIENT_ID`/`SECRET`, `ANTHROPIC_API_KEY`), 챗봇·엔진 재검증은 `ANTHROPIC_API_KEY`. 키가 없으면 그 기능만 503 이나 건너뜀으로 꺼집니다. `XCHECK_WEB_PASSWORD` 가 있으면 HTTP Basic 비밀번호로 막습니다.
@@ -182,7 +183,7 @@ uv run xcheck web                     # http://127.0.0.1:8000
 ```bash
 cd disclosure_news_xcheck
 uv sync
-uv run pytest -q                      # 429 passed — 네트워크·API 키 없이 녹화 응답으로 실행
+ANTHROPIC_API_KEY=dummy uv run pytest -q   # 네트워크 없이 녹화·가짜 응답으로 실행 (키는 있는지만 보므로 아무 값이나)
 ```
 
 실데이터로 돌리려면:
@@ -197,6 +198,10 @@ uv run uvicorn xcheck.api:app         # POST /verify, GET /health(모델 ID·데
 uv run xcheck eval --split dev        # 기본 dry-run(어림 비용), --send 로 실제 실행
 uv run xcheck gate                    # 통과 기준·테스트 접근 횟수
 uv run xcheck findver --split testmini --mode engine   # 외부 벤치마크 (dry-run)
+uv run xcheck research --company 삼성중공업 --question "수주 상황은?"   # 종합 분석 (dry-run, --send 로 실제 실행)
+                                      # --mode centralized: 메인이 세 전문 에이전트에게 나눠 맡김 (기본 single)
+uv run xcheck research --sources us --company ACME --question "How did revenue change?"   # 연구용 미국 자료 (2025-04-07 까지, TAVILY_API_KEY·XCHECK_SEC_CONTACT 필요)
+uv run xcheck research-eval run --stage pilot   # 단일·중앙형 비교 연구 (dry-run, 실제 실행은 --send --total-cap-usd N)
 ```
 
 경로 기본값은 [`src/xcheck/config.py`](src/xcheck/config.py)에 있고, `XCHECK_DART_DB` · `XCHECK_NEWS_XLSX` · `XCHECK_DATA_DIR` 환경변수로 바꿀 수 있습니다. 라벨·캐시·평가 산출물(`data/`, `runs/eval/`)은 git에 넣지 않고, 실험 로그(`runs/experiments.jsonl`)·테스트 접근 기록·통과 기준·분할 manifest만 커밋합니다.
@@ -209,13 +214,17 @@ uv run xcheck findver --split testmini --mode engine   # 외부 벤치마크 (dr
 | `src/xcheck/dataset/` | 뉴스 적재, 사건 묶기, 시간 분할·manifest, 실시간(2026) 사건 |
 | `src/xcheck/evaluate/` | run_eval, 층별 지표·부트스트랩 CI, 테스트 접근 잠금, 통과 기준 |
 | `src/xcheck/gold/` · `metamorphic/` · `findver/` | 독립 평가 3종: 규칙 숫자 정답, 변형 테스트, 외부 벤치마크 |
+| `src/xcheck/research/` | 종합 분석 — 단일 에이전트와 중앙형(메인 + 전문 에이전트 셋), 한국·미국 자료 도구, 계산, 근거 검사, 실행마다 $1.20 예산 |
+| `src/xcheck/research_eval/` · `krnum/` | 단일·중앙형 비교 연구의 실행기·채점·결과표, 한국 수치 문항과 규칙 채점기 |
 | `src/xcheck/label/` · `audit/` | Opus judge 라벨링(Batch API)·검수 |
 | `src/xcheck/dart_api/` · `news_api.py` | OpenDART·NAVER API HUB 클라이언트 |
-| `src/xcheck/web/` | 웹 화면 — 기업 분석(`analyze.py`: 기업 찾기·공시·기사·판정·작업), 판정 캐시(`verdicts.py`), 비용 장부(`cost_ledger.py`), 자동 갱신(`refresh.py`), 공용 경로·클라이언트(`runtime.py`), 실시간 데이터 적재(`live_data.py`), 챗봇(`chat.py`), FastAPI(`app.py`), 화면(`static/index.html`) |
+| `src/xcheck/web/` | 웹 화면 — 기업 분석(`analyze.py`: 기업 찾기·공시·기사·판정·작업), 종합 분석 작업·6시간 저장(`research_jobs.py`), 판정 캐시(`verdicts.py`), 비용 장부(`cost_ledger.py`), 자동 갱신(`refresh.py`), 외부 클라이언트(`runtime.py`), 실시간 데이터 적재(`live_data.py`), 챗봇(`chat.py`), FastAPI(`app.py`), 화면(`static/index.html`) |
+| `src/xcheck/company_search.py` · `paths.py` | 기업 찾기, 데이터 폴더의 파일 위치 (웹·명령줄·연구 공용) |
 | `src/xcheck/llm.py` | Anthropic 어댑터 — 입력 해시 캐시, 토큰·비용 로그 |
+| `benchmarks/` | 한국 수치 문항 50개와 정답 스냅샷, 미국 공개 문항의 출처·라이선스 |
 | `splits/` · `runs/` | 동결 manifest, 실험 로그, 테스트 접근 기록, 통과 기준 |
 | `tests/` | 경계 테스트(`verify`, `run_eval`) + 녹화 픽스처 |
 | `docs/presentation/` | 발표자료 PDF, 목표 아키텍처 그림·draw.io 원본, 판정 예시 |
-| `.scratch/xcheck-v1/` | 스펙·티켓·조사 노트 (로컬 마크다운 이슈 트래커) |
+| `.scratch/` | 스펙·티켓·조사 노트 (로컬 마크다운 이슈 트래커): `xcheck-v1`, `live-on-demand`, `multi-agent-analysis` |
 
 이력: 원래 별도 로컬 레포(`disclosure-news-research`, 브랜치 `xcheck-v1`)에서 개발했고, `git subtree`로 커밋 이력을 그대로 보존한 채 이 폴더로 옮겼습니다. 티켓과 문서에 나오는 커밋 해시는 이 레포의 `git log`에서 그대로 찾을 수 있습니다.

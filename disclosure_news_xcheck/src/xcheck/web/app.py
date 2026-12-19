@@ -32,7 +32,9 @@ from xcheck.web import chat
 from xcheck.web.cost_ledger import CostLedger
 from xcheck.web.live_data import LiveData
 from xcheck.web.refresh import Refresher, seed_state
-from xcheck.web.runtime import Clients
+from xcheck.web import research_example
+from xcheck.web.research_jobs import MAX_QUESTION, ResearchJobs
+from xcheck.web.runtime import Clients, Paths
 
 STATIC = Path(__file__).parent / "static"
 refresher: Refresher | None = None
@@ -199,7 +201,7 @@ class ChatMessage(BaseModel):
 
 class ChatCompany(BaseModel):
     """화면에 떠 있는 기업(기업 분석 화면). 둘 중 하나 이상. corp_name 은 분석 전 기업을 부를 때만 쓴다."""
-    stock_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+    stock_code: str | None = Field(default=None, pattern=r"^[0-9A-Z]{6}$")
     corp_code: str | None = Field(default=None, pattern=r"^\d{8}$")
     corp_name: str | None = Field(default=None, max_length=100)
 
@@ -306,6 +308,54 @@ def analyze_job(job_id: str) -> dict:
     """작업 상태: running(stage·info·steps, result=공시 카드별 부분 결과, 카드마다 pending) /
     done(result=최종) / error(error.stage, error.message, result=그때까지의 부분 결과)."""
     job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404, "작업 없음")
+    return job.to_json()
+
+
+# ---------- 종합 분석(multi-agent-analysis) ----------
+
+research_jobs = ResearchJobs()
+
+
+class ResearchRequest(BaseModel):
+    stock_code: str = Field(pattern=r"^[0-9A-Z]{6}$")
+    question: str = Field(default="", max_length=MAX_QUESTION)  # 비우면 기본 질문
+    fresh: bool = False  # 새로 실행: 저장된 결과를 쓰지 않는다
+
+
+@app.post("/api/research")
+def research_start(req: ResearchRequest) -> dict:
+    """종합 분석 시작. kind 는 셋 중 하나다.
+    - "job": 새 작업, 또는 같은 기업과 질문으로 이미 돌던 작업(joined=true). 조회는 GET /api/research/{job_id}
+    - "saved": 6시간 안에 저장된 완전한 결과(LLM 을 부르지 않음)
+    - "refused": 시작하지 않음(reason: daily_cap 하루 상한 / busy 동시 실행 상한). 저장된 결과가 있으면 saved 에 담는다"""
+    clients = analysis_clients()
+    dart, naver, llm = clients.dart(), clients.naver(), clients.llm()
+    missing = [name for name, client in (("ANTHROPIC_API_KEY", llm), ("DART_API_KEY", dart),
+                                         ("NAVER_HUB_CLIENT_ID/SECRET", naver)) if client is None]
+    if missing:
+        raise HTTPException(503, f"종합 분석이 꺼져 있습니다: 서버에 {', '.join(missing)} 가 없습니다")
+    try:
+        found = analyze.find_company(req.stock_code, data_dir=config.DATA_DIR, dart=dart)
+    except analyze.AnalysisError as e:  # 사유에 외부 주소가 섞일 수 있어 내보내지 않는다
+        raise HTTPException(502, "상장사 목록을 읽지 못했습니다") from e
+    if not isinstance(found, analyze.Found) or found.company.stock_code != req.stock_code:
+        raise HTTPException(404, "상장사 목록에 없는 종목코드입니다")
+    return research_jobs.start(found.company, req.question, fresh=req.fresh, paths=Paths(config.DATA_DIR),
+                               ledger=cost_ledger(), llm=llm, dart=dart, naver=naver, on_done=data.cache_clear)
+
+
+@app.get("/api/research-example")
+def research_compare_example() -> dict:
+    """저장된 단일·멀티 비교 예시. LLM 도 외부 자료도 부르지 않는다. 모양은 xcheck.web.research_example."""
+    return research_example.load()
+
+
+@app.get("/api/research/{job_id}")
+def research_job(job_id: str) -> dict:
+    """종합 분석 작업 상태(running / done / error). 모양은 xcheck.web.research_jobs.ResearchJob.to_json."""
+    job = research_jobs.get(job_id)
     if job is None:
         raise HTTPException(404, "작업 없음")
     return job.to_json()

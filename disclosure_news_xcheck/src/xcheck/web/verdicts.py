@@ -17,57 +17,20 @@
 from __future__ import annotations
 
 import json
-import sqlite3
-from contextlib import closing
-from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 from xcheck.verify import engine
+from xcheck.verify.saved import SOURCE, SOURCE_LABEL, VerdictCache, cache_path  # noqa: F401  (기존 import 유지)
 from xcheck.web.article_search import FoundArticle
 from xcheck.web.live_data import dart_url
 from xcheck.dart_api.redact import redact
 from xcheck.web.cost_ledger import ENGINE_PURPOSES
 from xcheck.timeutil import now_kst
 
-SOURCE, SOURCE_LABEL = "engine", "엔진"
 STATUSES = ("judged", "cached", "skipped", "failed", "unjudged")
 
 Allow = Callable[[FoundArticle], bool]
-
-
-def cache_path(data_dir: Path) -> Path:
-    return Path(data_dir) / "live" / "verdict_cache.sqlite"
-
-
-class VerdictCache:
-    def __init__(self, path: Path):
-        self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(self._con()) as con:
-            con.execute("create table if not exists engine_verdicts(url TEXT NOT NULL, stock_code TEXT NOT NULL,"
-                        " engine_version TEXT NOT NULL, as_of TEXT NOT NULL, judged_at TEXT NOT NULL,"
-                        " cost_usd REAL NOT NULL, verdicts TEXT NOT NULL, PRIMARY KEY (url, stock_code, engine_version))")
-            con.commit()
-
-    def _con(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.path, timeout=30)
-
-    def get(self, url: str, stock_code: str, version: str) -> dict | None:
-        with closing(self._con()) as con:
-            row = con.execute("select as_of, judged_at, cost_usd, verdicts from engine_verdicts where url=? and"
-                              " stock_code=? and engine_version=?", (url, stock_code, version)).fetchone()
-        if row is None:
-            return None
-        return {"as_of": row[0], "judged_at": row[1], "cost_usd": row[2], "verdicts": json.loads(row[3])}
-
-    def put(self, url: str, stock_code: str, version: str, *, as_of: str, judged_at: str, cost_usd: float,
-            verdicts: list) -> None:
-        with closing(self._con()) as con:
-            con.execute("insert or replace into engine_verdicts values (?,?,?,?,?,?,?)",
-                        (url, stock_code, version, as_of, judged_at, cost_usd,
-                         json.dumps(verdicts, ensure_ascii=False)))
-            con.commit()
 
 
 def verdict_json(v) -> dict:

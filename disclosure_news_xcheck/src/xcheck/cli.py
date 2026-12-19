@@ -82,6 +82,15 @@ def build_parser() -> argparse.ArgumentParser:
     from xcheck.gold import cli as gold_cli
     gold_cli.add_parser(sub)
 
+    from xcheck.research import cli as research_cli
+    research_cli.add_parser(sub)
+
+    from xcheck.krnum import cli as krnum_cli
+    krnum_cli.add_parser(sub)
+
+    from xcheck.research_eval import cli as research_eval_cli
+    research_eval_cli.add_parser(sub)
+
     w = sub.add_parser("web", help="실시간 뉴스·공시·질문 챗봇 웹 화면")
     w.add_argument("--host", default="127.0.0.1")
     w.add_argument("--port", type=int, default=8000)
