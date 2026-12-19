@@ -280,9 +280,12 @@ async function toggleArticle(el){
     <div class="tools" style="margin:12px 0 0">
       <a class="btn ghost" href="${esc(a.url)}" target="_blank" rel="noopener">기사 원문</a>
       <button class="btn" id="eng-${a.id}">xcheck 엔진으로 다시 검증</button>
+      <button class="btn ghost" id="rep-${a.id}">영향 보고서 만들기 (최대 ${REPORT_CAP.news})</button>
       <span class="note" style="margin:0">기준일 ${esc(a.as_of)} · 기준일 이후 공시는 근거로 쓰지 않습니다</span>
-    </div><div id="engout-${a.id}"></div>`;
+    </div><div id="repout-${a.id}" role="status"></div><div id="engout-${a.id}"></div>`;
   el.appendChild(d);
+  const rep = $(`#rep-${a.id}`);
+  rep.onclick = async () => { rep.disabled = true; try{ await startReport({article_id: a.id}, `#repout-${a.id}`); }finally{ rep.disabled = false; } };
   $(`#eng-${a.id}`).onclick = () => runEngine(a.id);
 }
 async function runEngine(id){

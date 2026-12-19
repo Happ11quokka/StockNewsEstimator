@@ -150,7 +150,7 @@ class ReportJobs:
     def start(self, kind: str, company: CorpEntry, *, news: dict | None, fresh: bool, paths: Paths, ledger: CostLedger,
               tools: Tools) -> dict:
         """kind valuation / news. 같은 기업의 가치평가가 돌거나 선택을 기다리면 그것을, 오늘 만든 것이 있으면 그것을 돌려준다
-        (fresh 면 돌고 있는 것만). news 가 있는 가치평가는 그 뉴스를 근거로 넣으므로 늘 새로 만든다."""
+        (fresh 면 돌고 있는 것만). 뉴스 보고서도 같은 기사로 오늘 만든 것이 있으면 그것을 준다. news 가 있는 가치평가는 그 뉴스를 근거로 넣으므로 늘 새로 만든다."""
         now = self.clock().astimezone(KST)
         with self._lock:
             store = self.store(paths)
@@ -161,6 +161,10 @@ class ReportJobs:
                     if doc["status"] == "running" and (not news or doc["news"] == news) or not news and not fresh and (
                             doc["status"] == "waiting" and not expired(doc, now) and doc["cap_usd"] - doc["spent_usd"] >= MIN_RESUME_USD
                             or doc["status"] == "done" and doc["as_of"] == now.date().isoformat()):
+                        return {"kind": "existing", "report": self.get(doc["id"], paths)}
+            elif not fresh:  # 같은 기사로 오늘 만든 것이 있으면 다시 돈을 쓰지 않는다
+                for doc in store.all(stock_code=company.stock_code):
+                    if (doc["kind"], doc["news"], doc["as_of"]) == (kind, news, now.date().isoformat()) and doc["status"] in ("running", "done"):
                         return {"kind": "existing", "report": self.get(doc["id"], paths)}
             cap = stages.VALUATION_CAP if kind == "valuation" else stages.NEWS_CAP
             doc = {"id": uuid.uuid4().hex[:12], "kind": kind, "status": "running", "company": public_company(

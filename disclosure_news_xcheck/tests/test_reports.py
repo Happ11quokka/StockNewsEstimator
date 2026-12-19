@@ -332,6 +332,21 @@ def test_news_report_then_valuation_with_the_news_as_evidence(site):
     assert "6,722억원" in site.llm.of("menu")[0]["messages"][0]["content"]
 
 
+def test_site_article_starts_a_report_once_a_day(site, monkeypatch):
+    art = {"id": "a-1", "stock_code": "010140", "title": "삼성重, 2척 수주", "text": "2척을 6,722억원에 수주했다.", "url": "https://news.example/1",
+           "published_at": "2026-10-02T11:12:00+09:00", "as_of": "2026-10-02"}
+    monkeypatch.setattr(web_app, "data", lambda: SimpleNamespace(article=lambda i: art if i == "a-1" else None))
+    d = site.settled(site.post(article_id="a-1"))
+    assert d["status"] == "done" and d["news"] == {"title": art["title"], "text": art["text"], "url": art["url"], "date": "2026-10-02"}
+    calls = len(site.llm.requests)
+    again = site.post(article_id="a-1")
+    assert again["kind"] == "existing" and again["report"]["id"] == d["id"] and len(site.llm.requests) == calls
+    site.post(article_id="a-2", status=404)
+    site.clock.now += timedelta(days=1)
+    tomorrow = site.post(article_id="a-1")
+    assert tomorrow["kind"] == "job" and site.settled(tomorrow)["id"] != d["id"]
+
+
 def test_news_input_is_sorted_out_without_the_llm(site):
     assert site.post(text="https://news.example/1")["kind"] == "need_text"
     assert site.post(text="오늘 전국이 맑고 낮 기온이 크게 오르겠습니다. 다만 내륙에는 짙은 안개가 끼는 곳이 있겠습니다.")["kind"] == "not_found"
@@ -367,7 +382,7 @@ def test_running_reports_are_limited_shared_and_not_deletable(site):
         assert site.ledger().remaining() == pytest.approx(3.8 - news["cost_usd"])
         with_news = site.post(from_report=news["id"])  # 도는 것에는 이 뉴스가 없으므로 붙지 않는다
         assert with_news["kind"] == "job" and with_news["report"]["id"] != a["report"]["id"]
-        assert "이미 만들고" in site.post(text=NEWS, status=409)["detail"]
+        assert "이미 만들고" in site.post(text=NEWS + " 추가 보도다.", status=409)["detail"]
         assert site.http.delete(f"/api/reports/{a['report']['id']}").status_code == 409
     finally:
         gate.set()
