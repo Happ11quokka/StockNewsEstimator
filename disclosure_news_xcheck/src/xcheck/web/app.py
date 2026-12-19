@@ -27,6 +27,10 @@ from xcheck.dart_api.redact import redact
 from xcheck.timeutil import now_kst
 from xcheck.verify import Article, verify
 from xcheck.verify.disclosures import DartStore
+from xcheck.company_search import default_aliases
+from xcheck.dart_api.corp_codes import CorpListError, load_or_fetch
+from xcheck.valuation import baseline as valuation_baseline
+from xcheck.valuation import news as valuation_news
 from xcheck.web import analyze
 from xcheck.web import chat
 from xcheck.web.cost_ledger import CostLedger
@@ -34,6 +38,7 @@ from xcheck.web.live_data import LiveData
 from xcheck.web.refresh import Refresher, seed_state
 from xcheck.web import research_example
 from xcheck.web.research_jobs import MAX_QUESTION, ResearchJobs
+from xcheck.web.report_jobs import FINANCIAL, Refused, ReportJobs, Tools
 from xcheck.web.runtime import Clients, Paths
 
 STATIC = Path(__file__).parent / "static"
@@ -359,3 +364,142 @@ def research_job(job_id: str) -> dict:
     if job is None:
         raise HTTPException(404, "작업 없음")
     return job.to_json()
+
+
+# ---------- 보고서 에이전트(report-agent) ----------
+
+report_jobs = ReportJobs()
+
+
+class ReportRequest(BaseModel):
+    text: str = Field(default="", max_length=valuation_news.MAX_TEXT)  # 기업명·종목코드 또는 뉴스 본문
+    article_id: str = ""                                   # 사이트에 있는 기사
+    stock_code: str = Field(default="", pattern=r"^([0-9A-Z]{6})?$")  # 후보에서 고른 기업
+    from_report: str = ""                                  # 이 뉴스 보고서에서 가치평가로 이어간다
+    fresh: bool = False
+
+
+class AssumptionChanges(BaseModel):
+    """바꿀 가정만 넣는다. 비율은 % 단위. price 는 null 이면 주가를 쓰지 않는다."""
+    growth: list[float] | None = None
+    margin: list[float] | None = None
+    tax: float | None = None
+    sales_to_capital: float | None = None
+    rf: float | None = None
+    mrp: float | None = None
+    beta: float | None = None
+    cost_of_debt: float | None = None
+    terminal_growth: float | None = None
+    price: float | None = None
+
+
+class ReportChoice(BaseModel):
+    choices: list[str] = Field(max_length=4)
+    changes: AssumptionChanges = AssumptionChanges()
+
+
+def _report_call(fn):
+    try:
+        return fn()
+    except Refused as e:
+        raise HTTPException(e.status, e.message) from e
+
+
+def _report_tools() -> Tools:
+    clients = analysis_clients()
+    tools = Tools(clients.llm(), clients.dart(), clients.naver())
+    missing = [n for n, c in (("ANTHROPIC_API_KEY", tools.llm), ("DART_API_KEY", tools.dart),
+                              ("NAVER_HUB_CLIENT_ID/SECRET", tools.naver)) if c is None]
+    if missing:
+        raise HTTPException(503, f"보고서 에이전트가 꺼져 있습니다: 서버에 {', '.join(missing)} 가 없습니다")
+    return tools
+
+
+@app.post("/api/reports")
+def report_start(req: ReportRequest) -> dict:
+    """보고서 시작. kind: job(새 작업) / existing(오늘 만들었거나 이어갈 보고서) / candidates(기업을 골라야 함) /
+    not_found / need_text(링크만 보냄). 뒤의 셋은 LLM 을 부르지 않는다. 글이 길면 뉴스로, 짧으면 기업명으로 본다."""
+    paths, text, news = Paths(config.DATA_DIR), req.text.strip(), None
+    kind = "valuation"
+    if req.from_report:
+        source = report_jobs.get(req.from_report, paths)
+        if source is None or source["kind"] != "news":
+            raise HTTPException(404, "뉴스 보고서가 없습니다")
+        news, code = source["news"], source["company"]["stock_code"]
+    elif req.article_id:
+        a = data().article(req.article_id)
+        if a is None:
+            raise HTTPException(404, "기사 없음")
+        kind, code = "news", req.stock_code or a["stock_code"] or ""
+        news = {"title": a["title"] or "", "text": a["text"] or a["title"] or "", "url": a["url"] or "",
+                "date": (a["published_at"] or a["as_of"] or "")[:10]}
+    elif valuation_news.only_link(text):
+        return {"kind": "need_text", "message": "링크의 기사는 읽어 오지 않습니다. 기사 본문을 붙여 넣어 주세요."}
+    elif valuation_news.looks_like_news(text):
+        kind, code = "news", req.stock_code
+        news = {"title": text.splitlines()[0][:120], "text": text, "url": "", "date": ""}
+    elif not (code := req.stock_code) and not text:
+        raise HTTPException(422, "기업명이나 뉴스를 입력하세요")
+    tools = _report_tools()
+    try:
+        if not code and kind == "news":
+            entries = load_or_fetch(paths.corp_list, tools.dart)
+            found = valuation_news.companies_in(news["text"], entries, default_aliases()[0])
+            if not found:
+                return {"kind": "not_found", "similar": [], "message": "글에서 상장사를 찾지 못했습니다. 기업명이 들어 있는지 확인하세요."}
+            if len(found) > 1 or not found[0][1]:
+                return {"kind": "candidates", "candidates": [e.to_json() for e, _ in found]}
+            code = found[0][0].stock_code
+        hit = analyze.find_company(code or text, data_dir=config.DATA_DIR, dart=tools.dart)
+    except (analyze.AnalysisError, CorpListError) as e:
+        raise HTTPException(502, "상장사 목록을 읽지 못했습니다") from e
+    if not isinstance(hit, analyze.Found):
+        return hit.to_json()
+    company = hit.company
+    try:
+        induty = str(tools.dart.company_info(company.corp_code).get("induty_code") or "")
+    except Exception:  # 예외 문구에 인증키가 든 주소가 있을 수 있다
+        raise HTTPException(502, "OpenDART 에서 기업 정보를 받지 못했습니다") from None
+    if kind == "valuation" and valuation_baseline.is_financial(company.corp_name, induty):
+        raise HTTPException(422, FINANCIAL)
+    return _report_call(lambda: report_jobs.start(kind, company, news=news, fresh=req.fresh, paths=paths, ledger=cost_ledger(), tools=tools))
+
+
+@app.get("/api/reports")
+def report_list() -> list[dict]:
+    return report_jobs.list(Paths(config.DATA_DIR))
+
+
+@app.get("/api/reports/{report_id}")
+def report_get(report_id: str) -> dict:
+    doc = report_jobs.get(report_id, Paths(config.DATA_DIR))
+    if doc is None:
+        raise HTTPException(404, "보고서 없음")
+    return doc
+
+
+@app.delete("/api/reports/{report_id}")
+def report_delete(report_id: str) -> dict:
+    if not _report_call(lambda: report_jobs.delete(report_id, Paths(config.DATA_DIR))):
+        raise HTTPException(404, "보고서 없음")
+    return {"deleted": True}
+
+
+@app.post("/api/reports/{report_id}/preview")
+def report_preview(report_id: str, req: ReportChoice) -> dict:
+    """고른 시나리오가 만드는 가정(무료). 주당 가치는 주지 않는다."""
+    return _report_call(lambda: report_jobs.preview(report_id, req.choices, req.changes.model_dump(exclude_unset=True), Paths(config.DATA_DIR)))
+
+
+@app.post("/api/reports/{report_id}/choose")
+def report_choose(report_id: str, req: ReportChoice) -> dict:
+    """시나리오를 정하고 계산·검토·글쓰기를 이어간다(LLM 을 부른다)."""
+    tools = _report_tools()
+    return _report_call(lambda: report_jobs.choose(report_id, req.choices, req.changes.model_dump(exclude_unset=True),
+                                                   Paths(config.DATA_DIR), cost_ledger(), tools))
+
+
+@app.post("/api/reports/{report_id}/recalculate")
+def report_recalculate(report_id: str, req: AssumptionChanges) -> dict:
+    """가정만 바꿔 새 판을 만든다(무료, LLM 을 부르지 않음)."""
+    return _report_call(lambda: report_jobs.recalculate(report_id, req.model_dump(exclude_unset=True), Paths(config.DATA_DIR)))
