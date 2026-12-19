@@ -36,9 +36,10 @@ _INTANGIBLE = re.compile(r"영업권|무형자산")
 _LENDING = re.compile(r"금융업채권|대출채권|예수부채")
 LENDING_SHARE = 0.2  # 금융업 자산·예수부채가 자산의 이만큼을 넘으면 영업과 금융의 부채를 가를 수 없다
 CAPITAL_RANGE = (0.3, 5.0)  # 매출/투하자본. 합병 직후나 자산이 거의 없는 회사의 극단값을 막는다
+_CASH_ID = "ifrs-full_CashAndCashEquivalents"  # 이름을 '현금과예금' 처럼 적는 회사가 있어 코드로도 찾는다
 _HELD_ASSET = "ifrs-full_NoncurrentAssetsOrDisposalGroupsClassifiedAsHeldForSale"
 _HELD_DEBT = "ifrs-full_LiabilitiesIncludedInDisposalGroupsClassifiedAsHeldForSale"
-_FINANCE_NAME = re.compile(r"금융|은행|보험|증권|캐피탈|카드|저축|생명|화재|손해|투자신탁|자산운용|리츠|부동산투자회사|스팩|기업인수목적")
+_FINANCE_NAME = re.compile(r"^신한지주$|금융|은행|보험|증권|캐피탈|카드|저축|생명|화재|손해|투자신탁|자산운용|리츠|부동산투자회사|스팩|기업인수목적")
 _HOLDING_NAME = re.compile(r"지주|홀딩스")
 
 
@@ -173,7 +174,7 @@ def read_year(rows: list[dict], column: str, year: int) -> Year:
     y.revenue = pick(income, ("ifrs-full_Revenue",), r"^(매출액|매출|영업수익|수익\(매출액\))$")
     y.operating_profit = pick(income, ("dart_OperatingIncomeLoss", "ifrs-full_ProfitLossFromOperatingActivities"), r"^영업(이익|손실|손익)")
     y.pretax = pick(income, ("ifrs-full_ProfitLossBeforeTax",), r"^법인세비용차감전")
-    y.tax = pick(income, ("ifrs-full_IncomeTaxExpenseContinuingOperations",), r"^법인세비용")
+    y.tax = pick(income, ("ifrs-full_IncomeTaxExpenseContinuingOperations",), r"^법인세비용(?!차감전)")
     y.interest = (pick(cash, ("dart_AdjustmentsForInterestExpenses", "ifrs-full_AdjustmentsForInterestExpense"), r"^이자비용$")
                   or pick(income, ("ifrs-full_InterestExpense",), r"^이자비용$")
                   or pick(cash, ("ifrs-full_InterestPaidClassifiedAsOperatingActivities",
@@ -196,6 +197,10 @@ def read_year(rows: list[dict], column: str, year: int) -> Year:
         debt += other
         y.items["debt_from_financial_liabilities"] = True
     assets = matched(_ASSET, _NOT_ASSET)
+    cash_row = next((r for r in balance if r["account_id"] == _CASH_ID), None)
+    if cash_row and not any(n == cash_row["account_nm"].strip() for n, _ in assets) and (v := amount(cash_row.get(column))):
+        assets.append([cash_row["account_nm"].strip(), v])
+    y.items["cash_found"] = cash_row is not None or any("현금" in n for n, _ in assets)
     held = (pick(balance, (_HELD_ASSET,)) or 0.0) - (pick(balance, (_HELD_DEBT,)) or 0.0)
     if held:
         assets.append(["매각예정 순자산", held])
@@ -274,6 +279,8 @@ def _notes(out: Baseline, latest: int, currency: str | None) -> None:
     last = out.last
     if last.items.get("debt_from_financial_liabilities"):
         out.notes.append("차입금이 따로 적혀 있지 않아 금융부채 전체를 부채로 봤습니다. 실제 차입금보다 클 수 있습니다")
+    if last.items.get("cash_found") is False:
+        out.notes.append("재무상태표에서 현금을 찾지 못해 영업 밖 자산에서 빠졌을 수 있습니다")
     if not any("리스부채" in plain(n) for n, _ in last.items.get("debt", [])):
         out.notes.append("재무상태표에 리스부채가 따로 적혀 있지 않아 부채에서 빠졌을 수 있습니다")
     if not out.blocked:

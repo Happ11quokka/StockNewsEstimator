@@ -201,6 +201,45 @@ def test_failure_after_the_choice_can_be_retried_but_before_it_is_an_error(site)
     assert bad["status"] == "error" and bad["error"]["stage"] == "쟁점" and len(site.llm.of("menu")) == 2  # 한 번은 고칠 기회를 준다
 
 
+def test_retry_never_sees_the_abandoned_calculation(site):
+    d = site.waiting()
+    site.llm = Writer(text=lambda: say("JSON 이 아님"))
+    back = site.settled(site.choose(d, ["optimistic"] * 2))
+    site.llm = Writer()
+    site.settled(site.choose(back, ["pessimistic"] * 2))
+    assert site.llm.of("text")[0]["messages"][0]["content"].count("DCF 계산 결과") == 1
+
+
+def test_range_moves_with_edited_and_corrected_paths(site):
+    site.llm = Writer(review={"issues": [{"problem": "이익률이 높다", "correction": {"field": "margin", "year": y, "value": 8}} for y in range(1, 6)]})
+    d = site.settled(site.choose(site.waiting(), ["neutral"] * 2))
+    calc = d["calc"]
+    assert d["assumptions"]["margin"] == [8] * 5 and calc["low"]["per_share"] < calc["value"]["per_share"] < calc["high"]["per_share"]
+    again = site.post(f"/{d['id']}/recalculate", growth=[1] * 5, margin=[20] * 5)["calc"]
+    assert again["low"]["per_share"] < again["value"]["per_share"] < again["high"]["per_share"]
+
+
+def test_numbers_from_the_sensitivity_table_are_supported(site):
+    def text():
+        rows = [kw for s, kw in site.llm.requests if s == "text"][-1]["messages"][0]["content"]
+        content = rows.split("<정리된 값>")[1]
+        eid = content.split('"title": "DCF')[0].split('"id": "')[-1].split('"')[0]
+        line = next(x for x in content.split("\\n") if x.startswith("3년째 매출(예측)"))
+        return {**TEXT, "valuation": [sentence(line.replace(":", "은 "), "해석", (eid,))]}
+    site.llm = Writer(text=text)
+    done = site.settled(site.choose(site.waiting()))
+    assert len(done["text"]["valuation"]) == 1 and "3년째 매출" in done["text"]["valuation"][0]["text"]
+
+
+def test_report_out_of_money_does_not_block_a_new_one(site):
+    d = site.waiting()
+    store = ReportStore(site.paths.reports)
+    store.update({**store.get(d["id"]), "spent_usd": 1.15}, site.clock())
+    assert "상한" in site.choose(d, status=409)["detail"]
+    new = site.post(text="삼성중공업")
+    assert new["kind"] == "job" and site.settled(new)["id"] != d["id"]
+
+
 def test_crash_while_running_is_recovered_at_the_next_start(site):
     d = site.waiting()
     store = ReportStore(site.paths.reports)
@@ -285,14 +324,18 @@ def test_running_reports_are_limited_shared_and_not_deletable(site):
         entered.set()
         assert gate.wait(20)
         return MENU
+    news = site.settled(site.post(text=NEWS))
     site.llm = Writer(menu=held)
     a = site.post(text="삼성중공업")
     try:
         assert entered.wait(20)
         again = site.post(text="삼성중공업", fresh=True)
         assert again["kind"] == "existing" and again["report"]["id"] == a["report"]["id"]
-        assert site.ledger().remaining() == pytest.approx(3.8)
+        assert site.ledger().remaining() == pytest.approx(3.8 - news["cost_usd"])
+        with_news = site.post(from_report=news["id"])  # 도는 것에는 이 뉴스가 없으므로 붙지 않는다
+        assert with_news["kind"] == "job" and with_news["report"]["id"] != a["report"]["id"]
+        assert "이미 만들고" in site.post(text=NEWS, status=409)["detail"]
         assert site.http.delete(f"/api/reports/{a['report']['id']}").status_code == 409
     finally:
         gate.set()
-    assert site.settled(a)["status"] == "waiting"
+    assert site.settled(a)["status"] == "waiting" and site.settled(with_news)["news"]["text"] == NEWS

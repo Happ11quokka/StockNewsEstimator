@@ -158,8 +158,8 @@ class ReportJobs:
                 for doc in store.all(stock_code=company.stock_code):
                     if doc["kind"] != kind or doc.get("parent"):
                         continue
-                    if doc["status"] == "running" or not news and not fresh and (
-                            doc["status"] == "waiting" and not expired(doc, now)
+                    if doc["status"] == "running" and (not news or doc["news"] == news) or not news and not fresh and (
+                            doc["status"] == "waiting" and not expired(doc, now) and doc["cap_usd"] - doc["spent_usd"] >= MIN_RESUME_USD
                             or doc["status"] == "done" and doc["as_of"] == now.date().isoformat()):
                         return {"kind": "existing", "report": self.get(doc["id"], paths)}
             cap = stages.VALUATION_CAP if kind == "valuation" else stages.NEWS_CAP
@@ -231,6 +231,8 @@ class ReportJobs:
             doc["cost_usd"] = doc["spent_usd"]
             doc["evidence"], doc["error"] = _evidence_json(evidence), error
             if error and doc["menu"] and doc["choices"]:  # 고른 뒤의 실패는 다시 시도할 수 있다
+                # 버린 계산이 다음 글의 근거로 남지 않게 뺀다. 계산은 늘 마지막에 적히므로 앞의 ID 는 그대로다
+                doc["evidence"] = [e for e in doc["evidence"] if e["kind"] != stages.CALC_KIND]
                 final, doc["calc"], doc["review"], doc["text"] = "waiting", None, None, None
             now = self.clock()
             doc["status"] = final
@@ -307,7 +309,7 @@ class ReportJobs:
     def _plan(self, doc: dict, choices: list[str], changes: dict) -> tuple[Assumptions, Assumptions, Assumptions, set[str]]:
         """(고른 가정, 전부 비관, 전부 낙관, 사용자가 바꾼 항목). 넣을 수 없는 값이면 Refused(422).
 
-        성장률과 이익률을 직접 고친 것은 고른 조합에만 쓴다. 나머지 가정은 세 조합에 함께 쓴다."""
+        직접 고친 성장률과 이익률은 고친 만큼을 비관·낙관 조합에도 더한다(범위가 고른 값과 같은 기준이 되게)."""
         menu = doc["menu"]
         if len(choices) != len(menu["topics"]) or not set(choices) <= set(stages.CHOICES):
             raise Refused("쟁점마다 시나리오를 하나씩 골라 주세요", 422)
@@ -321,8 +323,8 @@ class ReportJobs:
         edited = {k for k in (*shared, *path) if k != "price" and getattr(selected, k) != getattr(plain, k)}
         if bad := check_limits(selected):
             raise Refused("; ".join(bad), 422)
-        n = len(choices)
-        return selected, stages.combine(menu, ["pessimistic"] * n, base), stages.combine(menu, ["optimistic"] * n, base), edited
+        low, high = stages.ends(menu, choices, selected)
+        return selected, low, high, edited
 
     def _open(self, id: str, paths: Paths, *statuses: str) -> dict:
         doc = self._doc(id, paths)
@@ -363,8 +365,7 @@ class ReportJobs:
         out = stages.review(run, company, as_of, findings, premise)
         fixed, changed, left = stages.apply_corrections(selected, out.issues, edited)
         if changed:
-            shared = {k: getattr(fixed, k) for k in ("tax", "sales_to_capital", "cost_of_debt")}
-            calc = evaluate(anchor, fixed, replace(low, **shared), replace(high, **shared))
+            calc = evaluate(anchor, fixed, *stages.ends(doc["menu"], doc["choices"], fixed))
         stages.record_calculation(run.evidence, as_of, fixed, calc)
         self._set(doc, assumptions=fixed.to_json(), calc=calc, review={"changed": changed, "left": left})
         premise |= {"가정": fixed.to_json(), "계산": calc, "검토 뒤 바뀐 값": changed, "검토에서 남은 문제": left}
@@ -381,8 +382,7 @@ class ReportJobs:
             selected = replace(current, **clean)
             if bad := check_limits(selected):
                 raise Refused("; ".join(bad), 422)
-            n = len(old["choices"])
-            low, high = (stages.combine(old["menu"], [c] * n, selected) for c in ("pessimistic", "optimistic"))
+            low, high = stages.ends(old["menu"], old["choices"], selected)
             now = self.clock()
             doc = {**old, "id": uuid.uuid4().hex[:12], "parent": old["id"], "created_at": _iso(now), "finished_at": _iso(now),
                    "assumptions": selected.to_json(), "text_stale": True, "spent_usd": 0.0, "cost_usd": 0.0,

@@ -967,6 +967,8 @@ function assumptionForm(a, withPath){
 /* 입력칸 가운데 from 과 달라진 것만 */
 function readChanges(from){
   const out = {};
+  /* 비운 칸은 0 이 아니라 원래 값으로 되돌린다. 현재 주가만 비울 수 있다 */
+  document.querySelectorAll("#report :is([data-f],[data-path])").forEach(i => { if (i.value.trim() === "" && i.dataset.f !== "price") i.value = i.dataset.f ? from[i.dataset.f] : from[i.dataset.path][+i.dataset.i]; });
   document.querySelectorAll("#report [data-f]").forEach(i => { const v = i.value.trim() === "" ? null : Number(i.value); if (v !== (from[i.dataset.f] ?? null)) out[i.dataset.f] = v; });
   for (const k of ["growth","margin"]){ const row = [...document.querySelectorAll(`#report [data-path=${k}]`)].map(i => Number(i.value)); if (row.length && row.some((v, i) => v !== from[k][i])) out[k] = row; }
   return out;
@@ -1068,6 +1070,7 @@ window.addEventListener("afterprint", () => document.querySelectorAll("#report d
 
 /* ---------------- 라우팅 ---------------- */
 async function route(){
+  rstate.gen++;  // 보고서를 따라 보던 조회를 멈춘다(다른 탭을 덮어쓰지 않게)
   let p = (location.hash.slice(1) || "news");
   if (p === "chat"){ history.replaceState(null, "", "#analyze"); p = "analyze"; }  // 예전 질문하기 탭 주소
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.p===p.split("/")[0]));

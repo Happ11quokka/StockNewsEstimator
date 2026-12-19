@@ -7,7 +7,9 @@ from datetime import date
 import pytest
 
 from xcheck.research.types import Company, EvidenceStore
+from xcheck.dart_api.corp_codes import CorpEntry
 from xcheck.valuation import baseline as bl
+from xcheck.valuation.news import companies_in
 from xcheck.valuation.model import Anchor, Assumptions, NoValue, check_limits, evaluate, implied_growth, sensitivity, value
 
 ANCHOR = Anchor(revenue=1000, non_operating=200, debt=0, minority=50, book_equity=800, shares=10)
@@ -160,11 +162,25 @@ def test_reasons_for_no_value(change, why):
     assert why in bl.build(Dart(**change), CO, AS_OF, EvidenceStore()).blocked
 
 
+def test_unusual_account_names():
+    rows = [{**r, "account_nm": "현금과예금"} if r["account_id"].endswith("CashAndCashEquivalents") else
+            {**r, "account_id": NONE} if r["account_nm"] == "법인세비용" else r for r in statements()]
+    b = bl.build(Dart(rows={2025: rows}), CO, AS_OF, EvidenceStore())
+    assert b.last.non_operating == 400 and b.last.tax == 40  # 법인세비용차감전순이익을 세금으로 읽지 않는다
+
+
+def test_company_names_with_particles():
+    e = [CorpEntry("1", n, c, "") for n, c in (("한화오션", "042660"), ("삼성전자", "005930"), ("현대로템", "064350"), ("대상", "001680"))]
+    for text, code in (("한화오션과의 계약", "042660"), ("삼성전자에서는", "005930"), ("현대로템에는", "064350"), ("한화오션이며", "042660")):
+        assert [c.stock_code for c, _ in companies_in(text, e)] == [code]
+    assert companies_in("대상자와 한화오션건설", e) == [] and companies_in("대상은", e)[0][1] is False
+
+
 def test_values_restated_after_the_date_are_not_used():
     b = bl.build(Dart(rows={2025: statements(rcept="20270301000001"), 2023: statements(0.64, "20240310000001")}), CO, AS_OF, EvidenceStore())
     assert [y.year for y in b.years] == [2021, 2022, 2023] and "마지막 사업연도" in b.blocked
 
 
 def test_financial_and_holding_companies():
-    assert bl.is_financial("KB금융", "64992") and not bl.is_financial("LG", "64992") and bl.is_holding("LG", "64992")
+    assert bl.is_financial("KB금융", "64992") and bl.is_financial("신한지주", "64992") and not bl.is_financial("LG", "64992") and bl.is_holding("LG", "64992")
     assert bl.is_financial("미래에셋증권", "66121") and not bl.is_financial("NAVER", "63120")

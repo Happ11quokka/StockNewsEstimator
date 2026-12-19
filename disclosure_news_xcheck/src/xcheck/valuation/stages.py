@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import date
 from typing import Literal, TypeVar
 
@@ -296,6 +297,17 @@ def combine(menu: dict, choices: list[str], base: Assumptions) -> Assumptions:
     return Assumptions.from_json({**base.to_json(), "growth": growth, "margin": margin})
 
 
+def ends(menu: dict, choices: list[str], selected: Assumptions) -> tuple[Assumptions, Assumptions]:
+    """(전부 비관, 전부 낙관). 고른 조합의 성장률·이익률이 고쳐졌으면 해마다 같은 %p 만큼 옮긴다. 나머지 가정은 selected 와 같다."""
+    plain, out = combine(menu, choices, selected), []
+    for c in ("pessimistic", "optimistic"):
+        a = combine(menu, [c] * len(choices), selected)
+        moved = {k: tuple(round(min(max(x + s - p, LIMITS[k][0]), LIMITS[k][1]), 2)
+                          for x, s, p in zip(getattr(a, k), getattr(selected, k), getattr(plain, k))) for k in ("growth", "margin")}
+        out.append(replace(a, **moved))
+    return out[0], out[1]
+
+
 def warnings(a: Assumptions, base: Baseline) -> list[str]:
     """과거 범위를 벗어난 성장률과 이익률."""
     out = []
@@ -374,6 +386,7 @@ def record_calculation(store: EvidenceStore, as_of: date, a: Assumptions, calc: 
     for key in ("tax", "rf", "mrp", "cost_of_debt", "terminal_growth"):
         add(key, getattr(a, key), "%", f"{NAMES[key]}(가정)")
     add("sales_to_capital", a.sales_to_capital, "배", "매출/투하자본(가정)")
+    add("beta", a.beta, "배", "베타(가정)")
     add("price", a.price, "원/주", "사용자가 넣은 현재 주가")
     if v := calc["value"]:
         add("per_share", v["per_share"], "원/주", "주당 가치(고른 시나리오)")
@@ -384,6 +397,21 @@ def record_calculation(store: EvidenceStore, as_of: date, a: Assumptions, calc: 
         add("terminal_share", v["terminal_share"], "%", "영업가치 중 예측 기간 뒤의 비중")
         add("alt", calc["alt_mrp"]["per_share"], "원/주", f"시장위험프리미엄 {calc['alt_mrp']['mrp']:g}%일 때 주당 가치")
         add("alt_mrp", calc["alt_mrp"]["mrp"], "%", "비교용 시장위험프리미엄")
+        add("equity_start", v["equity_at_year_end"], "원", "사업연도 말 주주가치")
+        add("explicit", v["explicit_value"], "원", "5년 동안의 현금흐름 현재가치")
+        add("terminal", v["terminal_value"], "원", "그 뒤의 가치")
+        add("debt_weight", calc["debt_weight"], "%", "부채 비중")
+        for i, r in enumerate(v["rows"], 1):
+            for key, name in (("revenue", "매출"), ("operating_profit", "영업이익"), ("nopat", "세후 영업이익"),
+                              ("reinvestment", "재투자"), ("fcf", "잉여현금흐름"), ("present_value", "현금흐름의 현재가치")):
+                add(f"{key}{i}", r[key], "원", f"{i}년째 {name}(예측)")
+        s = calc["sensitivity"]
+        for i, w in enumerate(s["wacc"]):
+            add(f"sw{i}", w, "%", f"민감도 표의 WACC {i + 1}")
+            for j, g in enumerate(s["terminal_growth"]):
+                add(f"s{i}{j}", s["per_share"][i][j], "원/주", f"WACC {w:.1f}%, 영구성장률 {g:.1f}% 일 때 주당 가치")
+        for j, g in enumerate(s["terminal_growth"]):
+            add(f"sg{j}", g, "%", f"민감도 표의 영구성장률 {j + 1}")
         if calc["implied"]:
             add("implied", calc["implied"]["growth"], "%", "현재 주가에 맞는 5년 매출 성장률")
     content = "\n".join(f"{v.label}: {v.number:,}{v.unit}" for v in values)
