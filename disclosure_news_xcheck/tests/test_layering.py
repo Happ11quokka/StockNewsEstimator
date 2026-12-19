@@ -9,9 +9,10 @@ DART_API = "xcheck.dart_api, xcheck.dart_api.corp_codes, xcheck.dart_api.sync, x
 RESEARCH = ", ".join(f"xcheck.research{m}" for m in ("", ".agent", ".blocklist", ".budget", ".business_report", ".calculator", ".centralized", ".check", ".cli", ".core", ".dart_text",
                                                      ".engine_tool", ".financials", ".html_text", ".korea", ".numbers", ".sec_client", ".sec_facts", ".sec_tools",
                                                      ".synthesis", ".types", ".us", ".us_common", ".web_client", ".web_tools"))
+RESEARCH_EVAL = ", ".join(f"xcheck.research_eval.{m}" for m in ("cli", "runner", "results"))
 
 
-@pytest.mark.parametrize("modules", [DART_API, RESEARCH + ", xcheck.company_search"])
+@pytest.mark.parametrize("modules", [DART_API, RESEARCH + ", xcheck.company_search", RESEARCH_EVAL])
 def test_does_not_import_web(modules):
     code = (f"import sys, {modules};"
             "bad = sorted(m for m in sys.modules if m.startswith('xcheck.web'));"

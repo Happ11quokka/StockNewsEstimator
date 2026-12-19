@@ -38,10 +38,13 @@ PRICES = {
     "claude-sonnet-5": (2.00, 10.00, 0.20),  # Sonnet 5.5 거절 때 서버 쪽 fallback 이 쓰는 모델
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
+    "claude-opus-5": (5.00, 25.00, 0.50),    # Opus 5.5 거절 때 서버 쪽 fallback 이 쓸 수 있는 모델(아래 하나도 같은 단가)
+    "claude-opus-4-8": (5.00, 25.00, 0.50),
 }
 
 # 거절 때 서버 쪽 fallback("default")이 이어서 부를 수 있는 모델. 최대 비용(max_cost)을 셀 수 있는 모델만 적는다
-FALLBACK_MODELS = {"claude-sonnet-5-5": ("claude-sonnet-5",)}
+# (fallback 은 거절 종류에 따라 한 모델로 한 번만 간다. 후보가 여럿이면 가장 비싼 것 하나)
+FALLBACK_MODELS = {"claude-sonnet-5-5": ("claude-sonnet-5",), "claude-opus-5-5": ("claude-opus-5",)}
 
 CACHE_WRITE_MULT = 1.25
 BATCH_DISCOUNT = 0.5  # Message Batches: 모든 토큰 사용량 50% (캐시 읽기·쓰기 포함)

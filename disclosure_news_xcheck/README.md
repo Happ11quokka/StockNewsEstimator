@@ -200,6 +200,7 @@ uv run xcheck findver --split testmini --mode engine   # 외부 벤치마크 (dr
 uv run xcheck research --company 삼성중공업 --question "수주 상황은?"   # 종합 분석 (dry-run, --send 로 실제 실행)
                                       # --mode centralized: 메인이 세 전문 에이전트에게 나눠 맡김 (기본 single)
 uv run xcheck research --sources us --company ACME --question "How did revenue change?"   # 연구용 미국 자료 (2025-04-07 까지, TAVILY_API_KEY·XCHECK_SEC_CONTACT 필요)
+uv run xcheck research-eval run --stage pilot   # 단일·중앙형 비교 연구 (dry-run, 실제 실행은 --send --total-cap-usd N)
 ```
 
 경로 기본값은 [`src/xcheck/config.py`](src/xcheck/config.py)에 있고, `XCHECK_DART_DB` · `XCHECK_NEWS_XLSX` · `XCHECK_DATA_DIR` 환경변수로 바꿀 수 있습니다. 라벨·캐시·평가 산출물(`data/`, `runs/eval/`)은 git에 넣지 않고, 실험 로그(`runs/experiments.jsonl`)·테스트 접근 기록·통과 기준·분할 manifest만 커밋합니다.
