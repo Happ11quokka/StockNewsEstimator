@@ -211,7 +211,7 @@ def test_same_question_at_the_same_time_is_one_job_and_one_hold(site, gate):
     with ThreadPoolExecutor(8) as pool:
         answers = list(pool.map(lambda q: site.ask(q), ["수주는?", " 수주는? "] * 4))
     assert len({a["job_id"] for a in answers}) == 1 and sum(not a["joined"] for a in answers) == 1
-    assert site.ledger().remaining() == pytest.approx(4.0)
+    assert site.ledger().remaining() == pytest.approx(5.0 - Budget().cap_usd)
     assert site.ask(fresh=True)["joined"] is True  # 이미 새로 돌고 있으므로 새로 실행도 붙는다
     gate.open.set()
     site.wait(answers[0])
@@ -343,13 +343,13 @@ def test_only_the_real_cost_is_left_after_success(site):
     assert cost["remaining_usd"] == pytest.approx(5.0 - cost["spent_usd"])
 
 
-def test_below_one_dollar_nothing_starts_but_saved_results_are_shown(site):
+def test_below_the_cap_nothing_starts_but_saved_results_are_shown(site):
     first = site.run()
     site.ledger().record(4.5)
     assert site.ask()["kind"] == "saved"
     for q, saved in (("다른 질문", None), ("수주는?", first["result"])):
         r = site.ask(q, fresh=True)
-        assert (r["kind"], r["reason"]) == ("refused", "daily_cap") and "$1.00" in r["message"]
+        assert (r["kind"], r["reason"]) == ("refused", "daily_cap") and "$1.20" in r["message"]
         assert (r["saved"] and r["saved"]["result"]) == saved and r["cost"]["remaining_usd"] < 1
     assert len(site.used) == 1
 
@@ -365,7 +365,7 @@ def test_hold_outlives_thirty_minutes_and_midnight_while_the_job_runs(site, gate
         time.sleep(0.1)  # 그 사이에 여러 번 갱신된다
     led = site.ledger()
     assert led.today().isoformat() == "2026-10-11"
-    assert led.remaining() == pytest.approx(4.0, abs=0.05) and led.remaining() < 4.1
+    assert led.remaining() == pytest.approx(5.0 - Budget().cap_usd, abs=0.05)
     gate.open.set()
     site.wait(a)
     time.sleep(0.05)  # 끝난 뒤의 갱신이 예약을 되살리지 않는다
@@ -459,7 +459,7 @@ def test_chatbot_cannot_start_a_research_run(site):
 def test_page_uses_the_same_cap_names_and_end_reasons_as_the_server(site):
     """화면은 스크립트라 동작은 브라우저에서 본다. 여기서는 서버와 어긋나면 안 되는 값만 맞춰 본다."""
     page = site.http.get("/").text
-    assert f'RESEARCH_CAP = "${Budget().cap_usd:g}"' in page and f'RESEARCH_DEFAULT = "{DEFAULT_QUESTION}"' in page
+    assert f'RESEARCH_CAP = "${Budget().cap_usd:.2f}"' in page and f'RESEARCH_DEFAULT = "{DEFAULT_QUESTION}"' in page
     assert f'maxlength="{research_jobs.MAX_QUESTION}"' in page
     fields = [f for f in Report.model_fields if f != "conclusion"]
     sections = json.loads(re.search(r"const SECTIONS = (\[\[.*?\]\]);", page).group(1))

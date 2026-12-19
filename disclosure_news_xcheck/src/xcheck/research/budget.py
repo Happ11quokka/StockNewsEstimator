@@ -15,7 +15,7 @@ import threading
 from contextlib import contextmanager
 from typing import Callable, Iterable
 
-CAP_USD = 1.0
+CAP_USD = 1.2
 # 종합 한 번의 최대 비용: 거절된 시도와 fallback 이 각각 출력 12,000토큰($0.12) + 입력 약 32,000토큰($0.08)을 쓰는 경우
 SYNTHESIS_USD = 0.40
 EPS = 1e-9  # 부동소수 오차

@@ -132,10 +132,10 @@ def test_heavy_first_round_starves_no_role_and_leaves_a_second_round(run):  # no
     by_round = {(f.agent, f.round): f for f in r.findings}
     assert all(by_round[who, 1].evidence_ids for who in (NEWS, FILINGS, BUSINESS))
     spent = {who: sum(c.cost_usd for c in r.calls if c.agent == who) for who in (NEWS, BUSINESS)}
-    assert max(spent.values()) < 0.16  # 한 담당이 첫 조사 금액(약 $0.33)을 다 쓰지 않는다
+    assert max(spent.values()) < 0.26  # 한 담당이 첫 조사 금액(약 $0.53)을 다 쓰지 않는다
     assert r.review.status == "more" and by_round[FILINGS, 2].stop_reason == "completed"
     assert {m.area for m in r.missing} == {NEWS, BUSINESS} and r.stop_reason == "budget"
-    assert r.report is not None and budget.committed_usd == pytest.approx(r.cost_usd) and r.cost_usd <= 1.0
+    assert r.report is not None and budget.committed_usd == pytest.approx(r.cost_usd) and r.cost_usd <= budget.cap_usd
 
 
 def test_money_left_by_early_finishers_goes_to_the_one_still_working(run):  # noqa: F811

@@ -265,8 +265,8 @@ def test_three_spenders_stay_under_the_cap_and_leave_the_synthesis_share(run):
     script = Spender()
     r = run(script, long_world(), budget=budget)
     assert r.stop_reason == "budget" and r.report is not None and len(r.findings) == 3
-    assert r.cost_usd == pytest.approx(sum(c.cost_usd for c in r.calls)) and r.cost_usd <= 1.0
-    assert sum(c.cost_usd for c in r.calls if c.stage != "종합") <= 0.60 + 1e-9
+    assert r.cost_usd == pytest.approx(sum(c.cost_usd for c in r.calls)) and r.cost_usd <= budget.cap_usd
+    assert sum(c.cost_usd for c in r.calls if c.stage != "종합") <= budget.research_usd + 1e-9
     assert budget.committed_usd == pytest.approx(r.cost_usd)
 
 

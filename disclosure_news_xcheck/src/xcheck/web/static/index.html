@@ -462,7 +462,7 @@ function drawAnalysis(a, running){
    shown·prev 는 화면에 놓는 실행 하나다: {saved} 또는 {job, phase, joined, offline}. phase 는 running / ended / lost(404) / paused(조회 포기).
    돈이 드는 요청(POST /api/research)은 startResearch 하나에서만 보내고, 시작·새로 실행 버튼으로만 부른다. 조회(GET)는 비용이 없다.
    모델과 외부 자료의 글은 모두 esc 로 넣고, 링크는 safeUrl 을 거친다. */
-const RESEARCH_CAP = "$1", RESEARCH_DEFAULT = "최근 상황과 사업 영향은?", POLL_MS = 2000, POLL_TRIES = 8;
+const RESEARCH_CAP = "$1.20", RESEARCH_DEFAULT = "최근 상황과 사업 영향은?", POLL_MS = 2000, POLL_TRIES = 8;
 const SECTIONS = [["news_regulation","뉴스·규제"],["filings_finance","공시·재무"],["business_impact","사업 영향"],["conflicts","어긋나는 점"],["unknowns","확인 못 한 점"]];
 const ENDED_NAME = {completed:"끝까지 조사함", max_calls:"호출 횟수 상한까지 조사함", max_tokens:"출력 한도에서 메모가 잘림",
   budget:"조사 금액이 떨어져 멈춤", time:"조사 시간이 지나 멈춤", failed:"오류로 멈춤"};

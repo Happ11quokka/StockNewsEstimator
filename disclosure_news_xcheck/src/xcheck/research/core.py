@@ -43,7 +43,7 @@ def research(question: str, company: Company, as_of: date, mode: str = "single",
     single 은 에이전트 하나가 모든 도구로 조사하고, centralized 는 메인이 세 전문 에이전트에게 나눠 맡긴다. 모델, 상한,
     종합 단계, 보고서 형식, 근거 검사는 같다. centralized 는 첫 조사 뒤 메인이 점검해 추가 조사를 한 번까지 시킨다.
     progress 는 조사하는 스레드에서 바로 불린다(centralized 는 여러 스레드지만 한 번에 하나씩).
-    budget 은 이 실행 하나의 상한이다(기본 $1, 실행마다 새로 만든다). 넘겨주면 research 가 예외로 끝나도 부르는 쪽이
+    budget 은 이 실행 하나의 상한이다(기본 $1.20, 실행마다 새로 만든다). 넘겨주면 research 가 예외로 끝나도 부르는 쪽이
     budget.committed_usd 로 쓴 금액을 알 수 있다.
     time_limit_s 가 지나면 조사의 새 LLM 호출과 도구를 시작하지 않고 종합으로 넘어간다. 보낸 호출은 끊지 않고 응답을
     기다려 정산하고 종합은 그 뒤에 하므로, 전체 시간은 이보다 길 수 있다.

@@ -168,7 +168,7 @@ uv run xcheck web                     # http://127.0.0.1:8000
 
 비용
 - 판정은 (기사 URL, 종목코드, 엔진 버전) 키로 `data/live/verdict_cache.sqlite` 에 영구 캐시하고, 기사 검색 결과는 6시간 캐시합니다. 같은 기업을 다시 물으면 거의 비용이 들지 않습니다.
-- 상한: 질문(기업 분석 한 번)당 $0.30, KST 하루 전체(분석 + 챗봇 + 종합 분석) $5. 종합 분석은 한 번에 최대 $1이고, 남은 금액이 $1보다 적으면 시작하지 않습니다. `XCHECK_QUESTION_CAP_USD` · `XCHECK_DAILY_CAP_USD` 로 바꿀 수 있습니다. LLM 을 부르기 전에 예상 비용을 장부(`data/live/cost_ledger.sqlite`)에 예약하고 실제 비용으로 정산합니다. 질문당 상한에 닿으면 최신 기사부터 판정하고 나머지는 생략 수로, 하루 상한에 닿으면 캐시된 판정만 보여 줍니다. 오늘 사용액과 남은 금액은 `GET /api/refresh` 의 `cost` 에 있습니다.
+- 상한: 질문(기업 분석 한 번)당 $0.30, KST 하루 전체(분석 + 챗봇 + 종합 분석) $5. 종합 분석은 한 번에 최대 $1.20이고, 남은 금액이 $1.20보다 적으면 시작하지 않습니다. `XCHECK_QUESTION_CAP_USD` · `XCHECK_DAILY_CAP_USD` 로 바꿀 수 있습니다. LLM 을 부르기 전에 예상 비용을 장부(`data/live/cost_ledger.sqlite`)에 예약하고 실제 비용으로 정산합니다. 질문당 상한에 닿으면 최신 기사부터 판정하고 나머지는 생략 수로, 하루 상한에 닿으면 캐시된 판정만 보여 줍니다. 오늘 사용액과 남은 금액은 `GET /api/refresh` 의 `cost` 에 있습니다.
 - LLM 호출마다 `runs/llm_calls.jsonl`(`XCHECK_LLM_LOG`)에 한 줄이 남고, 분석의 호출 줄에는 분석 태그가 붙습니다.
 
 자동 갱신(`XCHECK_REFRESH=1`, 기본 07:30·18:30 KST)은 DART 공시와 상장사 목록만 받습니다(NAVER·LLM 없음). 필요한 키: 기업 분석은 `DART_API_KEY`(기사·판정은 `NAVER_HUB_CLIENT_ID`/`SECRET`, `ANTHROPIC_API_KEY`), 챗봇·엔진 재검증은 `ANTHROPIC_API_KEY`. 키가 없으면 그 기능만 503 이나 건너뜀으로 꺼집니다. `XCHECK_WEB_PASSWORD` 가 있으면 HTTP Basic 비밀번호로 막습니다.
@@ -213,7 +213,7 @@ uv run xcheck research-eval run --stage pilot   # 단일·중앙형 비교 연�
 | `src/xcheck/dataset/` | 뉴스 적재, 사건 묶기, 시간 분할·manifest, 실시간(2026) 사건 |
 | `src/xcheck/evaluate/` | run_eval, 층별 지표·부트스트랩 CI, 테스트 접근 잠금, 통과 기준 |
 | `src/xcheck/gold/` · `metamorphic/` · `findver/` | 독립 평가 3종: 규칙 숫자 정답, 변형 테스트, 외부 벤치마크 |
-| `src/xcheck/research/` | 종합 분석 — 단일 에이전트와 중앙형(메인 + 전문 에이전트 셋), 한국·미국 자료 도구, 계산, 근거 검사, 실행마다 $1 예산 |
+| `src/xcheck/research/` | 종합 분석 — 단일 에이전트와 중앙형(메인 + 전문 에이전트 셋), 한국·미국 자료 도구, 계산, 근거 검사, 실행마다 $1.20 예산 |
 | `src/xcheck/research_eval/` · `krnum/` | 단일·중앙형 비교 연구의 실행기·채점·결과표, 한국 수치 문항과 규칙 채점기 |
 | `src/xcheck/label/` · `audit/` | Opus judge 라벨링(Batch API)·검수 |
 | `src/xcheck/dart_api/` · `news_api.py` | OpenDART·NAVER API HUB 클라이언트 |

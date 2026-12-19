@@ -294,10 +294,10 @@ def test_pilot_then_rest_and_finished_items_are_never_sent_again(lab):
 
 
 def test_total_cap_covers_grading_and_stops_before_it_could_be_exceeded(lab):
-    out = lab.go(Client(), cap=1.59)  # 첫 실행의 최대 비용이 조사 $1 + 채점 $0.60
+    out = lab.go(Client(), cap=1.79)  # 첫 실행의 최대 비용이 조사 $1.20 + 채점 $0.60
     assert out.ran == 0 and "총액 상한" in out.stopped
-    out = lab.go(Client(), cap=1.7)
-    assert 0 < out.ran < 10 and out.stopped and lab.exp.ledger.used() <= 1.7
+    out = lab.go(Client(), cap=1.9)
+    assert 0 < out.ran < 10 and out.stopped and lab.exp.ledger.used() <= 1.9
     assert lab.go(Client()).stopped == "" and len(list(lab.exp.folder.rglob("grade-*.json"))) == 10
 
 
@@ -554,7 +554,7 @@ def test_cli_is_dry_run_by_default_and_send_needs_a_cap(capsys, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     assert cli.main(["research-eval", "run", "--stage", "pilot"]) == 0
     out = capsys.readouterr().out
-    assert "남은 조사 20회" in out and "$26.00" in out and "dry-run" in out and "TAVILY_API_KEY" in out and "DART_API_KEY" in out
+    assert "남은 조사 20회" in out and "$30.00" in out and "dry-run" in out and "TAVILY_API_KEY" in out and "DART_API_KEY" in out
     assert cli.main(["research-eval", "run", "--stage", "pilot", "--send"]) == 2
     assert "--total-cap-usd" in capsys.readouterr().err
     assert cli.main(["research-eval", "run", "--stage", "pilot", "--send", "--total-cap-usd", "30"]) == 2  # 빠진 설정이 있으면 보내지 않는다

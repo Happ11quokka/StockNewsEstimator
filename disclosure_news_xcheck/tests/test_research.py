@@ -468,9 +468,9 @@ def test_worst_case_billing_stays_under_the_cap_and_still_reports(run, cap):
     assert "공시 원문" in prompt and "가가가" in prompt  # 메모 없이 끊겨도 모은 자료는 종합에 간다
 
 
-def test_default_cap_is_one_dollar(run):
-    assert Budget().cap_usd == 1.0
-    assert run(Expensive(), long_world()).cost_usd <= 1.0
+def test_default_cap_is_one_dollar_twenty(run):
+    assert Budget().cap_usd == 1.2
+    assert run(Expensive(), long_world()).cost_usd <= 1.2
 
 
 def test_no_call_is_made_when_the_budget_cannot_cover_it(run):
@@ -600,7 +600,7 @@ def test_cli_prints_the_report_with_links(cli, capsys):
 def test_cli_does_not_call_anything_without_send(cli, capsys):
     code, script = cli("--company", "삼성중공업", "--question", "수주는?")
     out = capsys.readouterr().out
-    assert code == 0 and script.requests == [] and "--send" in out and "$1.00" in out
+    assert code == 0 and script.requests == [] and "--send" in out and "$1.20" in out
 
 
 def test_cli_lists_candidates_for_an_ambiguous_company(cli, capsys):
