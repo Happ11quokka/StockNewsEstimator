@@ -260,3 +260,12 @@ def test_average_of_ratios():
     from xcheck.research.types import Value
     got = compute("평균", [Value("값", x, "%", "원가율") for x in ("56.2", "55.4", "53.8")])
     assert (round(got[0], 2), got[1]) == (Decimal("55.13"), "%")
+
+
+@pytest.mark.parametrize("text, source, missing", [
+    ("주당 가치는 8만 8,047원이다", "주당 가치 88,047원", []),
+    ("11만 2,320원에서 7만 992원까지다", "112,320원, 70,992원", []),
+    ("주당 가치는 8만 8,047원이다", "주당 가치 98,047원", ["8만 8,047원"]),
+    ("생산량은 3만 500대다", "생산량 3만대, 500대", [])])
+def test_spaced_amounts_after_man_are_one_number(text, source, missing):
+    assert unsupported(text, [(source, ())]) == missing

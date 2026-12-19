@@ -44,9 +44,11 @@ _UNIT = (r"percentage\s?points?(?![a-z])|percent(?![a-z])|shares(?![a-z])|%\s?�
          r"x(?![a-z0-9]|\s?(?:nm|나노|\d))|times(?![a-z]|\s+(?:an?|per|each|every)\b)|"  # '2 x 600MW', '3 times a year' 는 배가 아니다
          r"회(?![사차])|배(?!당|터|송|출|선|분|치|정|수|기|관|열|포|럴)|척|대(?!비|규|형|상|금|표|한|출|응|해|기)|주(?![요가식간차]|\s?연속)|명|톤|개(?!월|년|사|국|\s?(?:분기|국가|회사))|시간|"
          r"(?:MWh|GWh|kWh|MW|GW|kW|CGT|TEU|DWT|TON|USD|KRW)(?![A-Za-z])")
+# '8만 8,047원': 배수 뒤에 띄어 쓴 나머지. 만보다 작고 바로 뒤에 같은 단위가 있을 때만 한 값으로 읽는다
+_TAIL = r"(?<=[조억만])\s(?:\d,\d{3}|\d{1,4})(?![\d,.])(?=\s?(?:원|주(?![요가식간차])|명))"
 _TOKEN = re.compile(
     rf"(?P<cur>US\$|U\$|\$|₩|€|£|(?<![A-Za-z])(?:USD|KRW)(?=\s?\d))?\s?(?P<first>{_NUM})(?P<s1>(?:\s?여\s?)?(?:{_SCALE})|\s(?:{_SCALE})(?=\s?(?:원|달러)))?"
-    rf"(?P<rest>(?(s1)(?:\s?(?:{_NUM})(?:{_SCALE}))*(?:(?<=[조억만천]){_NUM})?))"
+    rf"(?P<rest>(?(s1)(?:\s?(?:{_NUM})(?:{_SCALE}))*(?:(?<=[조억만천]){_NUM}|{_TAIL})?))"
     rf"(?:[\s\-]?(?P<en>trillion|billion|million|thousand|[btm]n)(?![a-z])"
     rf"|(?P<letter>(?(cur)(?:(?:mm|[tbmk])(?![a-z])|\s(?:mm|[tbmk])(?![a-z&]|-[a-z])|\s?(?:bil|bln|mil|mln)(?![a-z])\.?)|(?!))))?"
     rf"(?:(?P<more>\s?여)?\s?(?P<unit>{_UNIT}))?", re.I)

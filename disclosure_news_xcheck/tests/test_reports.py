@@ -495,3 +495,11 @@ def test_research_page(site):
                                          "created_at": "2026-12-19T10:00:00+09:00", "question": "요즘 어때?", "result": {"report": report, "evidence": [ev], "missing": []}}, site.clock())
     html = page(site, "r1").text
     assert "요즘 어때?" in html and "보도가 있다" in html and "javascript:" not in html
+
+
+def test_conclusion_that_fails_the_check_is_replaced_by_the_calculated_values(site):
+    site.llm = Writer(text={**TEXT, "conclusion": sentence("주당 가치는 7,777,777원이다", "해석")})
+    d = site.settled(site.choose(site.waiting()))
+    assert f"{d['calc']['value']['per_share']:,.0f}원이다" in d["text"]["conclusion"]["text"] and "모두 낙관이면" in d["text"]["conclusion"]["text"]
+    seen = site.llm.of("text")[0]["messages"][0]["content"]
+    assert "원가: 낙관 (늘어난다)" in seen and "수주: 중립 (이어진다)" in seen  # 고른 전제가 근거로 남는다

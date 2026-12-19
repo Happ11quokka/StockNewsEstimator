@@ -241,7 +241,7 @@ class Book:
     def sentence(self, s: dict, *, tag: bool = True) -> str:
         """문장 하나. 글 속의 [E1] 은 빼고 번호로 모은다."""
         ids = [*s.get("evidence_ids", []), *(i for m in INLINE_IDS.finditer(s["text"]) for i in cited_ids(m.group(0)))]
-        text = re.sub(r"\s+([.,])", r"\1", INLINE_IDS.sub("", s["text"])).strip()
+        text = re.sub(r"\s+([.,])", r"\1", INLINE_IDS.sub("", s["text"]).replace("(DCF 계산 결과)", "")).strip()
         view = '<span class="view" title="자료에 그대로 적힌 사실이 아니라 추론이다">해석</span>' if tag and s.get("kind") == "해석" else ""
         return f"{esc(text)}{self.cites(ids)}{view}"
 
@@ -478,7 +478,7 @@ def _summary(r, doc, book, text, calc, v, a, base, stale, review) -> None:
     if conclusion:
         parts.append(f"<p><strong>{book.sentence(conclusion)}</strong></p>")
     parts += book.paragraphs(text.get("overview"))
-    if v:
+    if v and not text.get("overview"):  # 글쓴이의 개요에 같은 내용이 있다
         share = f"영업가치의 {pct(v['terminal_share'])}는 예측 기간 뒤의 가치에서 나온다." if v["terminal_share"] is not None else ""
         parts.append(p(f"고른 전제에서 영업가치는 {won(v['operating_value'])}, 기준일의 주주가치는 {won(v['equity_value'])}이고 유통주식 {n0(base.shares)}주로 나누면 주당 {per(v['per_share'])}이다.", share))
     note = (text.get("notes") or {}).get("overview")
