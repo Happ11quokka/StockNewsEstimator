@@ -188,12 +188,13 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
     used = 0
     notes: list[str] = []  # 도구를 부르며 쓴 글
 
-    def report(status, tool=None):
-        run.report(ProgressEvent(agent, stage, status, tool, round))
+    def report(status, tool=None, findings=None):
+        run.report(ProgressEvent(agent, stage, status, tool, round, findings))
 
     def ended(stop: str, text: str, reason: str = "") -> Findings:
-        report("failed" if stop == "failed" else "finished")
-        return Findings(agent, text, stop, round, tuple(seen), reason)
+        findings = Findings(agent, text, stop, round, tuple(seen), reason)
+        report("failed" if stop == "failed" else "finished", findings=findings)
+        return findings
 
     report("started")
     with run.evidence.collecting() as seen:

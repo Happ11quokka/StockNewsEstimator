@@ -153,12 +153,13 @@ class CallRecord:
 
 @dataclass(frozen=True)
 class ProgressEvent:
-    """진행 보고 하나. 모델의 생각이나 도구 결과는 담지 않는다."""
+    """진행 보고 하나. 모델의 생각이나 도구 결과는 담지 않는다(끝난 조사의 메모만 findings 로 준다)."""
     agent: str
     stage: str  # 계획 / 조사 / 점검 / 종합
     status: Literal["started", "tool", "finished", "failed"]
     tool: str | None = None
     round: int = 1
+    findings: Findings | None = None  # 조사가 끝났을 때(finished, failed) 그 조사의 결과
 
 
 @dataclass(frozen=True)

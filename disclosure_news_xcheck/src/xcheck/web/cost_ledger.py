@@ -7,6 +7,9 @@
   동시에 도는 분석·챗봇(장부 객체가 달라도, 프로세스가 달라도)이 같은 남은 금액을 둘 다 쓰지 못한다.
   정산되지 못한 예약(프로세스가 죽음)은 HOLD_TTL 뒤 무시하고, 다음 예약 때 지운다.
   draw(예약, 비용) 는 쓴 비용을 적으면서 그만큼 예약을 줄인다(도는 동안 사용액과 예약을 겹쳐 세지 않는다).
+- leases(id, at_ts, kind, cost_usd, note): 오래 도는 작업(종합 분석)의 예약. 도는 동안 작업이 Lease.renew 로 살아 있음을
+  알리며 쓴 만큼 사용액으로 옮긴다. 소식이 LEASE_TTL 동안 없으면(프로세스가 죽음) 무시한다. 날짜와 상관없이 세므로
+  KST 자정을 넘겨 도는 작업은 새 날의 남은 금액도 잡는다(그 뒤에 쓴 비용은 새 날에 적힌다).
 - 시계(clock)를 주입한다. 테스트는 고정 시계로 날짜 바뀜을 확인한다.
 
 쓰는 쪽
@@ -16,6 +19,7 @@
 - 챗봇(티켓 08): 부르기 전에 답 하나 예상 비용(xcheck.web.app.CHAT_ESTIMATE_USD)을 예약하고(못 하면 거절),
   응답마다 ledger.draw(예약, cost, kind="chat"), 쓴 비용이 예약에 닿으면 도구 루프를 멈추고, 끝나면(실패해도)
   남은 예약을 푼다.
+- 종합 분석(xcheck.web.research_jobs): lease = ledger.lease(실행 하나의 상한) → 도는 동안 renew → settle(쓴 금액).
 - 상태 응답: ledger.status() → {date, spent_usd, remaining_usd, daily_cap_usd, question_cap_usd}.
 
 기사 1건 예상 비용: LLM 호출 로그(xcheck.llm, jsonl)의 최근 엔진 호출(캐시 재생 제외) 비용 합 ÷ 주장 추출 호출 수
@@ -27,6 +31,7 @@ import json
 import os
 import sqlite3
 import threading
+import uuid
 from contextlib import closing
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -41,6 +46,7 @@ RECENT_LOG_BYTES = 512 * 1024    # 예상 비용은 로그 끝부분(최근 호�
 ENGINE_PURPOSES = ("extract_claims", "judge_narrative")  # 엔진이 LLM 을 부르는 호출(비용 로그 purpose)
 EPS = 1e-9  # 부동소수 오차
 HOLD_TTL = timedelta(minutes=30)  # 정산되지 않은 예약이 남은 금액을 잡고 있는 최대 시간
+LEASE_TTL = timedelta(minutes=10)  # 소식이 끊긴 작업의 예약이 남은 금액을 잡고 있는 최대 시간
 DAILY_CAP_NOTICE = "오늘 비용 상한에 닿아 캐시된 판정만 보여 줍니다. 새 판정은 내일 가능합니다."
 
 Clock = Callable[[], datetime]
@@ -71,6 +77,8 @@ class CostLedger:
                         " cost_usd REAL NOT NULL, note TEXT)")
             con.execute("create index if not exists spend_day on spend(day)")
             con.execute("create table if not exists holds(id INTEGER PRIMARY KEY, day TEXT NOT NULL, at_ts REAL NOT NULL,"
+                        " kind TEXT NOT NULL, cost_usd REAL NOT NULL, note TEXT)")
+            con.execute("create table if not exists leases(id TEXT PRIMARY KEY, at_ts REAL NOT NULL,"
                         " kind TEXT NOT NULL, cost_usd REAL NOT NULL, note TEXT)")
             con.commit()
 
@@ -107,7 +115,9 @@ class CostLedger:
     def _held(self, con: sqlite3.Connection) -> float:
         (h,) = con.execute("select coalesce(sum(cost_usd), 0) from holds where day=? and at_ts>=?",
                            (self.today().isoformat(), (self.clock() - HOLD_TTL).timestamp())).fetchone()
-        return float(h)
+        (leased,) = con.execute("select coalesce(sum(cost_usd), 0) from leases where at_ts>=?",
+                                ((self.clock() - LEASE_TTL).timestamp(),)).fetchone()
+        return float(h) + float(leased)
 
     def _remaining(self, con: sqlite3.Connection, spent: float | None = None) -> float:
         """오늘 남은 금액 = 상한 - 사용액 - 살아 있는 예약(0 미만이면 0). remaining·status·reserve 가 같이 쓴다."""
@@ -142,6 +152,34 @@ class CostLedger:
                 con.execute("rollback")
                 raise
 
+    def lease(self, amount_usd: float, *, kind: str, note: str = "") -> "Lease | None":
+        """reserve 와 같지만, 부른 쪽이 renew 하는 동안 계속 살아 있는 예약. 남은 금액이 모자라면 None."""
+        with self._lock, closing(self._con()) as con:
+            con.isolation_level = None
+            con.execute("begin immediate")
+            try:
+                con.execute("delete from leases where at_ts<?", ((self.clock() - LEASE_TTL).timestamp(),))
+                lease = None
+                if self._remaining(con) + EPS >= amount_usd:
+                    lease = Lease(self, uuid.uuid4().hex, float(amount_usd), kind, note)
+                    con.execute("insert into leases values (?,?,?,?,?)",
+                                (lease.id, self.clock().timestamp(), kind, lease.amount_usd, note))
+                con.execute("commit")
+                return lease
+            except BaseException:
+                con.execute("rollback")
+                raise
+
+    def _write_lease(self, lease: "Lease", total_usd: float, *, close: bool) -> None:
+        """새로 쓴 만큼 사용액에 적고 예약을 줄이거나(close 면 지우고) 시각을 새로 적는다. 한 트랜잭션."""
+        with self._lock, closing(self._con()) as con:
+            con.execute("delete from leases where id=?", (lease.id,))
+            if not close:  # 잠자기 등으로 지워졌던 예약도 작업이 살아 있으면 다시 잡는다
+                con.execute("insert into leases values (?,?,?,?,?)", (
+                    lease.id, self.clock().timestamp(), lease.kind, max(0.0, lease.amount_usd - total_usd), lease.note))
+            self._insert_spend(con, total_usd - lease.recorded_usd, lease.kind, lease.note)
+            con.commit()
+
     def settle(self, hold: int | None, cost_usd: float, *, kind: str, note: str = "") -> None:
         """예약을 지우고 실제 비용을 적는다(한 트랜잭션). hold 가 None 이면 기록만."""
         with self._lock, closing(self._con()) as con:
@@ -173,6 +211,32 @@ class CostLedger:
         return {"date": self.today().isoformat(), "spent_usd": round(spent, 6),
                 "remaining_usd": round(remaining, 6),
                 "daily_cap_usd": self.daily_cap_usd, "question_cap_usd": self.question_cap_usd}
+
+
+class Lease:
+    """오래 도는 작업의 예약 하나(CostLedger.lease). 금액은 모두 작업을 시작한 뒤의 합계로 준다."""
+
+    def __init__(self, ledger: CostLedger, id: str, amount_usd: float, kind: str, note: str):
+        self.ledger, self.id, self.amount_usd, self.kind, self.note = ledger, id, amount_usd, kind, note
+        self.recorded_usd = 0.0  # 이미 사용액에 적은 금액
+        self._closed = False
+        self._lock = threading.Lock()
+
+    def renew(self, spent_usd: float = 0.0) -> None:
+        """아직 돌고 있다. 지금까지 쓴 금액을 사용액에 적는다(프로세스가 죽어도 남는다)."""
+        self._write(spent_usd, close=False)
+
+    def settle(self, cost_usd: float) -> None:
+        """끝났다. 쓴 금액만 남기고 예약을 푼다. 그 뒤의 renew 와 settle 은 무시한다."""
+        self._write(cost_usd, close=True)
+
+    def _write(self, total_usd: float, *, close: bool) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self.ledger._write_lease(self, total_usd, close=close)
+            self.recorded_usd = max(self.recorded_usd, total_usd)
+            self._closed = close
 
 
 def estimate_article_cost(log_path: Path | None, default: float = DEFAULT_ARTICLE_COST_USD) -> float:

@@ -214,7 +214,7 @@ uv run xcheck research --sources us --company ACME --question "How did revenue c
 | `src/xcheck/gold/` · `metamorphic/` · `findver/` | 독립 평가 3종: 규칙 숫자 정답, 변형 테스트, 외부 벤치마크 |
 | `src/xcheck/label/` · `audit/` | Opus judge 라벨링(Batch API)·검수 |
 | `src/xcheck/dart_api/` · `news_api.py` | OpenDART·NAVER API HUB 클라이언트 |
-| `src/xcheck/web/` | 웹 화면 — 기업 분석(`analyze.py`: 기업 찾기·공시·기사·판정·작업), 판정 캐시(`verdicts.py`), 비용 장부(`cost_ledger.py`), 자동 갱신(`refresh.py`), 공용 경로·클라이언트(`runtime.py`), 실시간 데이터 적재(`live_data.py`), 챗봇(`chat.py`), FastAPI(`app.py`), 화면(`static/index.html`) |
+| `src/xcheck/web/` | 웹 화면 — 기업 분석(`analyze.py`: 기업 찾기·공시·기사·판정·작업), 종합 분석 작업·6시간 저장(`research_jobs.py`), 판정 캐시(`verdicts.py`), 비용 장부(`cost_ledger.py`), 자동 갱신(`refresh.py`), 공용 경로·클라이언트(`runtime.py`), 실시간 데이터 적재(`live_data.py`), 챗봇(`chat.py`), FastAPI(`app.py`), 화면(`static/index.html`) |
 | `src/xcheck/llm.py` | Anthropic 어댑터 — 입력 해시 캐시, 토큰·비용 로그 |
 | `splits/` · `runs/` | 동결 manifest, 실험 로그, 테스트 접근 기록, 통과 기준 |
 | `tests/` | 경계 테스트(`verify`, `run_eval`) + 녹화 픽스처 |
