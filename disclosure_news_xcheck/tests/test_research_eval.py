@@ -252,7 +252,7 @@ def _grade(gold, met, tmp=None):
 # --- 이어서 하기, 총액, 설정 ---
 
 def status(code, message="err"):
-    cls = {400: anthropic.BadRequestError, 401: anthropic.AuthenticationError}[code]
+    cls = {400: anthropic.BadRequestError, 401: anthropic.AuthenticationError, 429: anthropic.RateLimitError}.get(code, anthropic.APIStatusError)
     return cls(message, response=httpx.Response(code, request=httpx.Request("POST", "https://x")), body=None)
 
 
@@ -288,6 +288,22 @@ def test_account_problem_stops_everything_and_is_not_an_answer(lab):
     assert out.ran == 0 and "계정" in out.stopped
     assert not list(lab.exp.folder.glob("runs/*/*/*/result.json"))
     assert lab.go(Client()).ran == 10
+
+
+@pytest.mark.parametrize("code, message", [
+    (400, "You have reached your specified API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."),
+    (400, "You have reached your specified workspace API usage limits. You will regain access on 2027-01-01 at 00:00 UTC."),
+    (429, "You have reached your API usage limits: your organization has crossed its monthly API usage threshold"),
+    (402, "Error code: 402 - {'type': 'error', 'error': {'type': 'billing_error', 'message': 'x'}}"),
+])
+def test_spend_limits_are_account_problems(lab, code, message):
+    out = lab.go(Client(fail=lambda kw: status(code, message)))
+    assert out.ran == 0 and "계정" in out.stopped
+
+
+def test_ordinary_rate_limit_is_not_an_account_problem(lab):
+    out = lab.go(Client(fail=lambda kw: status(429, "This request would exceed your organization's rate limit")), stage="pilot")
+    assert "계정" not in out.stopped
 
 
 def test_exhausted_data_service_discards_the_run_but_keeps_its_cost(lab):
@@ -406,6 +422,54 @@ def test_watched_client_notes_only_errors_that_must_stop_the_study():
         with pytest.raises(RuntimeError):
             w.search(x)
     assert noted == ["한도"] and w.size == 3
+
+
+@pytest.mark.parametrize("code, stops, calls", [(403, True, 1), (429, True, 3), (404, False, 1), (503, False, 3)])
+def test_sec_refusals_stop_the_study(tmp_path, monkeypatch, code, stops, calls):
+    """403(연락처·차단)과 다시 불러도 남은 429 는 그 뒤의 모든 문항에 똑같이 일어난다."""
+    from xcheck.research.sec_client import SecError
+    monkeypatch.setenv("TAVILY_API_KEY", "k")
+    monkeypatch.setenv("XCHECK_SEC_CONTACT", "Test Research admin@example.test")
+    s = USKit(()).open(Item("us", "x", "T", "q", sets.US_COMPANY, date(2025, 4, 7)), None, tmp_path)
+    sec, seen = s.deps.toolset.sec, []
+    sec._client._http = httpx.Client(transport=httpx.MockTransport(lambda r: seen.append(r) or httpx.Response(code)))
+    sec._client._sleep = lambda _: None
+    with pytest.raises(SecError):
+        sec.companies()
+    assert len(seen) == calls and s.fatal == ([f"SEC {code}"] if stops else [])
+
+
+def naver(*answers):
+    """차례로 답하는 NAVER. 답은 (HTTP 상태, errorCode) 또는 None(정상)."""
+    from xcheck.news_api import NaverHubNewsClient
+    turns = list(answers)
+
+    def handler(req):
+        turn = turns.pop(0)
+        return (httpx.Response(200, json={"items": []}) if turn is None
+                else httpx.Response(turn[0], json={"error": {"errorCode": turn[1], "message": "m"}}))
+    return NaverHubNewsClient("i", "s", transport=httpx.MockTransport(handler)), turns
+
+
+@pytest.mark.parametrize("answers, waits, fatal", [
+    ([(429, "420"), (429, "410"), None], 2, []),                  # 잠깐 몰린 것
+    ([(429, "420")] * 4, 3, ["NAVER 429"]),                        # 물러나도 계속된다
+    ([(429, "400")], 0, ["NAVER 429"]),                            # 한도를 다 씀
+    ([(401, "200")], 0, ["NAVER 401"]),
+    ([(400, "SE01")], 0, []),
+])
+def test_naver_rate_limit_backs_off_before_stopping_the_study(answers, waits, fatal):
+    from xcheck.news_api import NaverHubError
+    from xcheck.research_eval.kits import watched_news
+    client, turns = naver(*answers)
+    noted, slept = [], []
+    w = watched_news(client, noted, slept.append)
+    if answers[-1] is None:
+        assert w.search("q") == []
+    else:
+        with pytest.raises(NaverHubError):
+            w.search("q")
+    assert (len(slept), noted, turns) == (waits, fatal, []) and slept == sorted(slept)
 
 
 # --- 명령줄 ---

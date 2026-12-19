@@ -29,7 +29,10 @@ from .sets import Bench, Item
 
 MAX_SILENT = 3  # 응답이 하나도 없던 실행을 실패로 세기까지의 시도 수
 SILENT = "첫 호출부터 응답이 없음"
-_ACCOUNT = re.compile(r"AuthenticationError|PermissionDeniedError|credit balance", re.I)
+# 사용 한도 문구는 공식 문서(platform.claude.com/docs/en/api/rate-limits)의 셋: 직접 정한 조직 한도와 워크스페이스 한도(400),
+# 등급의 월 한도(429). 402 billing_error 는 같은 문서의 errors 쪽. "credit balance" 는 공식 문서에서 문구를 확인하지 못했다
+_ACCOUNT = re.compile(r"AuthenticationError|PermissionDeniedError|credit balance|billing_error"
+                      r"|reached your (?:specified )?(?:workspace )?API usage limits", re.I)
 
 
 class Stopped(RuntimeError):

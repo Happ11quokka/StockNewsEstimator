@@ -71,8 +71,28 @@ def parse_value(text: str) -> Value | None:
     return Value(total, unit, any(s for _, s in _SEGMENT.findall(m["body"])))
 
 
+def _span(text: str) -> str | None:
+    """'2025.01.01~2025.12.31' → '2025', '2026.07.01~2026.09.30' → '2026Q3'. 분기에 맞지 않으면 None."""
+    day = r"(20\d\d)[.\-/년](\d{1,2})[.\-/월](\d{1,2})[.일]?"
+    m = re.fullmatch(rf"{day}[~–-]{day}", text)
+    if not m or m[1] != m[4] or int(m[3]) != 1 or int(m[6]) != {3: 31, 6: 30, 9: 30, 12: 31}.get(int(m[5])):
+        return None
+    start, end = (int(m[2]) + 2) // 3, int(m[5]) // 3
+    if int(m[2]) not in (1, int(m[5]) - 2):
+        return None
+    return m[1] if (start, end) == (1, 4) else f"{m[1]}Q{end}" if start == end else f"{m[1]}Q{start}-Q{end}"
+
+
 def parse_period(text: str) -> str | None:
-    """기간 표기 → '2025', '2026Q3', '2026Q1-Q3'(누적), '2025-12-31', '2023-2025'. 하나로 정할 수 없으면 None."""
+    """기간 표기 → '2025', '2026Q3', '2026Q1-Q3'(누적), '2025-12-31', '2023-2025'. 하나로 정할 수 없으면 None.
+
+    기간 뒤의 괄호가 회차(제57기)와 같은 기간의 날짜뿐이면 설명으로 보고 뺀다. 날짜가 기간과 어긋나면 None."""
+    if m := re.fullmatch(r"(.*\S)\s*\(([^()]*)\)\s*", text):
+        notes = [re.sub(r"\s", "", x) for x in re.split(r"[,，]", m[2])]
+        spans = [x for x in notes if re.match(r"20\d\d\D\d{1,2}\D\d{1,2}.*[~–-]20\d\d", x)]
+        if all(x in spans or re.fullmatch(r"제\d+기", x) for x in notes):
+            period = parse_period(m[1])
+            return period if all(_span(x) == period for x in spans) else None
     s = re.sub(r"\s", "", text)
     if m := re.search(r"(20\d\d)(?:년|년도)?(?:말)?(?:~|-|–|→|에서|대비)(20\d\d)(?!\d)", s):
         return f"{m[1]}-{m[2]}" if len(set(re.findall(r"20\d\d", s))) == 2 else None
@@ -126,7 +146,7 @@ def _items(text: str) -> list[str] | None:
                 break
             chunk.append(re.sub(r"^[-•\s]+", "", more))
         for c in chunk:
-            out += [p.strip() for p in re.split(r"[;；]|,\s+(?=20\d\d)", c) if p.strip()]
+            out += [p.strip() for p in re.split(r"[;；]|,(?:\s+(?=20\d\d)|(?=20\d\d[^=,;]*=))(?![^(]*\))", c) if p.strip()]
     return out if found else None
 
 

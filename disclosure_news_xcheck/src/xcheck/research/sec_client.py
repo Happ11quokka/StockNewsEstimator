@@ -26,7 +26,11 @@ DATA, WWW, SEARCH = "https://data.sec.gov", "https://www.sec.gov", "https://efts
 
 
 class SecError(Exception):
-    """SEC 조회 실패 사유. 연락처는 들어 있지 않다."""
+    """SEC 조회 실패 사유. 연락처는 들어 있지 않다. status 는 마지막 HTTP 상태(응답을 못 받았으면 None)."""
+
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass(frozen=True)
@@ -91,8 +95,8 @@ class SecClient:
             if attempt < 2:
                 self._sleep(2.0 ** attempt)
         if status == 404:
-            raise SecError("SEC 에 없는 자료입니다(HTTP 404)")
-        raise SecError(f"SEC 조회 실패(HTTP {status})" + (": 요청 제한이나 연락처 문제일 수 있습니다" if status in (403, 429) else ""))
+            raise SecError("SEC 에 없는 자료입니다(HTTP 404)", 404)
+        raise SecError(f"SEC 조회 실패(HTTP {status})" + (": 요청 제한이나 연락처 문제일 수 있습니다" if status in (403, 429) else ""), status)
 
     @staticmethod
     def _body(r: httpx.Response) -> httpx.Response:

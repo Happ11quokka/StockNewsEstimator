@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Callable, Protocol
 
 from xcheck.dart_api.corp_codes import load_corp_list, update_corp_list
 from xcheck.llm import LLM
+from xcheck.news_api import NaverHubError, NaverHubNewsClient
 from xcheck.research import Budget, Company, Deps, EngineToolset, EvidenceStore, KoreaToolset, ToolContext, USToolset, us
 from xcheck.research.blocklist import BlockLog, Blocklist
 from xcheck.research.sec_client import CONTACT_ENV, SecClient
@@ -24,6 +26,8 @@ from xcheck.research.web_client import MAX_BYTES, MAX_SECONDS, TavilyClient
 
 from .sets import Item
 
+NAVER_WAITS = (1.0, 3.0, 8.0)  # 429 뒤에 물러나는 초. 사이트의 호출은 그대로 두고 연구에서만 감싼다
+NAVER_QUOTA = "400"  # 게이트웨이의 errorCode: 400 Quota Exceeded(한도를 다 씀), 410 Throttle Limited, 420 Rate Limited
 US_LIMITS = {"page_max_bytes": MAX_BYTES, "page_max_seconds": MAX_SECONDS}
 
 
@@ -75,6 +79,33 @@ def _naver_reason(e: Exception) -> str | None:
     return f"NAVER {code}" if code in (401, 403, 429) else None
 
 
+def _sec_reason(e: Exception) -> str | None:
+    code = getattr(e, "status", None)  # 403 은 연락처나 접속 차단, 429 는 SecClient 가 물러나 다시 불러도 남은 것
+    return f"SEC {code}" if code in (403, 429) else None
+
+
+class _PatientNews:
+    """NAVER 검색. 잠깐 몰려서 난 429 는 물러났다 다시 부른다. 한도를 다 쓴 429 는 다시 불러도 같으므로 바로 던진다."""
+
+    def __init__(self, client, sleep: Callable[[float], None]):
+        self._client, self._sleep = client, sleep
+
+    def search(self, query: str, **kw):
+        for wait in NAVER_WAITS:
+            try:
+                return self._client.search(query, **kw)
+            except NaverHubError as e:
+                if e.status != 429 or str(e.code) == NAVER_QUOTA:
+                    raise
+            self._sleep(wait)
+        return self._client.search(query, **kw)
+
+
+def watched_news(client, fatal: list[str], sleep: Callable[[float], None] = time.sleep) -> Watched:
+    """물러나도 남은 429 와 키 문제만 fatal 에 적는 NAVER 클라이언트."""
+    return Watched(_PatientNews(client, sleep), fatal, _naver_reason)
+
+
 def _tavily_reason(e: Exception) -> str | None:
     m = re.search(r"HTTP (401|403|432|433)\b", str(e))
     return f"Tavily {m[1]}" if m else None
@@ -91,7 +122,7 @@ class USKit:
         fatal: list[str] = []
         search = TavilyClient(os.environ["TAVILY_API_KEY"])
         log = BlockLog(folder / "blocked.jsonl")
-        toolset = USToolset(SecClient(os.environ[CONTACT_ENV]), Watched(search, fatal, _tavily_reason),
+        toolset = USToolset(Watched(SecClient(os.environ[CONTACT_ENV]), fatal, _sec_reason), Watched(search, fatal, _tavily_reason),
                             blocklist=Blocklist(self._questions), log=log)
         return Session(Deps(llm, toolset), item.company, lambda: search.credits, lambda: len(log.rows), fatal)
 
@@ -108,14 +139,13 @@ class KoreaKit:
 
     def open(self, item: Item, llm: LLM, folder: Path) -> Session:
         from xcheck.dart_api.command import make_client
-        from xcheck.news_api import NaverHubNewsClient
 
         fatal: list[str] = []
         dart = Watched(make_client(), fatal, _dart_reason)
         work = folder / "work"
         (work / "live").mkdir(parents=True)
         shutil.copyfile(self._db, work / "live" / "dart_2026.sqlite")
-        base = KoreaToolset(dart, Watched(NaverHubNewsClient.from_env(), fatal, _naver_reason))
+        base = KoreaToolset(dart, watched_news(NaverHubNewsClient.from_env(), fatal))
         return Session(Deps(llm, EngineToolset(base, llm, dart, work)), self._company(item, dart), fatal=fatal)
 
     def _company(self, item: Item, dart) -> Company:
