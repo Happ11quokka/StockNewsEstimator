@@ -40,3 +40,4 @@
 - "판단불가"는 근거에 "판단불가(일치도 불일치도 아님)"로 적는다. 최종 보고서 문장이 이를 바꿔 쓰는지는 코드로 검사하지 않는다(안내 글로만 막음). 09 에서 확인할 것.
 - 내린 코드: `VerdictCache`, `cache_path`, 저장된 분석 읽기는 `xcheck.verify.saved` 로, `FILINGS_DB_LOCK` 은 `xcheck.fsutil` 로 옮겼다. `xcheck.web` 의 기존 import 는 그대로 된다. `LLM.write_cache` 는 비용 로그 없이 응답 캐시만 쓴다.
 - 전체 테스트 533개 통과(`ANTHROPIC_API_KEY=dummy`).
+- 2026-12-19 병합 때(03 과 합치며): 판정 근거는 `quotable=False` 로 적는다. 엔진 코드가 공시에서 읽은 금액·비율만 `values` 로 넘기고, 판정 사유·기사 주장·이전 판정(Opus)의 수치는 근거로 세지 않는다.

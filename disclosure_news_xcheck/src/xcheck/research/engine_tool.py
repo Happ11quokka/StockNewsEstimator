@@ -16,6 +16,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Callable
 
@@ -32,18 +33,20 @@ from xcheck.verify.disclosures import DartStore
 
 from .agent import reserved_call, text_of
 from .korea import NEWS
-from .types import Evidence, StageError, ToolContext, ToolError, Toolset
+from .types import Evidence, StageError, ToolContext, ToolError, Toolset, Value
 
 VERDICT = "기사 대조 판정"  # 근거 종류
 AGENT, STAGE = "대조 엔진", "기사 대조"  # 호출 기록의 이름. 도구를 부른 에이전트와 따로 센다
 TOOL_NAMES = ("read_saved_contract_checks", "check_contract_article")
 MAX_SAVED = 20  # 저장된 분석에서 한 번에 돌려주는 기사 수
 USABLE = ("judged", "cached", "prior")  # 판정이 실제로 있는 상태(생략·실패·미판정 제외)
+UNITS = {"계약금액(원)": "원", "매출액 대비(%)": "%"}  # 공시에서 읽은 값의 단위
 
 GUIDE = """- 대조 엔진: 공급계약 기사의 주장(계약금액, 기간, 상대방 등)을 DART 공급계약 공시와 대조한 판정입니다. 공급계약 기사를 근거로 쓸 때 씁니다.
   - 저장된 판정을 먼저 읽고, 없는 기사 가운데 질문에 중요한 것만 판정합니다. 새 판정에는 비용이 듭니다.
   - 판정은 일치, 불일치, 정정 후 일치, 판단불가입니다. 판단불가는 공시로 확인하지 못했다는 뜻이라 일치나 불일치로 바꿔 쓰지 않습니다.
-  - 판정은 기사 날짜까지의 공시로 했습니다. 그 뒤의 정정은 표시가 없어도 있을 수 있으니 필요하면 공시 목록에서 확인합니다."""
+  - 판정은 기사 날짜까지의 공시로 했습니다. 그 뒤의 정정은 표시가 없어도 있을 수 있으니 필요하면 공시 목록에서 확인합니다.
+  - 판정 글의 수치는 근거로 인정되지 않습니다. 공시 금액과 비율은 filing_values 에 있는 것을 쓰고, 기사에 적힌 수치는 그 기사의 evidence_id 를 함께 붙입니다."""
 
 
 class _BudgetedLLM:
@@ -181,8 +184,10 @@ class EngineToolset:
         lines += [_line(v, later) for v in j["verdicts"]] or ["대조할 공급계약 주장이 기사에 없어 판정 없음"]
         rcepts = dict.fromkeys(e["rcept_no"] for v in j["verdicts"] for e in v.get("evidence") or [])
         ev = ctx.evidence.add(kind=VERDICT, title=f"{j['source_label']} 판정: {title}", date=j["as_of"], url=url,
-                              content="\n".join(lines), source_id=",".join(rcepts))
-        return {"evidence_id": ev.id, "article": title, "text": ev.content}
+                              content="\n".join(lines), source_id=",".join(rcepts),
+                              values=_filing_values(j), quotable=False)  # 판정 사유는 모델이 쓴 글일 수 있다
+        return {"evidence_id": ev.id, "article": title, "text": ev.content,
+                "filing_values": [{"key": v.key, "label": v.label, "amount": v.amount, "unit": v.unit} for v in ev.values]}
 
     def _known_corrections(self, ctx: ToolContext, j: dict) -> dict[str, str]:
         """판정이 표시한 사후 정정 가운데 이번 기준일까지 접수된 것: 접수번호 → 접수일. 접수일을 확인할 수 없으면 뺀다."""
@@ -208,6 +213,20 @@ def _articles(analysis: dict | None) -> list[dict]:
 def _engine_judgment(status: str, *, as_of: str, verdicts: list[dict], **_) -> dict:
     return {"source": saved.SOURCE, "source_label": saved.SOURCE_LABEL, "engine_version": engine.ENGINE_VERSION,
             "status": status, "as_of": as_of, "verdicts": verdicts}
+
+
+def _filing_values(j: dict) -> tuple[Value, ...]:
+    """엔진 코드가 공시에서 읽은 금액과 비율. 기사 주장과 판정 사유의 수치, 이전 판정(Opus)의 값은 모델이 쓴 것이라 뺀다."""
+    if j["source"] != saved.SOURCE:
+        return ()
+    out = {}
+    for e in (e for v in j["verdicts"] for e in v.get("evidence") or []):
+        unit, x = UNITS.get(e["field"]), e.get("value")
+        if unit and isinstance(x, (int, float)) and not isinstance(x, bool):
+            amount = format(Decimal(str(x)), "f")
+            out.setdefault((e["rcept_no"], e["field"], amount), (unit, e["rcept_dt"]))
+    return tuple(Value(key=f"공시값{i}", amount=amount, unit=unit, label=f"공시 {field.split('(')[0]}({rcept}, {day} 접수)")
+                 for i, ((rcept, field, amount), (unit, day)) in enumerate(out.items(), 1))
 
 
 def _usable(j: dict, as_of: date) -> bool:

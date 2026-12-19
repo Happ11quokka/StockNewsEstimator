@@ -81,7 +81,7 @@ def render(r: ResearchResult) -> str:
         out += ["", f"보고서를 만들지 못했습니다. {r.error.stage} 단계: {r.error.message}"]
         out += [f"\n## 조사 메모 ({f.agent})\n{f.text}" for f in r.findings]
     out += ["", "## 근거"]
-    out += [f"- {e.id} {e.kind} · {e.title} · {e.date} · {e.url}" for e in r.evidence] or ["- 없음"]
+    out += [f"- {e.id} {e.kind} · {e.title} · {e.date} · {e.url or '입력 ' + ', '.join(e.inputs)}" for e in r.evidence] or ["- 없음"]
     out += ["", "## 사용량"]
     out += [f"- {agent}: 호출 {u['calls']}회, 입력 {u['input_tokens']:,} · 출력 {u['output_tokens']:,} 토큰, "
             f"${u['cost_usd']:.4f}, {u['seconds']:.0f}초" for agent, u in r.usage_by_agent().items()]

@@ -1,12 +1,14 @@
-"""OpenDART HTTP 클라이언트 (list.json, document.xml).
+"""OpenDART HTTP 클라이언트 (list.json, document.xml, fnlttSinglAcntAll.json).
 
-가이드: https://opendart.fss.or.kr/guide/ — DS001 공시검색(list.json), 공시서류원본파일(document.xml).
-일일 한도(약 20,000회)가 있어 호출 사이에 delay 초만큼 쉰다.
+가이드: https://opendart.fss.or.kr/guide/ — DS001 공시검색(list.json), 공시서류원본파일(document.xml),
+DS003 단일회사 전체 재무제표(fnlttSinglAcntAll.json).
+일일 한도(약 20,000회)가 있어 호출을 시작하는 간격을 delay 초 이상으로 둔다. 여러 스레드가 함께 써도 지켜진다.
 """
 from __future__ import annotations
 
 import io
 import re
+import threading
 import time
 import zipfile
 
@@ -29,14 +31,18 @@ class DartClient:
         self._http = http or httpx.Client(base_url=BASE_URL, timeout=30)
         self._delay = delay
         self._page_count = page_count
-        self._called = False
+        self._lock = threading.Lock()  # 호출 순번(_next_at)과 호출 수(calls)
+        self._next_at = 0.0
         self.calls = 0
 
     def _get(self, endpoint: str, **params) -> httpx.Response:
-        if self._called and self._delay:
-            time.sleep(self._delay)
-        self._called = True
-        self.calls += 1
+        with self._lock:  # 차례만 정하고 풀어, 기다리거나 응답을 받는 동안 다른 호출을 막지 않는다
+            now = time.monotonic()
+            start = max(now, self._next_at)
+            self._next_at = start + self._delay
+            self.calls += 1
+        if start > now:
+            time.sleep(start - now)
         r = self._http.get(endpoint, params={"crtfc_key": self._key, **params})
         r.raise_for_status()
         return r
@@ -60,6 +66,18 @@ class DartClient:
             if page >= int(d.get("total_page", 1)):
                 return out
             page += 1
+
+    def financial_statements(self, corp_code: str, year: int, reprt_code: str, fs_div: str) -> list[dict]:
+        """한 보고서의 전체 재무제표 계정(2015 사업연도부터). 없으면 []. fs_div CFS = 연결, OFS = 별도.
+
+        같은 보고서가 정정되면 마지막 정정본의 값만 온다. 어느 보고서의 값인지는 행마다 있는 rcept_no 로 안다."""
+        d = self._get("fnlttSinglAcntAll.json", corp_code=corp_code, bsns_year=str(year), reprt_code=reprt_code,
+                      fs_div=fs_div).json()
+        if d.get("status") == NO_DATA:
+            return []
+        if d.get("status") != "000":
+            raise DartApiError(d.get("status", "?"), d.get("message", ""))
+        return d.get("list", [])
 
     def document(self, rcept_no: str) -> bytes:
         """공시 원문(zip 안의 첫 파일) 바이트. 거래소공시는 확장자만 .xml 인 KRX HTML."""

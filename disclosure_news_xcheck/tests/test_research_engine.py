@@ -15,7 +15,8 @@ from test_analyze import FakeDart, paths  # noqa: F401 (픽스처)
 from test_research import (AS_OF, DART_KEY, SHI, Clock, Script, World, api_error, article, say, status_error, tool,
                            use)
 from xcheck.llm import LLM
-from xcheck.research import Budget, Deps, EngineToolset, research
+from xcheck.research import Budget, Deps, EngineToolset, Report, Sentence, research
+from xcheck.research.check import check_report
 from xcheck.verify import engine, extract, narrative
 from xcheck.verify.saved import VerdictCache, analysis_path, cache_path
 
@@ -297,3 +298,24 @@ def test_cli_offers_the_engine_tools(monkeypatch):
     deps = make_deps()
     names = [t.name for t in deps.toolset.build(SimpleNamespace(company=SHI, as_of=AS_OF))]
     assert set(TOOL_NAMES) < set(names) and "search_news" in names and "대조 엔진" in deps.toolset.guide
+
+
+# --- 판정의 수치 (티켓 03 의 수치 검사와 함께) ---
+
+def test_only_filing_values_read_by_code_count_as_numbers(run, paths):  # noqa: F811
+    save_analysis(paths, judgment(verdicts=[verdict(reason="공시 금액은 9,999억원이다")]))
+    [ev] = checks(run(EngineScript(SAVED, say("메모 [E1]"))))
+
+    assert [(v.unit, v.number) for v in ev.values] == [("원", 672_200_000_000)]
+    report = Report(conclusion=Sentence(text="공시 금액은 6,722억원이다", kind="사실", evidence_ids=[ev.id]),
+                    news_regulation=[Sentence(text="공시 금액은 9,999억원이다", kind="사실", evidence_ids=[ev.id])],
+                    filings_finance=[], business_impact=[], conflicts=[], unknowns=[])
+    checked, failures = check_report(report, [ev])
+    assert checked.conclusion.text == "공시 금액은 6,722억원이다"
+    assert checked.news_regulation == [] and [f.text for f in failures] == ["공시 금액은 9,999억원이다"]
+
+
+def test_values_of_prior_opus_verdicts_do_not_count(run, paths):  # noqa: F811
+    save_analysis(paths, judgment("opus"))
+    [ev] = checks(run(EngineScript(SAVED, say("메모 [E1]"))))
+    assert ev.values == () and not ev.quotable
