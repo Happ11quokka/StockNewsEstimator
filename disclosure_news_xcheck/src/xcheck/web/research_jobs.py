@@ -38,6 +38,7 @@ from xcheck.research.agent import model
 from xcheck.research.centralized import MAIN
 from xcheck.research.types import cited_ids
 from xcheck.timeutil import KST, now_kst
+from xcheck.valuation.store import ReportStore
 from xcheck.web.cost_ledger import CostLedger, Lease
 
 MAX_QUESTION = 500          # 질문 글자 수
@@ -128,6 +129,12 @@ class ResultCache:
             return None
         return {**{k: result[k] for k in ("company", "question", "as_of")},
                 "saved_at": _iso(saved_at), "expires_at": _iso(expires), "result": result}
+
+    def forget(self, job_id: str) -> None:
+        with closing(self._con()) as con:
+            keys = [k for k, r in con.execute("select key, result from results").fetchall() if json.loads(r).get("job_id") == job_id]
+            con.executemany("delete from results where key=?", [(k,) for k in keys])
+            con.commit()
 
     def put(self, key: str, result: dict, now: datetime) -> dict | None:
         """저장하고 {saved_at, expires_at} 를 돌려준다. 이미 자정을 넘겨 다시 쓸 수 없으면 저장하지 않고 None.
@@ -300,6 +307,13 @@ class ResearchJobs:
     def get(self, job_id: str) -> ResearchJob | None:
         return self._jobs.get(job_id)
 
+    def forget(self, job_id: str, paths: Paths) -> None:
+        """지운 결과를 메모리와 6시간 저장에서도 없앤다. 도는 작업은 그대로 둔다."""
+        with self._lock:
+            if (job := self._jobs.get(job_id)) and job.status != "running":
+                del self._jobs[job_id]
+            ResultCache(paths.research_cache).forget(job_id)
+
     def start(self, company: CorpEntry, question: str, *, fresh: bool, paths: Paths, ledger: CostLedger, llm, dart,
               naver, on_done: Callable[[], None] = lambda: None) -> dict:
         question, cache = clean_question(question), ResultCache(paths.research_cache)
@@ -328,7 +342,7 @@ class ResearchJobs:
                                                          clock=self.clock), job),
                             self.clock)
                 answer = {"kind": "job", "joined": False, **job.to_json()}
-                threading.Thread(target=self._work, args=(job, now.date(), deps, budget, lease, cache, key, on_done),
+                threading.Thread(target=self._work, args=(job, now.date(), deps, budget, lease, cache, key, on_done, ReportStore(paths.reports)),
                                  name=f"xcheck-research-{job.id}", daemon=True).start()
             except BaseException:
                 lease.settle(0.0)
@@ -344,7 +358,7 @@ class ResearchJobs:
         return {"kind": "refused", "reason": reason, "message": message, "cost": ledger.status(), "saved": saved}
 
     def _work(self, job: ResearchJob, as_of, deps: Deps, budget: Budget, lease: Lease, cache: ResultCache, key: str,
-              on_done: Callable[[], None]) -> None:
+              on_done: Callable[[], None], library: ReportStore) -> None:
         """조사 → 장부 정산 → 저장 → 상태 바꾸기. 상태가 바뀐 것을 본 쪽은 정산과 저장이 끝난 것을 본다."""
         result = error = saved = None
         stop = threading.Event()
@@ -368,6 +382,9 @@ class ResearchJobs:
             except Exception as e:  # 정산하지 못한 예약은 LEASE_TTL 뒤에 풀린다
                 log_crash(job.id, e)
         try:
+            if result and result["report"]:
+                result["job_id"] = job.id
+                _keep_in_library(library, job, result, self.clock())
             if result and result["report"] and not result["partial"]:
                 saved = cache.put(key, result, self.clock())
         except Exception as e:
@@ -377,6 +394,19 @@ class ResearchJobs:
             on_done()
         except Exception as e:
             log_crash(job.id, e)
+
+
+def _keep_in_library(library: ReportStore, job: ResearchJob, result: dict, now: datetime) -> None:
+    """보고서가 있는 결과를 보관함에 둔다(지울 때까지). 6시간 재사용(ResultCache)과는 따로다."""
+    library.put({"id": job.id, "kind": "research", "status": "done", "company": result["company"], "as_of": job.as_of,
+                 "created_at": job.started_at, "question": job.question, "result": result}, now)
+
+
+def stored_job(doc: dict) -> dict:
+    """보관함의 종합 분석 → GET /api/research/{id} 의 모양."""
+    return {"job_id": doc["id"], "status": "done", "company": doc["company"], "question": doc["question"], "as_of": doc["as_of"],
+            "stage": None, "round": 1, "agents": [], "result": doc["result"], "error": None, "saved": None, "requests": 1,
+            "started_at": doc["created_at"], "finished_at": doc["created_at"]}
 
 
 def keep_alive(lease: Lease, budget: Budget, stop: threading.Event) -> None:

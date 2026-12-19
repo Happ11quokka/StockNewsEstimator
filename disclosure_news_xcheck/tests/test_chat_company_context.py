@@ -9,6 +9,7 @@ import threading
 
 import pytest
 
+from conftest import page_text
 from test_analyze import paths  # noqa: F401 (픽스처)
 from test_chat_readonly import ANALYSIS, fake_client, http  # noqa: F401 (픽스처)
 from test_web import live  # noqa: F401 (픽스처)
@@ -51,10 +52,11 @@ def test_chat_about_the_shown_company_gets_its_saved_analysis_summary_in_context
     assert "본문 요약" not in ctx and "pending" not in ctx and "description" not in ctx
     payload = json.loads(ctx.strip().splitlines()[-1])  # 마지막 줄: 한 줄 JSON 요약
     assert payload == chat.analysis_brief(az.load_analysis(paths, "010140"))
-    # 조회 도구 + 수동 갱신 도구(티켓 10). 분석을 시작하는 도구는 없음
+    # 조회 도구 + 수동 갱신 도구(티켓 10). 제안·보관함 도구. LLM 비용이 드는 일을 시작하는 도구는 없음
     assert {t.name for t in http.seen["tools"]} == {"list_companies", "search_disclosures", "search_news", "get_article",
                                                     "live_stats", "list_analyzed_companies", "get_company_analysis",
-                                                    "start_refresh", "refresh_status"}
+                                                    "start_refresh", "refresh_status", "propose_task", "list_library", "read_result",
+                                                    "recalculate_report"}
 
 
 def test_corp_code_alone_finds_the_saved_analysis(http, paths):  # noqa: F811
@@ -117,10 +119,10 @@ def test_daily_cap_still_refuses_before_reading_the_company(http, paths):  # noq
     assert body["refused"] == "daily_cap" and "calls" not in http.seen
 
 
-def test_page_has_one_analysis_screen_with_the_chat_panel_and_no_chat_tab(http):  # noqa: F811
-    html = http.client.get("/").text
-    assert 'id="analyze-q"' in html and 'id="chat-panel"' in html
-    assert 'href="#chat"' not in html and "질문하기</a>" not in html
+def test_page_is_one_chat_with_a_document_panel(http):  # noqa: F811
+    html = page_text()
+    assert 'id="composer"' in http.client.get("/").text and 'id="view"' in http.client.get("/").text
+    assert "body.document" in html  # 패널에 열린 문서를 실어 보냄
     assert "body.company" in html  # 챗 요청에 현재 기업을 실어 보냄
 
 

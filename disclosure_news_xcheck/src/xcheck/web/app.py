@@ -5,18 +5,23 @@
 from __future__ import annotations
 
 import base64
+import json
+import logging
 import os
+import queue
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 import threading
 from functools import lru_cache
-from typing import Callable
+from typing import Callable, Literal
 from pathlib import Path
 
 import anthropic
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from typing import Annotated
 
 from pydantic import BaseModel, Field, StringConstraints
@@ -37,12 +42,15 @@ from xcheck.web.cost_ledger import CostLedger
 from xcheck.web.live_data import LiveData
 from xcheck.web.refresh import Refresher, seed_state
 from xcheck.web import research_example
-from xcheck.web.research_jobs import MAX_QUESTION, ResearchJobs
+from xcheck.web.desk import Desk, suggestions
+from xcheck.web.research_jobs import MAX_QUESTION, ResearchJobs, stored_job
+from xcheck.valuation.store import ReportStore
 from xcheck.web.report_jobs import FINANCIAL, Refused, ReportJobs, Tools
 from xcheck.web.runtime import Clients, Paths
 
 STATIC = Path(__file__).parent / "static"
 refresher: Refresher | None = None
+log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -60,6 +68,18 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(title="xcheck live", description="공시·뉴스 교차검증 — 실시간 화면", lifespan=lifespan)
 app.include_router(api_app.router)
+
+
+class _Fresh(StaticFiles):
+    """화면 파일. 배포하면 바로 새 것을 쓰도록 브라우저가 매번 바뀌었는지 묻게 한다."""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers["Cache-Control"] = "no-cache"
+        return r
+
+
+app.mount("/static", _Fresh(directory=STATIC), name="static")
 
 
 @app.middleware("http")
@@ -199,9 +219,11 @@ def companies() -> list[dict]:
 
 class ChatMessage(BaseModel):
     role: str = Field(pattern="^(user|assistant)$")
-    content: str = Field(min_length=1, max_length=4000)
+    content: str = Field(min_length=1, max_length=valuation_news.MAX_TEXT)  # 뉴스 본문을 붙여 넣을 수 있다
     # 이전 답에서 부른 도구 이름(화면이 돌려보냄). 모델에게 도구 호출 기록으로 보여 준다(chat.api_message)
     tools: list[Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,40}$")]] = Field(default_factory=list, max_length=20)
+    # 이 말 뒤에 화면에서 일어난 일("삼성중공업 종합 분석을 시작함"). 모델이 같은 일을 다시 제안하지 않게 한다
+    events: list[Annotated[str, StringConstraints(max_length=200)]] = Field(default_factory=list, max_length=5)
 
 
 class ChatCompany(BaseModel):
@@ -214,6 +236,7 @@ class ChatCompany(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=40)
     company: ChatCompany | None = None  # 있으면 그 기업의 저장된 분석 요약을 맥락으로 넣는다(09)
+    document: str = Field(default="", pattern=r"^[0-9a-f]{0,12}$")  # 패널에 열린 보고서나 종합 분석의 id
 
 
 CHAT_CAP_NOTICE = "오늘 비용 상한에 닿아 챗봇이 쉬고 있습니다. 내일(KST 자정 이후) 다시 물어보세요."
@@ -226,9 +249,39 @@ def chat_client():
     return anthropic.Anthropic()
 
 
+OLD_MESSAGE_CHARS = 2000  # 마지막 질문 앞의 말은 이만큼만 다시 보낸다(붙여 넣은 뉴스가 질문마다 비용이 되지 않게)
+
+
 @app.post("/api/chat")
 def post_chat(req: ChatRequest) -> dict:
-    """챗봇(Sonnet 5.5, 조회 전용). 오늘 남은 금액(예약 포함)이 답 하나 예약(CHAT_ESTIMATE_USD)보다 적으면
+    return run_chat(req, None)
+
+
+@app.post("/api/chat/stream")
+def stream_chat(req: ChatRequest) -> StreamingResponse:
+    """post_chat 과 같지만 한 줄에 JSON 하나씩 보낸다: {"step": [도구 이름]} 이 이어지고 {"done": 답} 또는 {"error": 사유, "status": 코드}."""
+    lines: queue.Queue = queue.Queue()
+
+    def work() -> None:
+        try:
+            lines.put({"done": run_chat(req, lambda names: lines.put({"step": names}))})
+        except HTTPException as e:
+            lines.put({"error": e.detail, "status": e.status_code})
+        except Exception as e:  # 예외 문구에 키가 든 주소가 있을 수 있다
+            log.error("챗봇 오류 %s", type(e).__name__)
+            lines.put({"error": "답을 만들다 오류가 났습니다. 다시 시도하세요.", "status": 500})
+        lines.put(None)
+
+    def read():
+        while (line := lines.get()) is not None:
+            yield json.dumps(line, ensure_ascii=False, default=str) + "\n"
+
+    threading.Thread(target=work, name="xcheck-chat", daemon=True).start()  # 화면이 끊겨도 비용 정산은 끝까지 한다
+    return StreamingResponse(read(), media_type="application/x-ndjson", headers={"X-Accel-Buffering": "no", "Cache-Control": "no-store"})
+
+
+def run_chat(req: ChatRequest, on_step) -> dict:
+    """챗봇(Sonnet 5.5). 조회하고 제안한다. 비용이 드는 일은 시작하지 않는다(xcheck.web.desk). 오늘 남은 금액(예약 포함)이 답 하나 예약(CHAT_ESTIMATE_USD)보다 적으면
     LLM 을 부르지 않고 안내(refused="daily_cap")를 돌려준다. 부를 때는 그만큼 장부에 예약하고, 응답마다 실제 비용을
     kind="chat", note=실제로 답한 모델로 적으며 그만큼 예약을 줄인다(도는 동안 겹쳐 세지 않고, 루프가 중간에 실패해도
     쓴 만큼은 남는다). 쓴 비용이 예약에 닿으면 도구 루프를 멈추고(stopped="budget"), 끝나면 남은 예약을 푼다.
@@ -251,7 +304,14 @@ def post_chat(req: ChatRequest) -> dict:
             context = chat.company_context(
                 config.DATA_DIR, stock_code=co.stock_code, corp_code=co.corp_code, corp_name=co.corp_name,
                 running=jobs.running_for(corp_code=co.corp_code, stock_code=co.stock_code) is not None)
-        return chat.answer(data(), [m.model_dump() for m in req.messages], client=chat_client(),
+        desk = Desk(Paths(config.DATA_DIR), report_jobs)
+        if req.document and (opened := desk.context(req.document)):
+            context = (context or "") + opened
+        messages = [m.model_dump() for m in req.messages]
+        for m in messages[:-1]:
+            if len(m["content"]) > OLD_MESSAGE_CHARS:
+                m["content"] = m["content"][:OLD_MESSAGE_CHARS] + " …(뒤는 생략)"
+        return chat.answer(data(), messages, client=chat_client(), desk=desk, on_step=on_step,
                            data_dir=config.DATA_DIR, budget_usd=reservation, context=context,
                            refresh=chat_refresh_hook(),
                            on_cost=lambda cost, model: ledger.draw(hold, cost, kind="chat", note=model))
@@ -357,10 +417,44 @@ def research_compare_example() -> dict:
     return research_example.load()
 
 
+@app.get("/api/find-company")
+def find_company(q: str) -> dict:
+    """기업 찾기(무료): found / candidates / not_found."""
+    try:
+        found = analyze.find_company(q[:100], data_dir=config.DATA_DIR, dart=analysis_clients().dart())
+    except analyze.AnalysisError as e:
+        raise HTTPException(502, "상장사 목록을 읽지 못했습니다") from e
+    return {"kind": "found", "company": found.company.to_json()} if isinstance(found, analyze.Found) else found.to_json()
+
+
+@app.get("/api/analyses/{stock_code}")
+def saved_analysis(stock_code: str) -> dict:
+    """그 기업의 마지막 공시·기사 대조 결과."""
+    saved = analyze.load_analysis(Paths(config.DATA_DIR), stock_code) if re.fullmatch(r"[0-9A-Z]{6}", stock_code) else None
+    if saved is None:
+        raise HTTPException(404, "저장된 결과가 없습니다")
+    return saved
+
+
+@app.get("/api/home")
+def home() -> dict:
+    """첫 화면: 먼저 해 볼 일(LLM 없음)과 보관함의 공시·기사 대조 목록."""
+    paths = Paths(config.DATA_DIR)
+    try:
+        tips = suggestions(paths, report_jobs, data())
+    except Exception as e:  # 뉴스·공시 데이터를 못 읽어도 보관함은 열려야 한다
+        log.error("첫 화면 제안 오류 %s", type(e).__name__)
+        tips = []
+    return {"suggestions": tips,
+            "analyses": [{"company": a["company"], "as_of": a.get("as_of"), "cards": len(a.get("filings") or [])} for a in analyze.list_analyses(paths)]}
+
+
 @app.get("/api/research/{job_id}")
 def research_job(job_id: str) -> dict:
     """종합 분석 작업 상태(running / done / error). 모양은 xcheck.web.research_jobs.ResearchJob.to_json."""
     job = research_jobs.get(job_id)
+    if job is None and (doc := ReportStore(Paths(config.DATA_DIR).reports).get(job_id)) and doc["kind"] == "research":
+        return stored_job(doc)
     if job is None:
         raise HTTPException(404, "작업 없음")
     return job.to_json()
@@ -375,6 +469,7 @@ class ReportRequest(BaseModel):
     text: str = Field(default="", max_length=valuation_news.MAX_TEXT)  # 기업명·종목코드 또는 뉴스 본문
     article_id: str = ""                                   # 사이트에 있는 기사
     stock_code: str = Field(default="", pattern=r"^([0-9A-Z]{6})?$")  # 후보에서 고른 기업
+    kind: Literal["", "valuation", "news"] = ""            # 사용자가 승인한 일. 있으면 다른 일로 시작하지 않는다
     from_report: str = ""                                  # 이 뉴스 보고서에서 가치평가로 이어간다
     fresh: bool = False
 
@@ -440,6 +535,8 @@ def report_start(req: ReportRequest) -> dict:
         news = {"title": text.splitlines()[0][:120], "text": text, "url": "", "date": ""}
     elif not (code := req.stock_code) and not text:
         raise HTTPException(422, "기업명이나 뉴스를 입력하세요")
+    if req.kind and req.kind != kind:  # 상한이 다른 일을 승인 없이 시작하지 않게
+        raise HTTPException(422, "뉴스 본문을 40자 이상 붙여 넣어 주세요" if req.kind == "news" else "기업명이나 종목코드를 입력하세요")
     tools = _report_tools()
     try:
         if not code and kind == "news":
@@ -482,8 +579,10 @@ def report_get(report_id: str) -> dict:
 
 @app.delete("/api/reports/{report_id}")
 def report_delete(report_id: str) -> dict:
-    if not _report_call(lambda: report_jobs.delete(report_id, Paths(config.DATA_DIR))):
+    paths = Paths(config.DATA_DIR)
+    if not _report_call(lambda: report_jobs.delete(report_id, paths)):
         raise HTTPException(404, "보고서 없음")
+    research_jobs.forget(report_id, paths)  # 종합 분석이면 메모리와 6시간 저장에서도 지운다
     return {"deleted": True}
 
 

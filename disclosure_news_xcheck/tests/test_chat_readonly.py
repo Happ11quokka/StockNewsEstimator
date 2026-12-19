@@ -135,13 +135,13 @@ def test_analysis_tool_returns_engine_and_prior_opus_verdicts_of_a_saved_analysi
     assert js[0]["verdicts"][0]["evidence"] == ["20261002800245"]
 
 
-def test_unanalysed_company_question_is_answered_with_the_search_box_guide(live, paths):  # noqa: F811
+def test_unanalysed_company_question_is_pointed_to_a_proposal(live, paths):  # noqa: F811
     seen = {}
     out = chat.answer(live, [{"role": "user", "content": "삼성전자 공시 기사 맞아?"}], data_dir=paths.data_dir,
                       client=fake_client(seen, call=("get_company_analysis", {"company": "삼성전자"})))
 
     assert seen["tool_result"]["analyzed"] is False
-    assert "검색창" in out["text"] and "검색창" in chat.SYSTEM
+    assert "propose_task" in seen["tool_result"]["message"] and "propose_task" in chat.SYSTEM and out["text"]
     assert seen["tool_result"]["company"]["stock_code"] == "005930"  # 상장사 목록으로 이름은 알아본다
 
 

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import page_text
 from test_analyze import AS_OF, paths  # noqa: F401 (픽스처)
 from test_analyze_verdicts import JUDGED, LNG, VLGC, _no_delay, ask, card, engine_judgment, world  # noqa: F401
 from xcheck.verify.schema import Claim, Evidence, Verdict
@@ -140,5 +141,5 @@ def test_engine_judgments_stay_engine_only_in_the_cache(world, labels):
 
 
 def test_page_marks_the_opus_source():
-    html = (Path(az.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+    html = page_text()
     assert "prior" in html and "judgments" in html

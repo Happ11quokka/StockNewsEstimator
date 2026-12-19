@@ -8,6 +8,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import page_text
 from test_analyze import AS_OF, SHI_CORP, FakeDart, paths  # noqa: F401 (픽스처)
 from test_analyze_verdicts import JUDGED, LNG, ROUTES, VLGC, FakeEngineLLM, _no_delay, world  # noqa: F401
 from test_live import FakeNaver
@@ -175,6 +176,5 @@ def test_stage_failure_returns_the_failed_stage_and_partial_result_and_the_serve
 
 
 def test_page_draws_step_progress_and_cards_while_running(http_world):
-    http, _ = http_world
-    html = http.get("/").text
+    html = page_text()
     assert "steps" in html and "pending" in html and "판정 중" in html
