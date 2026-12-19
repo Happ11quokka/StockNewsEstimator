@@ -12,6 +12,8 @@ import zipfile
 
 import httpx
 
+from .redact import redact, redact_log
+
 BASE_URL = "https://opendart.fss.or.kr/api/"
 NO_DATA = "013"
 
@@ -22,11 +24,41 @@ class DartApiError(RuntimeError):
         self.status = status
 
 
+redact_log("httpx")
+
+
+def _without_address(e: httpx.HTTPError, endpoint: str) -> httpx.HTTPError:
+    """같은 종류의 예외를 인증키가 든 주소 없이 새로 만든다. 응답은 상태 코드만 남긴다."""
+    request = httpx.Request("GET", BASE_URL + endpoint)
+    if isinstance(e, httpx.HTTPStatusError):
+        code = e.response.status_code
+        return httpx.HTTPStatusError(f"OpenDART {endpoint} HTTP {code}", request=request,
+                                     response=httpx.Response(code, request=request))
+    why = redact(re.sub(r"https?://\S+", "(주소 생략)", str(e)))
+    return type(e)(f"OpenDART {endpoint} 요청 실패: {why}", request=request)
+
+
+class _Http:
+    """GET 하나. HTTP 오류면 요청 주소를 뺀 예외를 던진다."""
+
+    def __init__(self, client: httpx.Client):
+        self._client = client
+
+    def get(self, endpoint: str, params: dict) -> httpx.Response:
+        try:
+            r = self._client.get(endpoint, params=params)
+            r.raise_for_status()
+            return r
+        except httpx.HTTPError as e:
+            error = _without_address(e, endpoint)
+        raise error  # except 밖에서 던져야 원래 예외가 __context__ 로 따라가지 않는다
+
+
 class DartClient:
     def __init__(self, api_key: str, *, http: httpx.Client | None = None,
                  delay: float = 0.3, page_count: int = 100):
         self._key = api_key
-        self._http = http or httpx.Client(base_url=BASE_URL, timeout=30)
+        self._http = _Http(http or httpx.Client(base_url=BASE_URL, timeout=30))
         self._delay = delay
         self._page_count = page_count
         self._called = False
