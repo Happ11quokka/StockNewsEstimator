@@ -33,6 +33,8 @@ _EN_SCALE = re.compile(
     r"\([^()]*?\bin\s+(?:[A-Za-z.$€£¥]+\s+){0,2}?(?:of\s+)?(?P<a>thousands|millions|billions)\b(?P<a2>[^()]*)"
     r"|^\s*(?:(?:all|tabular|amounts|figures|dollars?|presented|expressed|stated|are|u\.s\.|us|usd|\$|€|euros?)\s*)*"
     r"\bin\s+(?:(?:u\.s\.\s+dollars|us\$|\$|€)\s+)?(?P<b>thousands|millions|billions)\b(?P<b2>[^|]*)", re.I)
+# 'in' 없이 적은 표 제목: '(Millions) | 2022 | 2021'. 뒤 칸이 모두 연도일 때만 제목으로 본다(_english_scale)
+_BARE_SCALE = re.compile(r"\((?:(?:u\.s\. )?dollars\s+)?(?P<a>thousands|millions|billions)\b(?P<a2>[^()]*)\)(?P<b>(?!))?(?P<b2>(?!))?", re.I)
 _OTHER_DOLLAR = re.compile(r"\b(?:canadian|australian|hong kong|singapore|taiwan)\b|\b(?:C|CA|A|AU|HK|S|NT)\$|\bCAD\b", re.I)
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?"
 _SCALE = r"조(?!선|직|합|사|건|치|항|정|업|성|기|달)|천억|백억|십억|억|천만|백만|십만|만(?!기|료|큼|족|에)|천(?!안|연|장|막)"
@@ -107,7 +109,13 @@ def is_unit_line(line: str) -> bool:
 
 
 def _english_scale(line: str) -> re.Match | None:
-    return _EN_SCALE.search(line) if len(line) <= 300 else None
+    if len(line) > 300:
+        return None
+    if m := _EN_SCALE.search(line):
+        return m
+    m = _BARE_SCALE.search(line)
+    cells = [c.strip() for c in line[m.end():].split("|")] if m else []
+    return m if len(cells) > 1 and not cells[0] and all(re.fullmatch(r"(?:19|20)\d\d", c) for c in cells[1:]) else None
 
 
 @dataclass(frozen=True)
@@ -331,4 +339,6 @@ def _supported(n: Number, written: list[Number], values: list, about: bool, boun
             return True
         elif not (w.units and unit) and (figures(n) == figures(w) or unit not in MONEY | RATES and _close(n, w.value, scale, about)):
             return True  # 한쪽의 단위를 읽지 못했다
+        elif unit in ("%", "%p") and "." in w.digits and w.text == w.digits and figures(n) == figures(w):
+            return True  # 금액 표 안의 비율 칸('% of Total | 24.6'). 단위는 표 제목에서 온 것이라 믿을 수 없다
     return False

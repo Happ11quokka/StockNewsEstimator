@@ -28,7 +28,8 @@ SNIPPET = 240
 TOOL_NAMES = ("list_filings", "search_filings", "read_filing")
 GUIDE = """- 공시 목록(list_filings): 이 기업의 연차·분기보고서, 8-K, 실적 발표 목록입니다. 조사할 수 있는 자료는 이것이 전부입니다.
 - 공시 검색(search_filings): 영어 낱말로 관련 있는 쪽을 찾습니다. 표의 줄 이름(예: total current assets)을 그대로 쓰면 잘 찾습니다. 결과는 쪽 번호와 짧은 발췌이고 근거로 쓸 수 없으니 read_filing 으로 읽습니다.
-- 공시 읽기(read_filing): 문서의 쪽을 읽습니다. 표의 칸은 | 로 나뉩니다. 단위(millions 등)와 어느 해의 열인지 확인합니다."""
+- 공시 읽기(read_filing): 문서의 쪽을 읽습니다. 표의 칸은 | 로 나뉩니다. 단위(millions 등)와 어느 해의 열인지 확인합니다.
+- 질문은 여기 있는 공시가 다루는 기간에 대한 것입니다. 그 뒤부터 기준일까지의 일은 알 수 없는 것이 당연하므로 결론에 단서로 붙이지 않습니다."""
 _WORD = re.compile(r"[a-z0-9]+(?:\.[0-9]+)?")
 
 
@@ -38,6 +39,7 @@ def clean_page(text: str) -> str:
     for line in text.splitlines():
         line = re.sub(r"([$€£])\s+(?=[\d(—–-])", r"\1", line.strip())
         line = re.sub(r"(?<=\d)\s+(?=[)%])", "", line)
+        line = re.sub(r"\((\d[\d,.]*)\)\s?%", r"(\1%)", line)  # (14.1)% → (14.1%)
         line = re.sub(r"[ \t\u00a0]{3,}", " | ", line)
         if line or (out and out[-1]):
             out.append(line)
@@ -93,7 +95,8 @@ def snippet(text: str, query: str) -> str:
 class CorpusToolset:
     filings: list[Filing] = field(default_factory=list)
     guide: str = "\n".join((GUIDE, calculator.GUIDE))
-    scope_note: str = "- 공시 원문은 읽은 쪽만 확인한 것입니다. 뉴스나 주가 같은 바깥 자료는 조회하지 않았습니다."
+    scope_note: str = ("- 공시 원문은 읽은 쪽만 확인한 것입니다. 뉴스나 주가 같은 바깥 자료는 조회하지 않았습니다.\n"
+                       "- 질문은 이 공시들이 다루는 기간에 대한 것입니다. 그 뒤의 일을 모른다는 말은 결론에 넣지 않습니다.")
 
     @property
     def roles(self) -> dict[str, RoleTools]:

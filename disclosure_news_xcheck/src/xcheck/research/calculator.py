@@ -1,4 +1,4 @@
-"""계산 도구: 정해진 사칙연산, 증감률, 비율, 연평균 성장률만 한다. 식이나 코드는 받지 않는다.
+"""계산 도구: 정해진 사칙연산, 평균, 증감률, 비율, 연평균 성장률만 한다. 식이나 코드는 받지 않는다.
 
 입력은 이번 실행이 기록한 근거에서만 온다. 모델은 값을 적는 대신 '어느 근거의 어느 값'을 가리키고, 값과 단위는 코드가
 근거에서 읽는다. 한국·미국 자료에 함께 쓰므로 자료 종류에 의존하지 않는다.
@@ -20,7 +20,7 @@ CALCULATION = "계산"
 MAX_INPUTS = 12
 MAX_QUOTE = 300
 MAX_YEARS = 50
-GUIDE = ("- 계산(calculate): 증감률, 비율, 합계, 차이, 연평균 성장률은 직접 계산하지 말고 반드시 이 도구로 구합니다. "
+GUIDE = ("- 계산(calculate): 증감률, 비율, 합계, 차이, 평균, 연평균 성장률은 직접 계산하지 말고 반드시 이 도구로 구합니다. "
          "결과의 evidence_id 를 메모에 붙입니다.")
 
 
@@ -153,9 +153,9 @@ def _before_after(vs: list[Value], name: str) -> None:
 
 def compute(operation: str, vs: list[Value], years: int = 0) -> tuple[Decimal, str, str, str]:
     """(결과, 단위, 식, 덧붙일 말). 계산할 수 없으면 ToolError."""
-    if operation == "더하기":
+    if operation in ("더하기", "평균"):
         if not 2 <= len(vs) <= MAX_INPUTS:
-            raise ToolError(f"더하기는 값 2~{MAX_INPUTS}개를 받습니다.")
+            raise ToolError(f"{operation}은(는) 값 2~{MAX_INPUTS}개를 받습니다.")
     elif len(vs) != 2:
         raise ToolError(f"{operation}은(는) 값 2개를 받습니다.")
     if years and operation != "연평균성장률":
@@ -166,6 +166,8 @@ def compute(operation: str, vs: list[Value], years: int = 0) -> tuple[Decimal, s
     a, b = vs[0], vs[1]
     if operation == "더하기":
         return sum((v.number for v in vs), Decimal(0)), _same_unit(vs), " + ".join(shown), ""
+    if operation == "평균":
+        return sum((v.number for v in vs), Decimal(0)) / len(vs), _same_unit(vs), f"({' + '.join(shown)}) ÷ {len(vs)}", ""
     if operation == "빼기":
         unit = _same_unit(vs)
         return a.number - b.number, "%p" if unit == "%" else unit, " - ".join(shown), ""
@@ -206,12 +208,12 @@ def compute(operation: str, vs: list[Value], years: int = 0) -> tuple[Decimal, s
 
 def build(ctx: ToolContext) -> list:
     @beta_tool
-    def calculate(operation: Literal["더하기", "빼기", "곱하기", "나누기", "증감률", "비율", "연평균성장률"],
+    def calculate(operation: Literal["더하기", "빼기", "곱하기", "나누기", "평균", "증감률", "비율", "연평균성장률"],
                   inputs: list[CalcInput], years: int = 0) -> str:
         """근거에 있는 값으로 계산합니다. 값을 직접 적지 않고 어느 근거의 어느 값인지 가리킵니다.
 
         Args:
-            operation: 계산 종류. 비율은 앞 값이 뒤 값의 몇 %인지입니다.
+            operation: 계산 종류. 비율은 앞 값이 뒤 값의 몇 %인지이고, 평균은 값 2~12개의 단순평균입니다. 계산 결과도 다시 입력으로 쓸 수 있습니다.
             inputs: 쓸 값. 빼기는 [앞, 뒤], 나누기와 비율은 [분자, 분모], 증감률과 연평균성장률은 [이전 값, 이후 값] 순서입니다.
             years: 연평균성장률의 햇수. 재무제표 값이면 코드가 알아내므로 비웁니다.
         """

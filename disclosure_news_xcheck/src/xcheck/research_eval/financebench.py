@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -31,6 +32,7 @@ SHA256 = {QUESTIONS: "a5a2aa673e573e55675fc3c0f9aa38c1cf59d2abc91edb077534f71f10
 COUNT = 150
 AS_OF = date(2024, 12, 31)  # 모든 공시보다 뒤인 날. 모든 문항에 똑같이 쓴다
 MANIFEST = "manifest.json"
+_THIS = re.compile(r"\bthis (?:10-?[KQ]|8-?K|report|filing|document)\b", re.I)
 FORMS = {"10k": "10-K", "10q": "10-Q", "8k": "8-K", "Earnings": "실적 발표", "10k_annualreport": "연차보고서(10-K)"}
 
 
@@ -54,16 +56,23 @@ def item_id(row: dict) -> str:
     return "fb-" + row["financebench_id"].removeprefix("financebench_id_")
 
 
+def question(row: dict) -> str:
+    """문항의 글. 'this 10K report' 처럼 어느 문서인지 글로는 알 수 없는 문항에만 문서를 밝힌다(두 방식에 똑같이)."""
+    text = row["question"].strip()
+    return f"{text}\n(The report in question: {row['doc_name']})" if _THIS.search(text) else text
+
+
 def rubric(row: dict) -> list[dict]:
     """정답 하나를 채점 기준 둘로. 어느 방식의 보고서든 같은 글이다."""
     return [{"operator": "correctness", "criteria": "The report answers the question with the same conclusion and the same key "
-             f"figures as this reference answer (rounding differences and a different level of detail are fine): {row['answer']}"},
+             f"figures as this reference answer (rounding differences, caveats and a different level of detail are fine as long as the "
+             f"stated facts support that conclusion; not giving a figure the question asks for is not fine): {row['answer']}"},
             {"operator": "contradiction", "criteria": f"Reference answer: {row['answer']}"}]
 
 
 def load(folder: Path) -> Bench:
     rows = questions(folder)
-    items = [Item("fb", item_id(r), r["question_type"], r["question"].strip(), Company(r["company"]), AS_OF) for r in rows]
+    items = [Item("fb", item_id(r), r["question_type"], question(r), Company(r["company"]), AS_OF) for r in rows]
 
     def gold(name: str) -> dict[str, dict]:
         return {item_id(r): {"id": item_id(r), "answer": str(r["answer"]), "rubric": rubric(r)} for r in rows}

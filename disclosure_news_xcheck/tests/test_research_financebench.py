@@ -28,8 +28,8 @@ def call(name, **kw):
 
 
 def test_tables_keep_their_columns():
-    page = "   (Millions)            2018        2017\n\n\n  Net income      $     5,363     $  (4,869 )\n Margin     12.5 %\n"
-    assert clean_page(page) == "(Millions) | 2018 | 2017\n\nNet income | $5,363 | $(4,869)\nMargin | 12.5%"
+    page = "   (Millions)            2018        2017\n\n\n  Net income      $     5,363     $  (4,869 )\n Margin     12.5 %\n Growth     (14.1)%\n"
+    assert clean_page(page) == "(Millions) | 2018 | 2017\n\nNet income | $5,363 | $(4,869)\nMargin | 12.5%\nGrowth | (14.1%)"
 
 
 def test_search_points_to_the_page_and_only_reading_makes_evidence():
@@ -117,3 +117,9 @@ def test_cli_counts_only_the_first_questions_and_needs_a_cap(tmp_path, source, c
     out = capsys.readouterr().out
     assert "FinanceBench 6문항" in out and "남은 조사 12회" in out and "Tavily" not in out and "freeze" in out
     assert main.main([*args, "--send"]) == 2
+
+
+def test_only_a_question_about_this_report_names_the_document():
+    row = {"doc_name": "ACME_2021_10K", "question": "Which companies are mentioned in this 10K report?"}
+    assert "ACME_2021_10K" in fb.question(row)
+    assert fb.question({**row, "question": "Is this a capital-intensive business in FY2021?"}) == "Is this a capital-intensive business in FY2021?"
