@@ -14,7 +14,9 @@ from xcheck import krnum
 from xcheck.research import Company
 from xcheck.research.us import LAST_DAY
 
-SETS = ("us", "kr")
+SETS = ("us", "kr", "fb")  # fb(FinanceBench)는 따로 고정하고 따로 돌린다
+STUDIES = {"main": ("us", "kr"), "fb": ("fb",)}
+CLAUDE_GRADED = ("us", "fb")  # 한국 문항은 규칙으로 채점한다
 US_COMMIT = "72239d10448c9dc9654f30466372fc932f8b509f"
 US_URL = f"https://raw.githubusercontent.com/vals-ai/finance-agent/{US_COMMIT}/data/public.csv"
 US_SHA256 = "901e8cff562819007d43ff0c10b43b2e386481eb40f2157ba18da8fbbe05bff5"
@@ -26,7 +28,7 @@ OPERATORS = ("correctness", "contradiction")
 PILOT_SIZE = 5
 PILOT_SEED = "xcheck-pilot-v1"
 PILOT_RULE = ("유형마다 sha256('xcheck-pilot-v1:' + 문항 ID) 가 가장 작은 문항을 하나씩 고르고, 그 가운데 같은 값이 작은 순서로 "
-              "5문항을 쓴다")
+              "5문항을 쓴다. 유형이 다섯보다 적으면 남는 자리는 나머지 문항에서 같은 값이 작은 순서로 채운다")
 # 위 규칙의 결과. 어떤 실행 결과도 있기 전에 고정했다. 읽은 문항으로 다시 골라 다르면 멈춘다
 PILOT = {"us": ("us-01", "us-37", "us-23", "us-50", "us-19"),
          "kr": ("kr-annual_op-000660", "kr-revenue_cagr-086280", "kr-gross_projection-006400", "kr-fcf_margin-151860",
@@ -53,7 +55,7 @@ class Bench:
     items: Mapping[str, list[Item]]
     gold: Callable[[str], dict[str, dict]]  # 세트 → {문항 ID: 정답}
     pilot: Mapping[str, tuple[str, ...]]
-    hashes: Mapping[str, str]  # us, kr_questions, kr_gold
+    hashes: Mapping[str, str]  # us, kr_questions, kr_gold / fb, fb_corpus
 
     @property
     def ids(self) -> dict[str, list[str]]:
@@ -102,9 +104,12 @@ def pick_pilot(items: Iterable[Item]) -> tuple[str, ...]:
         return sha256(f"{PILOT_SEED}:{item.id}")
 
     first: dict[str, Item] = {}
-    for item in sorted(items, key=key):
+    ordered = sorted(items, key=key)
+    for item in ordered:
         first.setdefault(item.type, item)
-    return tuple(i.id for i in sorted(first.values(), key=key)[:PILOT_SIZE])
+    picked = sorted(first.values(), key=key)[:PILOT_SIZE]
+    picked += [i for i in ordered if i not in picked][:PILOT_SIZE - len(picked)]
+    return tuple(i.id for i in sorted(picked, key=key))
 
 
 def load_bench(us_path: Path) -> Bench:

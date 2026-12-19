@@ -30,9 +30,9 @@ def schedule(ids: Mapping[str, Sequence[str]], pilot: Mapping[str, Sequence[str]
     """모든 실행을 도는 순서대로. 시범 문항이 먼저다."""
     pairs: dict[str, dict[str, list[list[Task]]]] = {stage: {} for stage in STAGES}
     for k, name in enumerate(SETS):
-        order = sorted(ids.get(name, ()), key=lambda i: (i not in pilot[name], sha256(f"{ORDER_SEED}:{i}")))
+        order = sorted(ids.get(name, ()), key=lambda i: (i not in pilot.get(name, ()), sha256(f"{ORDER_SEED}:{i}")))
         for n, item in enumerate(order):
-            stage = "pilot" if item in pilot[name] else "rest"
+            stage = "pilot" if item in pilot.get(name, ()) else "rest"
             modes = MODES if (n + k) % 2 == 0 else MODES[::-1]
             pairs[stage].setdefault(name, []).append([Task(name, item, m, stage, m == modes[0]) for m in modes])
     return [t for stage in STAGES for row in zip_longest(*pairs[stage].values(), fillvalue=[]) for pair in row for t in pair]

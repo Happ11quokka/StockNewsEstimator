@@ -240,3 +240,23 @@ def test_calculator_still_reads_plain_dollars_and_the_high_end():
     for text, number, amount in (("dividends of $2.50 per share", "$2.50", "2.50"), ("revenue of $1.2-$1.5 billion", "$1.5 billion", "1500000000")):
         e = Evidence("E1", "공시 원문", "10-K", "2025-02-01", "https://x.test", text)
         assert resolve(CalcInput(evidence_id="E1", quote=text, number=number), e).number == Decimal(amount)
+
+
+TABLE = "(Dollars in millions) | Net Sales | % of Total | Income\nHealth Care | 8,421 | 24.6 | 1,815"
+
+
+@pytest.mark.parametrize("sentence,source,ok", [
+    ("헬스케어는 전체의 24.6%다", TABLE, True), ("헬스케어는 전체의 24.7%다", TABLE, False), ("헬스케어는 전체의 1,815%다", TABLE, False),
+    ("영업이익률은 5.02%다", "(In millions, except per share data) | 2022\nNet sales | $9,100\nDiluted EPS | 5.02", False),
+    ("영업현금흐름은 $7,454M이다", "(Millions) | 2022 | 2021\nNet cash | $5,591 | $7,454", True),
+    ("영업현금흐름은 $7,454B이다", "(Millions) | 2022 | 2021\nNet cash | $5,591 | $7,454", False),
+    ("영업현금흐름은 $7,454M이다", "Sales (millions) | $18,400 | $9,901\nNet cash | $5,591 | $7,454", False)])
+def test_percent_columns_and_bare_scale_headings(sentence, source, ok):
+    assert (unsupported(sentence, [(source, ())]) == []) is ok
+
+
+def test_average_of_ratios():
+    from xcheck.research.calculator import compute
+    from xcheck.research.types import Value
+    got = compute("평균", [Value("값", x, "%", "원가율") for x in ("56.2", "55.4", "53.8")])
+    assert (round(got[0], 2), got[1]) == (Decimal("55.13"), "%")

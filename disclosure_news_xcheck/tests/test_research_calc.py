@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import threading
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -14,9 +15,9 @@ import pytest
 
 from test_research import REPORT, Script, World, run, say, sentence, tool, use  # noqa: F401 (run 은 픽스처)
 from xcheck.dart_api import DartClient
-from xcheck.research.calculator import compute
+from xcheck.research.calculator import CalcInput, compute, resolve
 from xcheck.research.numbers import find_numbers, unsupported
-from xcheck.research.types import ToolError, Value
+from xcheck.research.types import Evidence, ToolError, Value
 
 FIX = Path(__file__).parent / "fixtures" / "dart_periodic"
 NO_DATA = {"status": "013", "message": "조회된 데이타가 없습니다."}
@@ -324,3 +325,35 @@ def test_unsupported_figure_under_unknowns_only_loses_its_sources():
     for text in ("매출은 9,999억원이다 [E1]", "매출이 9,999억원인지 확인하지 못했다(E1)"):
         [(shown, kind, left)], failures = check_unknowns(sentence(text, "사실", ("E1",)))
         assert (shown, kind, left, failures) == (text.replace(" [E1]", "").replace("(E1)", ""), "해석", [], [])
+
+
+TABLE = Evidence("E1", "공시 원문", "10-K", "", "", "(In Millions, Except Par Value)\nMay 31, 2020 | May 26, 2019\n"
+                 "Cash and cash equivalents | $1,677.8 | $450.0\nTotal current assets | 5,121.3 | 4,186.5\n"
+                 "Cost of sales | (10,069) | (8,430)")
+
+
+@pytest.mark.parametrize("unit", ["1,000,000×달러", "백만 달러"])
+def test_a_unit_can_be_chosen_the_way_the_error_shows_it(unit):
+    asked = {"evidence_id": "E1", "quote": "Total current assets | 5,121.3 | 4,186.5", "number": "5,121.3"}
+    with pytest.raises(ToolError, match="1,000,000×달러"):
+        resolve(CalcInput(**asked), TABLE)
+    assert resolve(CalcInput(**asked, unit=unit), TABLE).number == 5_121_300_000
+
+
+def test_a_wrong_scale_is_still_rejected_and_parentheses_are_read():
+    row = {"evidence_id": "E1", "quote": "Cost of sales | (10,069) | (8,430)", "number": "(10,069)"}
+    assert resolve(CalcInput(**row, unit="백만달러"), TABLE).number == -10_069_000_000
+    for wrong in ("1,000×달러", "달러"):  # 배수 없는 '달러' 는 주당 값을 잘못 고른 것일 수 있다
+        with pytest.raises(ToolError, match="단위가 근거와 다릅니다"):
+            resolve(CalcInput(**row, unit=wrong), TABLE)
+
+
+def test_a_per_share_heading_ends_the_certainty_of_the_table_scale():
+    page = Evidence("E1", "공시 원문", "10-K", "", "", "(Millions) | 2018 | 2017\nNet sales | $32,765 | $31,657\nPer share data\n"
+                    "Dividends declared | 5.44 | 4.70")
+    row = {"evidence_id": "E1", "quote": "Dividends declared | 5.44 | 4.70", "number": "5.44"}
+    with pytest.raises(ToolError, match="단위가 여럿"):
+        resolve(CalcInput(**row), page)
+    assert resolve(CalcInput(**row, unit="달러/주"), page).number == Decimal("5.44")
+    sales = {"evidence_id": "E1", "quote": "Net sales | $32,765 | $31,657", "number": "$32,765"}
+    assert resolve(CalcInput(**sales), page).number == 32_765_000_000
