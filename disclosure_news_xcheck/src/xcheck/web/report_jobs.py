@@ -361,7 +361,7 @@ class ReportJobs:
         calc = evaluate(anchor, selected, low, high)
         picked = [{"쟁점": t["title"], "고른 시나리오": t[c]["label"], "근거": t[c]["reason"]} for t, c in zip(doc["menu"]["topics"], doc["choices"])]
         premise = {"사용자가 고른 시나리오": picked, "사용자가 직접 고친 항목": sorted(edited), "가정": selected.to_json(),
-                   "계산": calc, "자료의 한계": base.notes, "과거 범위를 벗어난 값": stages.warnings(selected, base)}
+                   "계산": calc, "자료의 한계": [*base.notes, f"순부채는 {base.last.year}년 말 값이고 그 뒤의 변화는 계산에 넣지 않았습니다"], "과거 범위를 벗어난 값": stages.warnings(selected, base)}
         out = stages.review(run, company, as_of, findings, premise)
         fixed, changed, left = stages.apply_corrections(selected, out.issues, edited)
         if changed:

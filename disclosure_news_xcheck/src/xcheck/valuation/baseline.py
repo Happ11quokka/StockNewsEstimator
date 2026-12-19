@@ -17,7 +17,7 @@ from xcheck.dart_api.client import DartApiError, DartClient
 from xcheck.research.dart_text import PeriodicReport, filing_url, periodic_reports
 from xcheck.research.types import Company, EvidenceStore, Value
 
-from .model import Anchor
+from .model import DEFAULTS, Anchor
 
 KIND = "재무 정리"
 MIN_YEARS = 3
@@ -324,6 +324,10 @@ def _evidence(out: Baseline, used: dict[str, PeriodicReport], store: EvidenceSto
     add("부채", out.last.debt, "원", f"{n}년 말 부채(차입금·사채·리스)", n)
     add("영업밖자산", out.last.non_operating, "원", f"{n}년 말 영업 밖 자산(현금·금융자산·관계기업 투자)", n)
     add("주식수", out.shares, "주", f"유통주식수({out.shares_date})", None)
+    add("이자비용", abs(out.last.interest) if out.last.interest else None, "원", f"{n}년 이자비용", n)
+    for key, (rate, why) in {"세율": out.tax_rate(), "차입이자율": out.cost_of_debt(DEFAULTS["rf"])}.items():
+        add(key, rate, "%", f"기본 {key}({why})", None)
+    add("매출투하자본", out.sales_to_capital(), "배", "기본 매출/투하자본(과거 중앙값, 무형자산·영업권 제외)", None)
     src = max(used.values(), key=lambda r: (r.year, r.rcept_dt))
     return store.add(kind=KIND, title=f"{out.scope} 재무제표로 정리한 과거 실적 · {src.name}", date=src.date, url=filing_url(src.rcept_no),
                      content="\n".join(lines), source_id=src.rcept_no, values=tuple(values), quotable=False).id

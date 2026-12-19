@@ -141,6 +141,7 @@ def test_baseline_reads_five_years_and_net_debt():
     a = b.anchor(AS_OF)
     assert a.book_equity == 1400 and a.elapsed_years == pytest.approx(353 / 365)
     [e] = store.all()
+    assert "기본 차입이자율(마지막 해의 이자비용 ÷ 평균 부채): 4.00%" in e.content and "2025년 이자비용: 25원" in e.content
     assert e.id == b.evidence_id and "2025년 매출: 2,000원" in e.content and not e.quotable
     assert bl.Baseline.from_json(b.to_json()) == b
 
