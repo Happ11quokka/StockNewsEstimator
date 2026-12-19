@@ -29,7 +29,7 @@ class Stop(str, Enum):
     __hash__ = str.__hash__
 
 
-# 읽는 말로. 모델에게 주는 조사 메모와 빠진 영역의 이유에도 쓴다
+# 읽는 말로. 모델에게 주는 조사 메모, 빠진 영역의 이유, 명령줄이 쓴다. 화면의 문구는 index.html 의 ENDED_NAME 에 따로 있다
 ENDED = {Stop.COMPLETED: "끝까지 조사함", Stop.MAX_CALLS: "호출 횟수 상한에 닿아 모은 자료로 메모를 씀",
          Stop.MAX_TOKENS: "출력 한도에서 메모가 잘림", Stop.BUDGET: "조사 금액이 떨어져 중간에 멈춤",
          Stop.TIME: "조사 시간이 지나 중간에 멈춤", Stop.FAILED: "LLM 호출이 실패해 중간에 멈춤"}

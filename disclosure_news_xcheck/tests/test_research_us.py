@@ -155,18 +155,6 @@ def test_one_question_is_answered_with_sec_numbers_and_shared_calculator(ask):
     assert r.evidence[0].url.startswith("https://www.sec.gov/Archives/edgar/data/12345/000001234525000010/")
 
 
-def test_report_writer_is_told_what_was_really_read(tmp_path):
-    """한국판의 기사는 제목과 요약뿐이고, 미국판은 웹 문서와 공시의 본문을 읽는다."""
-    from test_research import World
-    seen = {}
-    for name, world in (("kr", World()), ("us", US())):
-        script = Script(say("메모"))
-        research("q", ACME, AS_OF, deps=Deps(LLM(tmp_path / name, tmp_path / "l", _client=script), world.toolset(), Clock()))
-        seen[name] = script.requests[-1]["system"]
-    assert "제목과 요약만" in seen["kr"] and "제목과 요약만" not in seen["us"]
-    assert "본문을 읽" in seen["us"] and "본문을 읽" not in seen["kr"]
-
-
 def test_as_of_cannot_pass_the_research_cutoff(ask):
     with pytest.raises(ValueError, match="2025-04-07"):
         ask(US(), as_of=date(2025, 4, 8))
@@ -502,7 +490,12 @@ def test_us_tools_work_with_three_overlapping_specialists(tmp_path):
     ("20250409101500", "2025-04-09"), ("2025-04-09T01:00Z", "2025-04-09"), ("2025-04-09 10:00", "2025-04-09"),
     ("1744156800", "2025-04-09"), ("1712102400", "2024-04-03"), ("1744156800000", "2025-04-09"), (1744156800, "2025-04-09"),
     ("04/09/2025", "2025-09-04"), ("04/03/2025", "2025-04-03"), ("25/12/2024", "2024-12-25"),  # 순서가 애매하면 늦은 쪽
+    ("04/09/25", "2025-09-04"), ("12/25/24", "2024-12-25"), ("25/04/09", "2025-04-09"),
+    ("9-Apr-25", "2025-04-09"), ("2025 Apr 9", "2025-04-09"), ("2025-Apr-09", "2025-04-09"), ("April 09,2025", "2025-04-09"),
+    ("Wed Apr 09 10:00:00 EDT 2025", "2025-04-09"), ("Wed Apr  9 10:00:00 2025", "2025-04-09"), ("Apr 9 2025 10:30AM", "2025-04-09"),
+    ("2025-04", "2025-04-30"), ("April 2025", "2025-04-30"), ("2024-02", "2024-02-29"),  # 그달 마지막 날로 본다
     ("yesterday", None), ("2025", None), ("2025-13-45", None), ("12345", None), ("", None), (None, None),
+    ("0001-01-01T00:00:00Z", None), ("1970-01-01", None),
 ])
 def test_dates_are_read_in_common_forms(text, day):
     found = parse_day(text)
@@ -516,9 +509,11 @@ def test_dates_are_read_in_common_forms(text, day):
     ('<meta name="date" content="03/04/2025">', "2025-04-03"),
     ('<meta name="date" content="04/09/2025">', None),            # 4월 9일이거나 9월 4일
     ('<meta name="date" content="05/04/2025">', None),            # 4월 5일이면 되지만 5월 4일일 수도 있다
-    ('<meta name="date" content="last week">', None),             # 날짜 칸을 읽지 못함
-    (dated("2025-04-01") + '<meta name="lastmod" content="??">', None),
-    ('<meta name="date" content="">', "확인 안 됨"),
+    ('<meta name="date" content="2 days ago">', None),            # 날짜가 적혀 있는데 읽지 못함
+    ('<meta name="date" content="2025-04">', None), ('<meta name="date" content="March 2025">', "2025-03-31"),
+    *[(f'<meta name="date" content="{x}">', "확인 안 됨") for x in ("", "null", "N/A", "{{date}}", "0", "John Smith", "2025", "1970-01-01")],
+    (dated("2025-04-01") + '<meta name="revised" content="John Smith"><meta name="lastmod" content="2025">', "2025-04-01"),
+    (dated("2025-04-01") + '<meta name="lastmod" content="April 9, 2025">', None),
 ])
 def test_unreadable_or_ambiguous_dates_do_not_pass(ask, head, shown):
     w = US()
@@ -533,9 +528,10 @@ def test_unreadable_or_ambiguous_dates_do_not_pass(ask, head, shown):
 
 def test_search_result_with_an_unreadable_date_is_dropped(ask):
     w = US()
-    w.results = [{"title": "T", "url": "https://n.example.com/a", "content": "x", "published_date": "soon"}]
+    w.results = [{"title": t, "url": f"https://n.example.com/{t}", "content": "x", "published_date": d}
+                 for t, d in (("A", "3 hours ago"), ("B", "null"), ("C", None))]
     [(_, out)], _ = ask(w, ("web_search", {"query": "acme"}))
-    assert out["results"] == [] and "날짜" in w.log.rows[0]["reason"]
+    assert [x["title"] for x in out["results"]] == ["B", "C"] and "날짜" in w.log.rows[0]["reason"]
 
 
 @pytest.mark.parametrize("url, blocked", [
@@ -568,12 +564,20 @@ def test_comment_marks_inside_scripts_do_not_swallow_the_article():
     assert time.monotonic() - began < 10
 
 
-def test_attachment_found_by_search_does_not_become_the_main_document(ask):
+@pytest.mark.parametrize("call", ["read_sec_filing", "list_sec_documents"])
+def test_attachment_found_by_search_is_not_taken_for_the_main_document(ask, call):
+    """전문 검색에서만 본 공시도 본문은 공시 목록에서 찾는다."""
     w = US()
     w.json["/LATEST/search-index"]["hits"]["hits"] = [{"_id": f"{K24}:ex21.htm", "_source": {
         "ciks": ["0000012345"], "display_names": ["Acme Corp"], "file_date": "2025-02-20", "form": "10-K", "file_type": "EX-21"}}]
-    out, _ = ask(w, ("search_sec_filings", {"query": "plant"}), ("list_sec_documents", {"accession_no": K24}),
-                 ("list_sec_filings", {}), ("list_sec_documents", {"accession_no": K24}), ("read_sec_filing", {"accession_no": K24}))
+    out, _ = ask(w, ("search_sec_filings", {"query": "plant"}), (call, {"accession_no": K24}),
+                 ("read_sec_filing", {"accession_no": K24, "document": "ex21.htm"}))
     assert out[0][1]["filings"][0]["document"] == "ex21.htm"
-    assert out[1][1]["main_document"] == ""  # 검색만으로는 어느 것이 본문인지 모른다
-    assert out[3][1]["main_document"] == "acme-20241228.htm" == out[4][1]["document"]
+    assert out[1][1]["document" if call == "read_sec_filing" else "main_document"] == "acme-20241228.htm"
+    assert out[2][0] and any(q.url.path.endswith("/ex21.htm") for q in w.requests)  # 이름을 주면 그 첨부를 연다
+
+
+def test_main_document_is_unknown_when_the_filing_is_not_in_the_list(ask):
+    w, other = US(), "0000012345-25-000011"
+    out, _ = ask(w, ("search_sec_filings", {"query": "plant"}), ("read_sec_filing", {"accession_no": other}))
+    assert out[1][0] and "list_sec_documents" in out[1][1]

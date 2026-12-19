@@ -5,8 +5,8 @@ import threading
 import uuid
 from pathlib import Path
 
-# 공시 DB(dart_2026.sqlite)에 쓰는 쪽(자동 갱신 update_dart, 기업 분석 sync_filings, 종합 분석의 대조 도구)이 같은
-# 프로세스 안에서 함께 잡는다.
+# 공시 DB(dart_2026.sqlite)에 쓰는 쪽(자동 갱신 update_dart, 기업 분석 sync_filings)이 같은 프로세스 안에서 함께 잡는다.
+# 종합 분석의 대조 도구는 공시 DB 의 사본에 쓰지만, 받은 원문을 두는 폴더(dart_raw)를 함께 쓰므로 같이 잡는다.
 FILINGS_DB_LOCK = threading.Lock()
 
 

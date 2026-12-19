@@ -2,7 +2,7 @@
 
 날짜는 검색 서비스가 어림한 게시일과 문서에 적힌 게시일·수정일로 본다. 하나라도 기준일 뒤면 쓰지 않는다: 지금 읽는 글은
 마지막으로 고친 글이라, 게시일이 앞서도 기준일 뒤의 내용이 섞였을 수 있다. 날짜 칸이 있는데 읽지 못하면 기준일까지의 자료인지
-확인할 수 없으므로 쓰지 않고, 날짜 칸이 아예 없으면 제목 앞에 UNDATED 를 붙인다.
+확인할 수 없으므로 쓰지 않고, 날짜 칸이 없거나 비어 있으면(null, 해만 적음) 제목 앞에 UNDATED 를 붙인다.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from anthropic import beta_tool
 
 from .blocklist import BlockLog, Blocklist
 from .dart_text import PART_CHARS, split_parts
-from .html_text import parse_day, parse_html
+from .html_text import parse_day, parse_html, unreadable_day
 from .types import ToolContext, ToolError
 from .tool_common import day, dump, pick_part
 from .web_client import AddressRefused, FetchError, PageFetcher, TavilyClient, TavilyError, parse_url
@@ -85,7 +85,7 @@ def build(search: TavilyClient, fetcher: PageFetcher, blocklist: Blocklist, log:
                 refuse("web_search", "검색 결과", url, reason)
                 continue
             stated = parse_day(x.get("published_date"))
-            if stated is None and str(x.get("published_date") or "").strip():
+            if unreadable_day(x.get("published_date")):
                 refuse("web_search", "검색 결과", url, _UNREAD + str(x["published_date"])[:80])
                 continue
             days = [d for d in (stated, _url_day(url)) if d]

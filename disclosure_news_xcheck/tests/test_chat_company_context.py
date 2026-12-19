@@ -122,3 +122,11 @@ def test_page_has_one_analysis_screen_with_the_chat_panel_and_no_chat_tab(http):
     assert 'id="analyze-q"' in html and 'id="chat-panel"' in html
     assert 'href="#chat"' not in html and "질문하기</a>" not in html
     assert "body.company" in html  # 챗 요청에 현재 기업을 실어 보냄
+
+
+def test_company_whose_stock_code_has_letters_can_be_asked_about(http, paths):  # noqa: F811
+    az.save_analysis(paths, {**ANALYSIS, "company": {"stock_code": "0126Z0", "corp_code": "01234567", "corp_name": "에이비씨"}})
+    assert ask(http, {"stock_code": "0126Z0", "corp_code": "01234567"}).status_code == 200
+    ctx = http.seen["system"][len(chat.SYSTEM):]
+    assert "0126Z0" in ctx and "20261002800245" in ctx
+    assert ask(http, {"stock_code": "0126z0x"}).status_code == 422

@@ -78,6 +78,19 @@ def build(sec: SecClient, ctx: ToolContext) -> list:
         return ctx.evidence.add(kind=LISTING, title=f"{f.company} {f.form}", date=f.filed, url=f.url(), content=about,
                                 source_id=f.accession)
 
+    def in_filing_list(f: Filing) -> Filing:
+        """전문 검색에서만 본 공시면 기업의 공시 목록에서 다시 찾는다(대표 문서를 안다). 목록에 없으면 그대로."""
+        if f.accession in in_list:
+            return f
+        try:
+            hit = next((x for x in sec.filings(f.cik, f"{f.filed[:4]}-01-01") if x.accession == f.accession and x.filed <= as_of), None)
+        except SecError as e:
+            raise ToolError(str(e)) from e
+        if hit is None:
+            return f
+        record(hit)
+        return hit
+
     def days(date_from: str, date_to: str, first: date) -> tuple[str, str]:
         since, until = period(date_from, date_to, ctx.as_of, first)
         return since.isoformat(), until.isoformat()
@@ -174,7 +187,7 @@ def build(sec: SecClient, ctx: ToolContext) -> list:
             accession_no: 접수번호(예: 0000320193-24-000123).
             company: 목록이나 검색에서 보지 않은 접수번호면 그 기업의 티커나 CIK.
         """
-        f = listed(accession_no, company)
+        f = in_filing_list(listed(accession_no, company))
         try:
             names = [d for d in sec.documents(f) if re.search(r"\.(?:html?|txt)$", d["name"], re.I)
                      and not re.fullmatch(r"R\d+\.htm|.*-index(?:-headers)?\.html?", d["name"], re.I)]
@@ -189,13 +202,15 @@ def build(sec: SecClient, ctx: ToolContext) -> list:
 
         Args:
             accession_no: 접수번호(예: 0000320193-24-000123).
-            document: 파일 이름. 비우면 목록이나 검색에서 나온 문서.
+            document: 파일 이름. 비우면 공시의 본문. 검색에서 나온 첨부는 그 이름을 줍니다.
             company: 목록이나 검색에서 보지 않은 접수번호면 그 기업의 티커나 CIK.
             part: 몇 번째 부분인지(1부터). 전체 부분 수는 total_parts 로 알려 줍니다.
             keyword: 본문에서 찾을 영어 말. 주면 part 이후 그 말이 처음 나오는 부분을 돌려줍니다.
         """
         f = listed(accession_no, company)
-        name = document.strip() or f.document
+        if not document.strip():
+            f = in_filing_list(f)
+        name = document.strip() or (f.document if f.accession in in_list else "")
         if not name:
             raise ToolError("대표 문서를 알 수 없습니다. list_sec_documents 로 파일 이름을 찾아 document 에 주세요.")
         if not re.fullmatch(r"(?:[\w\-]+/)?[\w\-][\w.\-]*\.(?:html?|txt)", name, re.I | re.A):

@@ -200,7 +200,7 @@ class ChatMessage(BaseModel):
 
 class ChatCompany(BaseModel):
     """화면에 떠 있는 기업(기업 분석 화면). 둘 중 하나 이상. corp_name 은 분석 전 기업을 부를 때만 쓴다."""
-    stock_code: str | None = Field(default=None, pattern=r"^\d{6}$")
+    stock_code: str | None = Field(default=None, pattern=r"^[0-9A-Z]{6}$")
     corp_code: str | None = Field(default=None, pattern=r"^\d{8}$")
     corp_name: str | None = Field(default=None, max_length=100)
 

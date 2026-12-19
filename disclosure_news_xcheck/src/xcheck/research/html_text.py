@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
@@ -35,41 +35,66 @@ class Document:
 
 
 _MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
-_MONTH = rf"(?P<mon>{'|'.join(_MONTHS)})[a-z]*\.?"
-_NAMED_DAY = re.compile(rf"\b(?:{_MONTH}[\s\-]+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?,?[\s\-]+(?P<y>\d{{4}})"
-                        rf"|(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?[\s\-]+(?:of\s+)?{_MONTH.replace('mon', 'mon2')},?[\s\-]+(?P<y2>\d{{4}}))\b", re.I)
+_MON = rf"({'|'.join(_MONTHS)})[a-z]*\.?"
+_SEP = r"[\s,/\-]+"
+_CLOCK = r"(?:\d{1,2}:\d{2}(?::\d{2})?\s+(?:[A-Z]{2,4}\s+)?)?"
+# (모양, 년·월·일이 몇 번째 묶음인지). 시각이 사이에 낀 'Wed Apr 09 10:00:00 2025' 도 읽는다
+_NAMED = [(re.compile(p, re.I), order) for p, order in (
+    (rf"\b{_MON}{_SEP}(\d{{1,2}})(?:st|nd|rd|th)?{_SEP}{_CLOCK}(\d{{4}})\b", (3, 1, 2)),
+    (rf"\b(\d{{1,2}})(?:st|nd|rd|th|\.)?{_SEP}(?:of\s+)?{_MON}{_SEP}(\d{{4}}|\d{{2}}(?![\d:]))", (3, 2, 1)),
+    (rf"\b(\d{{4}}){_SEP}{_MON}{_SEP}(\d{{1,2}})\b", (1, 2, 3)))]
+FIRST_YEAR = 1980  # 이보다 앞선 날짜는 0001-01-01, 1970-01-01 같은 빈칸 표시로 본다
+
+
+def _day(y, m, d) -> list[date]:
+    """날짜 하나 또는 빈 목록. 두 자리 해는 2000년대, d 가 0 이면 그달 마지막 날."""
+    y, m, d = int(y) + (2000 if len(str(y)) == 2 else 0), int(m), int(d)
+    try:
+        found = date(y + m // 12, m % 12 + 1, 1) - timedelta(days=1) if d == 0 and 1 <= m <= 12 else date(y, m, d)
+    except ValueError:
+        return []
+    return [found] if found.year >= FIRST_YEAR else []
 
 
 def parse_day(text: object) -> date | None:
-    """날짜 칸의 글 → 날짜. ISO, 20250407(뒤에 시각이 붙어도), 2025-4-7, 2025년 4월 7일, April 7, 2025, 7 April 2025, RFC 822,
-    유닉스 시각(초, 밀리초). 시간대는 바꾸지 않고 적힌 날짜를 그대로 쓴다(유닉스 시각은 UTC).
+    """날짜 칸의 글 → 날짜. ISO, 20250407(뒤에 시각이 붙어도), 2025-4-7, 2025년 4월 7일, April 7, 2025, 7-Apr-25, 2025 Apr 7,
+    RFC 822, 유닉스 시각(초, 밀리초). 시간대는 바꾸지 않고 적힌 날짜를 그대로 쓴다(유닉스 시각은 UTC).
 
-    04/07/2025 처럼 월과 일의 순서를 알 수 없으면 가능한 날짜 가운데 늦은 쪽이다: 하나라도 기준일 뒤면 막기 위해서다."""
+    하나로 정할 수 없으면 가능한 날짜 가운데 가장 늦은 쪽이다: 하나라도 기준일 뒤면 막기 위해서다. 04/07/2025 처럼 월과 일의
+    순서를 알 수 없는 것, 2025-04 처럼 일이 없는 것(그달 마지막 날)이 그렇다. 해만 있으면 None."""
     s = str(text or "").strip()
-
-    def day(y, m, d) -> list[date]:
-        try:
-            return [date(int(y), int(m), int(d))]
-        except ValueError:
-            return []
-
     if m := re.match(r"((?:19|20)\d{2})(\d{2})(\d{2})(?:(?:\d{2}){0,3}$|(?!\d))", s):  # 1712102400 은 유닉스 시각이다
-        if found := day(*m.groups()):
+        if found := _day(*m.groups()):
             return found[0]
-    if m := re.match(r"(\d{4})(?:([-/.])\s?(\d{1,2})\2\s?(\d{1,2})(?!\d)|년\s?(\d{1,2})월\s?(\d{1,2})일)", s):
-        return next(iter(day(m[1], m[3] or m[5], m[4] or m[6])), None)
-    if m := re.match(r"(\d{1,2})([-/.])(\d{1,2})\2(\d{4})(?!\d)", s):
-        return max(day(m[4], m[1], m[3]) + day(m[4], m[3], m[1]), default=None)
+    if m := re.match(r"(\d{4})(?:([-/.])\s?(\d{1,2})\2\s?(\d{1,2})(?!\d)|[년年]\s?(\d{1,2})[월月]\s?(\d{1,2})[일日])", s):
+        return next(iter(_day(m[1], m[3] or m[5], m[4] or m[6])), None)
+    if m := re.match(r"(\d{1,2})([-/.])(\d{1,2})\2(\d{4}|\d{2})(?!\d)", s):
+        a, b, c = m[1], m[3], m[4]
+        year_first = _day(a, b, c) if len(c) == 2 and 20 <= int(a) < 40 else []
+        return max(_day(c, a, b) + _day(c, b, a) + year_first, default=None)
     if re.fullmatch(r"\d{10}(?:\.\d+)?|\d{13}", s):
         return datetime.fromtimestamp(float(s[:10]), timezone.utc).date()
-    named = [d for m in _NAMED_DAY.finditer(s)
-             for d in day(m["y"] or m["y2"], _MONTHS[(m["mon"] or m["mon2"]).lower()], m["d"] or m["d2"])]
+    named = [d for p, (y, mon, d_) in _NAMED for m in p.finditer(s) for d in _day(m[y], _MONTHS[m[mon].lower()], m[d_])]
     if named:
         return max(named)
+    if m := re.fullmatch(r"(\d{4})[-/.](\d{1,2})", s):
+        return next(iter(_day(m[1], m[2], 0)), None)
+    if m := re.fullmatch(rf"{_MON}{_SEP}(\d{{4}})", s, re.I):
+        return next(iter(_day(m[2], _MONTHS[m[1].lower()], 0)), None)
     try:
-        return parsedate_to_datetime(s).date()
+        found = parsedate_to_datetime(s).date()
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
+    return found if found.year >= FIRST_YEAR else None
+
+
+def unreadable_day(text: object) -> bool:
+    """날짜가 적힌 것 같은데 읽지 못했는지. 숫자가 없는 글(null, {{date}}, 사람 이름), 0, 해만 있는 것, 1970-01-01 같은 빈칸 표시는
+    날짜 칸이 없는 것과 같다."""
+    s = str(text or "").strip()
+    if not re.search(r"[1-9]", s) or re.fullmatch(r"\d{4}", s) or re.match(r"(?:0\d{3}|19[0-7]\d)[-/.]", s):
+        return False
+    return parse_day(s) is None
 
 
 def _join_cells(cells: list[str]) -> list[str]:
@@ -279,5 +304,5 @@ def parse_html(html: str) -> Document:
     def days(xs):
         return list(dict.fromkeys(d for d in map(parse_day, xs) if d))
 
-    unread = [str(x).strip() for x in published + modified if str(x or "").strip() and not parse_day(x)]
+    unread = [str(x).strip() for x in published + modified if unreadable_day(x)]
     return Document(re.sub(r"\s+", " ", "".join(r.title)).strip(), "\n".join(r.lines), days(published), days(modified), unread)
