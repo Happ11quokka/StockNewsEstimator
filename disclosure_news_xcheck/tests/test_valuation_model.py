@@ -10,7 +10,7 @@ from xcheck.research.types import Company, EvidenceStore
 from xcheck.dart_api.corp_codes import CorpEntry
 from xcheck.valuation import baseline as bl
 from xcheck.valuation.news import companies_in, names_by_stock
-from xcheck.valuation.model import Anchor, Assumptions, NoValue, check_limits, evaluate, implied_growth, sensitivity, value
+from xcheck.valuation.model import Anchor, Assumptions, NoValue, check_limits, drivers, evaluate, implied_growth, sensitivity, value
 
 ANCHOR = Anchor(revenue=1000, non_operating=200, debt=0, minority=50, book_equity=800, shares=10)
 A = Assumptions(growth=(10,) * 5, margin=(20,) * 5, tax=25, sales_to_capital=2, cost_of_debt=5, rf=3, mrp=7, beta=1, terminal_growth=2)
@@ -196,3 +196,14 @@ def test_financial_and_holding_companies():
     assert bl.is_financial("KB금융", "64992") and bl.is_financial("신한지주", "64992") and not bl.is_financial("LG", "64992") and bl.is_holding("LG", "64992")
     assert not bl.is_financial("블리츠웨이엔터테인먼트", "59114") and bl.is_financial("신한알파리츠", "68112") and bl.is_financial("하나33호스팩", "")
     assert bl.is_financial("미래에셋증권", "66121") and not bl.is_financial("NAVER", "63120")
+
+
+def test_drivers_move_one_assumption_at_a_time():
+    rows = drivers(ANCHOR, A)
+    base = value(ANCHOR, A)["per_share"]
+    by = {r["name"]: r for r in rows}
+    assert by["영업이익률"]["up"] == pytest.approx(value(ANCHOR, replace(A, margin=(22,) * 5))["per_share"])
+    assert by["WACC"]["down"] == pytest.approx(value(ANCHOR, A, rate=9)["per_share"]) and by["WACC"]["up"] < base
+    swing = [max(abs(r[k] - base) for k in ("down", "up")) for r in rows]
+    assert swing == sorted(swing, reverse=True)
+    assert {r["name"]: r for r in drivers(ANCHOR, replace(A, terminal_growth=3))}["영구성장률"]["up"] is None  # 무위험이자율을 넘는다

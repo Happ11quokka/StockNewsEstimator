@@ -97,13 +97,21 @@ class ReviewOut(_Strict):
     issues: list[Issue]
 
 
+class Part(_Strict):
+    """보고서의 한 절. 문단은 문장의 목록이다(근거 검사가 문장마다 이루어지게)."""
+    note: Sentence                    # 여백에 적는 한 줄 요지
+    paragraphs: list[list[Sentence]]
+    summary: Sentence                 # 절 끝의 요약
+
+
 class ValuationText(_Strict):
     conclusion: Sentence
-    business: list[Sentence]
-    performance: list[Sentence]
-    premises: list[Sentence]
-    valuation: list[Sentence]
-    risks: list[Sentence]
+    overview: Part
+    business: Part
+    performance: Part
+    premises: Part
+    valuation: Part
+    risks: Part
     unknowns: list[Sentence]
 
 
@@ -192,6 +200,27 @@ def check_text(sections: dict[str, list[Sentence]], store: EvidenceStore) -> dic
             else:
                 out[name].append(s)
     out["unknowns"] = out.get("unknowns", []) + moved
+    return out
+
+
+def flatten(text: ValuationText) -> tuple[dict[str, list[Sentence]], dict[str, dict[str, Sentence]]]:
+    """(절마다 문장을 한 줄로 편 것, {"notes"/"summaries": {절: 문장}})."""
+    sections, extra = {"conclusion": [text.conclusion]}, {"notes": {}, "summaries": {}}
+    for name, part in text:
+        if isinstance(part, Part):
+            sections[name] = [s for p in part.paragraphs for s in p]
+            extra["notes"][name], extra["summaries"][name] = part.note, part.summary
+    return {**sections, "unknowns": text.unknowns}, extra
+
+
+def checked_report(text: ValuationText, store: EvidenceStore, fallback: str) -> dict:
+    """가치평가 글을 검사한 JSON. 문장마다 문단 번호 p 를 붙여 보고서가 문단을 되살린다. 검사에 걸린 요지와 요약은 그냥 뺀다."""
+    sections, extra = flatten(text)
+    where = {id(s): i for _, part in text if isinstance(part, Part) for i, p in enumerate(part.paragraphs) for s in p}
+    out = {k: [s.model_dump() | ({"p": where[id(s)]} if id(s) in where else {}) for s in rows] for k, rows in check_text(sections, store).items()}
+    out["conclusion"] = out["conclusion"][0] if out["conclusion"] else Sentence(text=fallback, kind="해석", evidence_ids=[]).model_dump()
+    for key, rows in extra.items():
+        out[key] = {k: s.model_dump() for k, s in rows.items() if s.text.strip() and out[k] and not problem_of(s, store)}
     return out
 
 
@@ -384,8 +413,8 @@ def apply_corrections(a: Assumptions, issues: list[Issue], edited: set[str]) -> 
     return a, changed, left
 
 
-def record_calculation(store: EvidenceStore, as_of: date, a: Assumptions, calc: dict, last_year: int) -> str:
-    """계산 결과를 근거로 적는다. 글은 여기 있는 수치만 쓸 수 있다."""
+def record_calculation(store: EvidenceStore, as_of: date, a: Assumptions, calc: dict, last_year: int, picked: list[str] = ()) -> str:
+    """계산 결과와 사용자가 고른 전제(picked)를 근거로 적는다. 글은 여기 있는 수치만 쓸 수 있다."""
     values: list[Value] = []
 
     def add(key: str, v: float | None, unit: str, label: str) -> None:
@@ -428,7 +457,14 @@ def record_calculation(store: EvidenceStore, as_of: date, a: Assumptions, calc: 
             add(f"sg{j}", g, "%", f"민감도 표의 영구성장률 {j + 1}")
         if calc["implied"]:
             add("implied", calc["implied"]["growth"], "%", "현재 주가에 맞는 5년 매출 성장률")
+        for i, x in enumerate(calc["drivers"]):
+            size, unit = re.fullmatch(r"(?:해마다 )?([\d.]+)(\D*)", x["step"]).groups()
+            add(f"d{i}step", float(size), unit or "배", f"{x['name']}을 움직인 폭")
+            for side, word in (("down", "낮출"), ("up", "높일")):
+                add(f"d{i}{side}", x[side], "원/주", f"{x['name']}만 {x['step']} {word} 때 주당 가치")
     content = "\n".join(f"{v.label}: {v.number:,}{v.unit}" for v in values)
+    if picked:
+        content += "\n사용자가 고른 전제\n" + "\n".join(f"- {x}" for x in picked)
     if calc["range_note"]:
         content += f"\n{calc['range_note']}"
     if calc["reason"]:
@@ -438,28 +474,52 @@ def record_calculation(store: EvidenceStore, as_of: date, a: Assumptions, calc: 
 
 
 WRITE_SYSTEM = f"""당신은 기업가치 평가 보고서를 씁니다. 읽는 사람은 투자자입니다. 이미 정해진 전제와 계산 결과만 씁니다.
+표와 그림은 코드가 따로 그립니다. 당신은 그 사이를 잇는 본문을 씁니다. 표의 숫자를 줄줄이 옮기지 말고 왜 그런지와 무엇을 뜻하는지를 씁니다.
 
 규칙
 {RULES}
 - 주당 가치는 "고른 전제가 맞다면"이라는 조건을 붙여 범위와 함께 씁니다. 현재 주가보다 높거나 낮다는 판단을 투자 의견으로 바꾸지 않습니다.
 
+문체
+- 보고서 문어체("~다", "~했다")로 씁니다. "~습니다"는 쓰지 않습니다.
+- 금액은 "9조 6,710억원"처럼 조·억 단위로 씁니다.
+- 주당 가치는 "88,047원"처럼 원 단위 숫자 그대로 씁니다.
+- 사용자가 고른 전제를 말하는 문장에는 "DCF 계산 결과"의 번호를 붙입니다. 비관·중립·낙관을 몇 개씩 골랐는지 바꿔 말하지 않습니다.
+- 문장에 [E1] 같은 번호를 쓰지 않습니다. 번호는 evidence_ids 에만 넣고, "(DCF 계산 결과)"처럼 자료 이름을 괄호로 적지도 않습니다.
+
+절(overview, business, performance, premises, valuation, risks)마다
+- note: 그 절의 요지 한 문장(40자 안팎). 여백에 놓입니다
+- paragraphs: 문단 1~3개. 문단 하나는 이어지는 문장 2~4개이고, 문장마다 따로 근거를 답니다
+- summary: 절을 마무리하는 한 문장. note 를 되풀이하지 않습니다
+
 칸
 - conclusion: 한두 문장 결론. 주당 가치가 있으면 조건과 범위를, 없으면 왜 없는지를 씁니다
+- overview: 이 평가가 무엇을 가정했고 무엇이 나왔는지. 처음 읽는 사람이 이 절만 읽어도 알 수 있게 씁니다
 - business: 무엇으로 돈을 벌고 어떤 경쟁·규제에 놓였는지
 - performance: 과거 실적이 왜 그렇게 움직였는지
 - premises: 사용자가 고른 전제와 그 근거. 사용자가 고른 것이라고 밝힙니다
-- valuation: 계산 결과와, 어떤 가정에 가장 민감한지
-- risks: 이 전제가 틀릴 수 있는 이유
-- unknowns: 확인하지 못한 점
-- 주당 가치가 없으면 premises 는 비우고 valuation 에는 이유만 씁니다."""
+- valuation: 계산 결과가 어떤 가정에 가장 민감한지와 그 뜻
+- risks: 이 전제가 틀릴 수 있는 이유와 다시 확인할 항목
+- unknowns: 확인하지 못한 점. 한 항목에 한 문장
+- 주당 가치가 없으면 premises 의 paragraphs 는 비우고 valuation 에는 이유만 씁니다."""
+
+WRITE_TOKENS = 11_000
 
 
-def write(run: Run, company: Company, as_of: date, findings: list[Findings], premise: dict, per_share: bool) -> dict:
-    """근거 검사를 거친 글(JSON)."""
+def plain_conclusion(calc: dict) -> str:
+    """계산값만으로 쓴 결론."""
+    if not calc["value"]:
+        return f"주당 가치는 계산하지 않았다. {calc['reason']}."
+    ends = [f"{name}이면 {calc[k]['per_share']:,.0f}원" for k, name in (("low", "모두 비관"), ("high", "모두 낙관")) if calc[k]["per_share"] is not None]
+    return f"고른 전제가 맞다면 주당 가치는 {calc['value']['per_share']:,.0f}원이다." + (f" {', '.join(ends)}이다." if ends else "")
+
+
+def write(run: Run, company: Company, as_of: date, findings: list[Findings], premise: dict, fallback: str) -> dict:
+    """근거 검사를 거친 글(JSON). 결론이 검사에 걸리면 fallback(코드가 쓴 문장)을 쓴다."""
     text = _ask(run, WRITER, WRITE, WRITE_SYSTEM, ValuationText, lambda n: "\n\n".join([
         _head(company, as_of), "<전제>\n" + as_data(premise) + "\n</전제>", _whole(run.evidence, "재무 정리", CALC_KIND),
-        _material(run.evidence, findings, n, ("재무 정리", CALC_KIND))]), 9000)
-    return _checked(text, run.evidence, "고른 전제에 따른 주당 가치는 아래 계산표를 보세요." if per_share else "주당 가치는 계산하지 않았습니다. 이유는 위에 있습니다.")
+        _material(run.evidence, findings, n, ("재무 정리", CALC_KIND))]), WRITE_TOKENS)
+    return checked_report(text, run.evidence, fallback)
 
 
 # ---------- 뉴스 ----------

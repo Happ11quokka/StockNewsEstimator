@@ -193,4 +193,9 @@ button{font:inherit;color:inherit;cursor:pointer} button:disabled{cursor:default
   .nav-open .nav{transform:none;visibility:visible} .nav-open .scrim{display:block;position:fixed;inset:0;z-index:20;border:0;background:rgb(17 24 39/.35)} .recent .x{opacity:1}}
 @media (max-width:860px){.panel-open .app{grid-template-columns:minmax(0,1fr)} .panel-open .chat{display:none} #wide{display:none} .msgs{padding:20px 16px 8px} .foot{padding:6px 12px calc(12px + env(safe-area-inset-bottom))} #view{padding:18px 16px 40px} .hello{padding-top:28px} .hello h1{font-size:23px} .turn.user>div{max-width:90%}}
 @media (prefers-reduced-motion:reduce){.nav{transition:none!important} .pulse{animation:none!important}}
+/* 완성된 보고서: 문서는 틀(iframe) 안에서 스크롤한다 */
+#view.doc{padding:0!important;overflow:hidden} #view.doc #report{display:flex;flex-direction:column;height:100%}
+.docbar{display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:9px 16px;background:#fff;border-bottom:1px solid var(--line)} .docbar .gap{flex:1} .docbar .btn{padding:6px 11px;font-size:13px;text-decoration:none}
+.docextra{flex:none;max-height:56%;overflow:auto;padding:13px 18px 16px;background:#fff;border-bottom:1px solid var(--line)} .docextra[hidden]{display:none}
+#rp-page{flex:1;min-height:0;width:100%;border:0;background:#eef1f4}
 @media print{.nav,.chat,.panel-head,.noprint{display:none!important} html,body,.app,.panel,#view{display:block!important;height:auto!important;overflow:visible!important;background:#fff!important;border:0;padding:0!important} #view{container:none} body{font-size:11pt} #view .card{border:0;padding:0;margin:0 0 12pt} .kind{print-color-adjust:exact;-webkit-print-color-adjust:exact} tr,li{break-inside:avoid} @page{size:A4;margin:16mm}}
