@@ -288,6 +288,33 @@ def test_truncated_tool_request_is_not_run(run):
     assert r.evidence == [] and r.stop_reason == "max_tokens" and r.report is not None
 
 
+@pytest.mark.parametrize("mode", ["single", "centralized"])
+def test_writing_cut_off_between_tool_calls_is_kept_for_the_report_but_not_shown(mode, tmp_path):
+    """도구를 부르던 중 출력 한도에서 잘리면 그 글은 메모가 아니다. 앞에서 쓴 글과 함께 종합에만 넘긴다."""
+    from test_research_team import Team
+    from xcheck.web.research_jobs import public_partial
+
+    def noted(text, *blocks, stop="tool_use"):
+        return stop, [*say(text)[1], *blocks]
+    turns = [noted("앞 메모 [E1]", tool("list_disclosures")), noted("이제 원문을 읽겠다", tool("read_disclosure"), stop="max_tokens")]
+    script = Script(*turns) if mode == "single" else Team(filings=turns)
+    deps = Deps(llm=LLM(tmp_path / "c", tmp_path / "l.jsonl", _client=script), toolset=World().toolset(), clock=Clock(),
+                sleep=lambda _: None)
+    r = research("수주는?", SHI, AS_OF, mode, deps=deps)
+
+    cut = next(f for f in r.findings if f.stop_reason == "max_tokens")
+    final = [q for q in script.requests if "conclusion" in json.dumps((q[1] if mode == "centralized" else q)["output_config"])][-1]
+    assert "앞 메모 [E1]" in json.dumps(final, ensure_ascii=False, default=vars)
+    shown = json.dumps(public_partial(r.findings, r.evidence)["findings"], ensure_ascii=False)
+    assert cut.draft and "이제 원문을" not in shown and "앞 메모" not in shown
+
+
+def test_a_memo_cut_at_the_limit_is_still_a_memo(run):
+    from xcheck.web.research_jobs import public_partial
+    r = run(Script(use(tool("list_disclosures")), say("길게 쓴 메모 [E1]", "max_tokens")))
+    assert public_partial(r.findings, r.evidence)["findings"][0]["memo"] == "길게 쓴 메모 [E1]"
+
+
 def api_error():
     return anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com"))
 

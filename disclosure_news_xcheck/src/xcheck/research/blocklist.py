@@ -2,7 +2,7 @@
 
 막는 방법은 셋이다.
 - 주소 어디에든 막을 이름이 있으면 막는다. 중계 주소(CDN, 웹 보관소, 번역, 읽기 대행)는 원래 주소를 그대로 품고 있다.
-- 코드·데이터셋 호스트는 통째로 막는다. 이름을 바꾼 사본(fork)이나 번호로 된 주소는 이름으로 걸러지지 않는다.
+- 코드·데이터셋 호스트는 중계 주소 안에 들어 있어도 통째로 막는다. 이름을 바꾼 사본(fork)이나 번호로 된 주소는 이름으로 걸러지지 않는다.
 - 제목과 본문에 막을 이름이 있으면 막는다. 출처를 적고 문항을 옮긴 페이지가 여기서 걸린다.
 출처를 지우고 옮긴 페이지는 못 거른다. 연구 실행기는 문항 글을 texts 로 넘겨 같은 글이 든 페이지까지 막을 수 있다.
 """
@@ -34,6 +34,10 @@ ARCHIVE_HOSTS = ("archive.ph", "archive.is", "archive.today", "archive.li", "arc
                  "ghostarchive.org", "perma.cc")
 
 
+_INNER_HOST = re.compile(r"(?<=://)[^/?#&\s]+|(?<=:/)[^/?#&\s]+|(?<![a-z0-9.\-])(?:[a-z0-9\-]+\.)+[a-z]{2,}(?=/)")
+_TRANSLATED = ".translate.goog"  # 번역 주소: github-com.translate.goog = github.com, 원래 있던 '-' 는 '--'
+
+
 def _under(host: str, domains: tuple[str, ...]) -> bool:
     return any(host == d or host.endswith("." + d) for d in domains)
 
@@ -48,15 +52,24 @@ class Blocklist:
     def __init__(self, texts: tuple[str, ...] = ()):
         self._texts = tuple(t for t in (_fold(x).strip() for x in texts) if t)
 
-    def url(self, url: str, host: str) -> str | None:
+    @staticmethod
+    def _host(host: str) -> str | None:
         host = host.lower().rstrip(".")
+        if host.endswith(_TRANSLATED):
+            host = re.sub(r"--|-", lambda m: "-" if m[0] == "--" else ".", host.removesuffix(_TRANSLATED))
         if _under(host, CODE_HOSTS):
             return "코드·데이터셋 호스트"
-        if _under(host, ARCHIVE_HOSTS):
-            return "원래 주소를 숨기는 보관소"
+        return "원래 주소를 숨기는 보관소" if _under(host, ARCHIVE_HOSTS) else None
+
+    def url(self, url: str, host: str) -> str | None:
+        if reason := self._host(host):
+            return reason
         for _ in range(4):  # 여러 번 겹쳐 인코딩한 주소
             if _NAMES.search(_fold(url)):
                 return "주소에 막은 이름"
+            for inner in _INNER_HOST.findall(_fold(url)):  # 중계 주소 안에 든 원래 주소
+                if reason := self._host(inner.rpartition("@")[2].partition(":")[0]):
+                    return reason
             plain = unquote(url)
             if plain == url:
                 break

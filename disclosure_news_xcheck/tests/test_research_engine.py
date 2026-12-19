@@ -66,6 +66,7 @@ def run(tmp_path, paths, dart_client):  # noqa: F811
         _run.dart = dart or FakeDart(dart_client)
         toolset = EngineToolset(world.toolset(), llm, _run.dart, paths.data_dir, clock=Clock(), sleep=lambda _: None)
         return research("수주는?", SHI, as_of, deps=Deps(llm, toolset, Clock(), lambda _: None), **kw)
+    _run.world = world
     return _run
 
 
@@ -167,6 +168,36 @@ def test_no_verdict_when_filings_cannot_be_fetched(run):
     r = run(script, dart=Down())
     err, text = script.tool_results()[1]
     assert err and DART_KEY not in text and script.engine_calls == [] and checks(r) == []
+
+
+def test_judging_leaves_no_unlinked_correction_in_the_shared_db(run, paths, dart_client):  # noqa: F811
+    """정정의 원공시는 판정이 보는 기간(3일) 앞에 있다. 공유 DB 에 정정만 남으면 나중에 원공시를 받아도 이어지지 않는다."""
+    from xcheck.dart_api.sync import CompanyRef, fetch_company_filings
+    from xcheck.verify.disclosures import DartStore
+    amended, original, filed = "20260728800579", "20250924800001", "20250924"
+
+    class WithOriginal(FakeDart):
+        """녹화한 목록에 없는 원공시(2025-09-24)를 더한다. 원문은 다른 체결 공시의 것을 쓴다."""
+
+        def list_filings(self, corp_code, bgn_de, end_de, *a, **kw):
+            rows = super().list_filings(corp_code, bgn_de, end_de, *a, **kw)
+            return rows + [{"corp_code": corp_code, "corp_name": SHI.name, "report_nm": "단일판매ㆍ공급계약체결", "rcept_no": original,
+                            "rcept_dt": filed, "flr_nm": SHI.name}] * (bgn_de <= filed <= end_de)
+
+        def document(self, rcept_no):
+            return super().document(LNG if rcept_no == original else rcept_no)
+
+    script = EngineScript(SEARCH, CHECK, say("메모"), claims=[{**AMOUNT, "span": "6078억원"}])
+    run.world.articles = [{**article("fix", "Tue, 28 Jul 2026 15:00:00 +0900", "삼성중공업이 6078억원으로 계약금액을 정정했다."),
+                           "originallink": URL}]
+    r = run(script, dart=WithOriginal(dart_client))
+    assert script.engine_calls == ["extract"] and amended in checks(r)[0].content  # 판정에는 정정이 쓰인다
+    fetch_company_filings(WithOriginal(dart_client), paths.dart_db, CompanyRef(SHI.corp_code, SHI.stock_code, SHI.name),
+                          date(2025, 9, 1), date(2026, 11, 13), work_dir=paths.work)
+    [f] = [f for f in DartStore(paths.dart_db).contract_filings(SHI.corp_code, date(2026, 7, 28), date(2026, 7, 28))
+           if f.rcept_no == amended]
+    assert f.orig_rcept_no == original
+    assert not list((paths.data_dir / "live" / "refresh_work" / "research").iterdir())  # 사본은 지운다
 
 
 # --- 예산 ---

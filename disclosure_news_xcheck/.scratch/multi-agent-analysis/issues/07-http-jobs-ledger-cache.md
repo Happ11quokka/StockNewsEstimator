@@ -50,7 +50,7 @@
 - 끝나면 여기에 `company, question, as_of, mode, model, started_at, seconds, stop_reason, partial, cost_usd, unconfirmed_usd, usage_by_agent` 가 더해진다. `"saved"` 응답의 `result` 도 같은 모양이다.
 - `report`: `{conclusion, news_regulation, filings_finance, business_impact, conflicts, unknowns}`. conclusion 은 문장 하나, 나머지는 목록. 문장은 `{text, kind: "사실"|"해석", evidence_ids}`.
 - `evidence`: `{id, kind, title, date, url, excerpt, truncated, inputs}`. 보고서나 메모에 쓰인 것과 계산의 입력만 있다. `url` 은 http(s) 이거나 빈 글이다. 계산 근거는 `url` 이 비어 있으니 `inputs` 의 근거로 이어 준다. `date` 도 빌 수 있다.
-- `findings`: `{agent, round, ended, memo, evidence_ids(20개까지), evidence_total}`. **보고서가 없을 때만** 채운다(도는 동안, 종합 실패). 근거 검사를 거치지 않은 글이므로 화면에 그렇게 적을 것. 금액·시간·실패로 멈춘 담당의 `memo` 는 빈 글이다(도구를 부르며 쓴 중간 글이라 내보내지 않는다).
+- `findings`: `{agent, round, ended, memo, evidence_ids(20개까지), evidence_total}`. **보고서가 없을 때만** 채운다(도는 동안, 종합 실패). 근거 검사를 거치지 않은 글이므로 화면에 그렇게 적을 것. 금액·시간·실패로 멈췄거나 도구를 부르던 중 출력 한도에서 잘린 담당의 `memo` 는 빈 글이다(도구를 부르며 쓴 중간 글이라 내보내지 않는다. `Findings.draft`). 중간 글도 종합에는 들어간다. 메모를 쓰다 잘린 것은 그대로 나온다.
 - `missing`: `{area, reason}`. area 는 세 담당 이름 또는 `점검`.
 - 제목, 발췌, 메모, 보고서는 모두 외부 자료나 모델의 글이다. HTML 로 넣지 말 것.
 

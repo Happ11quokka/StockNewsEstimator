@@ -5,7 +5,9 @@
 - 저장된 판정(기사별 판정 캐시, 기업의 마지막 분석)이 있으면 읽기만 한다. 기준일이 이번 조사보다 늦은 저장본, 지금과
   엔진 버전이 다른 엔진 판정은 쓰지 않는다.
 - 없으면 이번 조사에서 검색한 기사 1건을 엔진으로 판정한다. 기준일은 엔진의 원래 규칙대로 기사 날짜다. 판정 전에
-  엔진이 볼 기간의 공급계약 공시를 받아 공시 DB 에 합친다(받지 못하면 '공시 없음'으로 잘못 판정되므로 판정하지 않는다).
+  엔진이 볼 기간의 공급계약 공시를 받아 공시 DB 의 사본에 합친다(받지 못하면 '공시 없음'으로 잘못 판정되므로 판정하지
+  않는다). 며칠치만 받으면 그 앞의 원공시와 이어지지 않은 정정이 생기고, 한번 들어간 공시는 다시 받지 않으므로 사이트와 함께
+  쓰는 공시 DB 에는 쓰지 않는다.
 - 엔진의 LLM 호출(기사마다 최대 2번)은 하나씩 이번 실행의 예산에서 최대 비용을 예약하고 부른다.
 - 새 판정은 사이트의 판정 캐시에 쓰지 않는다. 같은 기사를 다시 판정하면 LLM 응답 캐시가 비용 없이 답한다.
 """
@@ -14,10 +16,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Callable
 
 import httpx
@@ -152,35 +156,41 @@ class EngineToolset:
             max_cost(model_for("extract"), 0, 0)
         except ValueError as e:
             raise ToolError("판정 모델의 최대 비용을 알 수 없어 판정하지 않았습니다.") from e
-        self._sync(ctx, date.fromisoformat(article.date))
+        work = Path(self.data_dir) / "live" / "refresh_work" / "research"
         try:
-            verdicts = engine.verify(
-                {"id": saved.article_id(article.url), "title": article.title, "text": article.content,
-                 "stock_code": ctx.company.stock_code},
-                article.date, store=DartStore(self.dart_db), llm=_BudgetedLLM(self.llm, ctx, self.clock, self.sleep))
+            work.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=work) as folder:
+                db = self._synced_copy(ctx, date.fromisoformat(article.date), Path(folder))
+                verdicts = engine.verify(
+                    {"id": saved.article_id(article.url), "title": article.title, "text": article.content,
+                     "stock_code": ctx.company.stock_code},
+                    article.date, store=DartStore(db), llm=_BudgetedLLM(self.llm, ctx, self.clock, self.sleep))
         except StageError as e:  # 예산 부족, 호출 실패, 거절
             raise ToolError(f"판정하지 못했습니다: {e.message}") from e
         except ValueError as e:  # 잘린 응답 등
             raise ToolError("판정하지 못했습니다: 엔진의 LLM 응답을 읽을 수 없습니다.") from e
         return _engine_judgment("judged", as_of=article.date, verdicts=[v.model_dump(mode="json") for v in verdicts])
 
-    def _sync(self, ctx: ToolContext, day: date) -> None:
-        """엔진이 볼 기간(기사 날짜와 그 앞 며칠)의 공급계약 공시를 받아 공시 DB 에 합친다."""
+    def _synced_copy(self, ctx: ToolContext, day: date, folder: Path) -> Path:
+        """공시 DB 의 사본에 엔진이 볼 기간(기사 날짜와 그 앞 며칠)의 공급계약 공시를 받아 합친 것."""
         co = ctx.company
         if not self.dart_db.exists():
             raise ToolError("공시 DB 가 없어 새로 판정할 수 없습니다.")
         if not co.corp_code:
             raise ToolError("이 기업의 DART 고유번호를 몰라 판정할 수 없습니다.")
+        db = folder / self.dart_db.name
+        with closing(sqlite3.connect(f"{self.dart_db.resolve().as_uri()}?mode=ro", uri=True)) as a, closing(sqlite3.connect(db)) as b:
+            a.backup(b)
         try:
-            with FILINGS_DB_LOCK:
-                fetch_company_filings(self.dart, self.dart_db, CompanyRef(co.corp_code, co.stock_code, co.name),
-                                      day - timedelta(days=engine.LOOKBACK_DAYS), day,
-                                      work_dir=Path(self.data_dir) / "live" / "refresh_work" / "research",
+            with FILINGS_DB_LOCK:  # 원문 캐시(dart_raw)는 사이트와 함께 쓴다
+                fetch_company_filings(self.dart, db, CompanyRef(co.corp_code, co.stock_code, co.name),
+                                      day - timedelta(days=engine.LOOKBACK_DAYS), day, work_dir=folder,
                                       raw_dir=Path(self.data_dir) / "dart_raw")
         except DartApiError as e:
             raise ToolError(f"공시를 받지 못해 판정하지 않았습니다: {e}") from e
         except httpx.HTTPError as e:  # 오류 문구의 주소에 API 키가 있다
             raise ToolError(f"공시를 받지 못해 판정하지 않았습니다: {type(e).__name__}") from e
+        return db
 
     # ---------- 근거로 적기 ----------
 

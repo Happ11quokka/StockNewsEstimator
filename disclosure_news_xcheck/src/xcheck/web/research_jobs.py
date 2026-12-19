@@ -47,7 +47,6 @@ RESULT_TTL = timedelta(hours=6)
 RENEW_EVERY_S = 60.0        # 장부 예약을 새로 하는 간격(cost_ledger.LEASE_TTL 보다 훨씬 짧게)
 EXCERPT = 300               # 근거마다 내보내는 본문 글자 수
 MAX_LISTED = 20             # 조사 메모 하나에 붙이는 근거 수
-MEMO_DONE = ("completed", "max_calls", "max_tokens")  # 메모를 쓰고 끝난 조사. 나머지의 글은 도구를 부르며 쓴 중간 글이다
 
 DAILY_CAP_MESSAGE = ("오늘 남은 비용이 종합 분석 한 번의 상한(${cap:.2f})보다 적어 시작하지 않았습니다. "
                      "도는 분석이 끝나거나 내일(KST 자정 이후)이 되면 할 수 있습니다.")
@@ -155,7 +154,7 @@ def _cited(text: str) -> list[str]:
 def _public_findings(findings: Iterable[Findings]) -> list[dict]:
     rows = []
     for f in findings:
-        memo = f.text if f.stop_reason in MEMO_DONE else ""
+        memo = "" if f.draft else f.text
         ids = dict.fromkeys([*(i for i in _cited(memo) if i in f.evidence_ids), *f.evidence_ids])
         rows.append({"agent": f.agent, "round": f.round, "ended": f.stop_reason, "memo": memo,
                      "evidence_ids": list(ids)[:MAX_LISTED], "evidence_total": len(f.evidence_ids)})

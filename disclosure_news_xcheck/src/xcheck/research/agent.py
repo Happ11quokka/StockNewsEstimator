@@ -176,8 +176,8 @@ def _run_tool(tools: dict, block) -> dict:
 def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = "", round: int = 1) -> Findings:
     """task 를 조사해 메모를 돌려준다. 끝까지 못 해도 예외 대신 stop_reason 으로 알린다(코드 오류만 예외).
 
-    조사 금액이 떨어지면 "budget", 시간이 지나면 "time", LLM 호출이 실패하거나 거절되면 "failed"(사유는 reason). 이때 메모에는
-    그때까지 쓴 글만 남고, 모은 자료는 근거 저장소에 있어 종합이 그대로 본다. 시간과 Budget.close 는 다음 호출이나 도구
+    조사 금액이 떨어지면 "budget", 시간이 지나면 "time", LLM 호출이 실패하거나 거절되면 "failed"(사유는 reason). 이때와 도구를
+    부르던 중 출력 한도에서 잘렸을 때("max_tokens") 메모에는 그때까지 쓴 중간 글만 남고(draft), 모은 자료는 근거 저장소에 있어 종합이 그대로 본다. 시간과 Budget.close 는 다음 호출이나 도구
     앞에서 멈추게 할 뿐, 보낸 호출은 끊지 않는다."""
     stage = "조사"
     by_name = {t.name: t for t in tools}
@@ -191,8 +191,10 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
     def report(status, tool=None, findings=None):
         run.report(ProgressEvent(agent, stage, status, tool, round, findings))
 
-    def ended(stop: str, text: str, reason: str = "") -> Findings:
-        findings = Findings(agent, text, stop, round, tuple(seen), reason)
+    def ended(stop: str, memo: str | None, reason: str = "") -> Findings:
+        """memo 가 None 이면 메모를 쓰지 못하고 끝난 것이라 중간 글을 대신 남긴다."""
+        text = "\n".join(n for n in notes if n) if memo is None else memo
+        findings = Findings(agent, text, stop, round, tuple(seen), reason, draft=memo is None)
         report("failed" if stop == "failed" else "finished", findings=findings)
         return findings
 
@@ -222,6 +224,9 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
                 messages += [{"role": "assistant", "content": msg.content}, {"role": "user", "content": results}]
         except StageError as e:
             stop = e.cause if isinstance(e, BudgetExhausted) else "failed"
-            return ended(stop, "\n".join(n for n in notes if n), e.message if stop == "failed" else "")
+            return ended(stop, None, e.message if stop == "failed" else "")
     stop = "max_tokens" if msg.stop_reason == "max_tokens" else "completed" if left else "max_calls"
+    if stop == "max_tokens" and (blocks or not text_of(msg)):  # 도구를 부르거나 생각하던 중에 잘렸다
+        notes.append(text_of(msg))
+        return ended(stop, None)
     return ended(stop, text_of(msg))

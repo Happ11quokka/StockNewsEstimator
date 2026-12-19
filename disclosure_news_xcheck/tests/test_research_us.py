@@ -19,7 +19,7 @@ from xcheck.llm import LLM
 from xcheck.research import ROLES, Company, Deps, USToolset, research
 from xcheck.research import cli, us
 from xcheck.research.blocklist import BlockLog, Blocklist
-from xcheck.research.html_text import parse_html
+from xcheck.research.html_text import parse_day, parse_html
 from xcheck.research.numbers import find_numbers
 from xcheck.research.sec_client import SecClient
 from xcheck.research.web_client import PageFetcher, TavilyClient, is_public
@@ -479,3 +479,89 @@ def test_us_tools_work_with_three_overlapping_specialists(tmp_path):
     assert "get_sec_financials" in names["공시·재무"] and "web_search" not in names["공시·재무"]
     assert all({"search_sec_filings", "read_sec_filing", "calculate"} <= n for n in names.values())
     assert {"web_search", "read_web_page"} <= names["뉴스·규제"] & names["사업 영향"]
+
+
+# --- 리뷰에서 나온 날짜, 중계 주소, 스크립트, 첨부 (티켓 13 코멘트) ---
+
+@pytest.mark.parametrize("text, day", [
+    ("April 9, 2025", "2025-04-09"), ("Apr. 9th 2025", "2025-04-09"), ("9 April 2025", "2025-04-09"), ("09-Apr-2025", "2025-04-09"),
+    ("Wed, 09 Apr 2025 10:00:00 GMT", "2025-04-09"), ("Wed Apr 09 2025 10:00:00 GMT+0000 (UTC)", "2025-04-09"),
+    ("2025-4-9", "2025-04-09"), ("2025.4.9.", "2025-04-09"), ("2025년 4월 9일", "2025-04-09"), ("20250409", "2025-04-09"),
+    ("20250409101500", "2025-04-09"), ("2025-04-09T01:00Z", "2025-04-09"), ("2025-04-09 10:00", "2025-04-09"),
+    ("1744156800", "2025-04-09"), ("1712102400", "2024-04-03"), ("1744156800000", "2025-04-09"), (1744156800, "2025-04-09"),
+    ("04/09/2025", "2025-09-04"), ("04/03/2025", "2025-04-03"), ("25/12/2024", "2024-12-25"),  # 순서가 애매하면 늦은 쪽
+    ("yesterday", None), ("2025", None), ("2025-13-45", None), ("12345", None), ("", None), (None, None),
+])
+def test_dates_are_read_in_common_forms(text, day):
+    found = parse_day(text)
+    assert (found and found.isoformat()) == day
+
+
+@pytest.mark.parametrize("head, shown", [
+    ('<meta name="date" content="April 1, 2025">', "2025-04-01"),
+    ('<meta name="date" content="April 9, 2025">', None),
+    ('<meta name="date" content="1744156800">', None),
+    ('<meta name="date" content="03/04/2025">', "2025-04-03"),
+    ('<meta name="date" content="04/09/2025">', None),            # 4월 9일이거나 9월 4일
+    ('<meta name="date" content="05/04/2025">', None),            # 4월 5일이면 되지만 5월 4일일 수도 있다
+    ('<meta name="date" content="last week">', None),             # 날짜 칸을 읽지 못함
+    (dated("2025-04-01") + '<meta name="lastmod" content="??">', None),
+    ('<meta name="date" content="">', "확인 안 됨"),
+])
+def test_unreadable_or_ambiguous_dates_do_not_pass(ask, head, shown):
+    w = US()
+    w.pages["https://n.example.com/a"] = html(head=head)
+    [(err, out)], r = ask(w, page("https://n.example.com/a"))
+    assert err is (shown is None)
+    if err:
+        assert r.evidence == [] and w.log.rows[0]["where"] == "본문"
+    else:
+        assert out["date"] == shown
+
+
+def test_search_result_with_an_unreadable_date_is_dropped(ask):
+    w = US()
+    w.results = [{"title": "T", "url": "https://n.example.com/a", "content": "x", "published_date": "soon"}]
+    [(_, out)], _ = ask(w, ("web_search", {"query": "acme"}))
+    assert out["results"] == [] and "날짜" in w.log.rows[0]["reason"]
+
+
+@pytest.mark.parametrize("url, blocked", [
+    ("https://web.archive.org/web/2025/https://github.com/foo/copy/blob/main/public.csv", True),
+    ("https://web.archive.org/web/2025/https:/github.com/foo/copy", True),
+    ("https://r.jina.ai/https://huggingface.co/datasets/foo/bar", True),
+    ("https://r.jina.ai/raw.githubusercontent.com/foo/bar/main/x.csv", True),
+    ("https://proxy.example.com/?u=https%253A%252F%252Fgithub.com%252Ffoo", True),
+    ("https://github-com.translate.goog/foo/bar", True),
+    ("https://raw-githubusercontent-com.translate.goog/foo/bar", True),
+    ("https://web.archive.org/web/2025/https://archive.ph/AbCdE", True),
+    ("https://web.archive.org/web/2025/https://www.reuters.com/x", False),
+    ("https://www-reuters-com.translate.goog/x", False),
+    ("https://n.example.com/2025/01/02/microsoft-github.com-deal", False),
+    ("https://n.example.com/a?utm_source=github.com", False),
+    ("https://n.example.com/notgithub.com/x", False),
+])
+def test_code_hosts_inside_relay_addresses_are_blocked(url, blocked):
+    assert bool(Blocklist().url(url, url.split("/")[2])) is blocked
+
+
+def test_comment_marks_inside_scripts_do_not_swallow_the_article():
+    ld = '<script type="application/ld+json">{"note": "<!-- x", "datePublished": "2025-03-01"}</script>'
+    doc = parse_html(f'<script>s="<!--";</script><style>/* <!-- */</style>{ld}<p>article text</p><!-- <script> --><p>tail</p>')
+    assert doc.text == "article text\ntail" and [d.isoformat() for d in doc.published] == ["2025-03-01"]
+    assert parse_html('<script src="a.js"/><p>body</p>').text == "body"
+    began = time.monotonic()
+    for bad in ("<script ", "<script>", "<script>x</script>", "<style><!--"):
+        parse_html(bad * 50_000)
+    assert time.monotonic() - began < 10
+
+
+def test_attachment_found_by_search_does_not_become_the_main_document(ask):
+    w = US()
+    w.json["/LATEST/search-index"]["hits"]["hits"] = [{"_id": f"{K24}:ex21.htm", "_source": {
+        "ciks": ["0000012345"], "display_names": ["Acme Corp"], "file_date": "2025-02-20", "form": "10-K", "file_type": "EX-21"}}]
+    out, _ = ask(w, ("search_sec_filings", {"query": "plant"}), ("list_sec_documents", {"accession_no": K24}),
+                 ("list_sec_filings", {}), ("list_sec_documents", {"accession_no": K24}), ("read_sec_filing", {"accession_no": K24}))
+    assert out[0][1]["filings"][0]["document"] == "ex21.htm"
+    assert out[1][1]["main_document"] == ""  # 검색만으로는 어느 것이 본문인지 모른다
+    assert out[3][1]["main_document"] == "acme-20241228.htm" == out[4][1]["document"]

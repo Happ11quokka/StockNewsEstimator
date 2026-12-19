@@ -60,13 +60,18 @@ def _matches(form: str, forms: str) -> bool:
 
 def build(sec: SecClient, ctx: ToolContext) -> list:
     seen: dict[str, Filing] = {}  # 이번 실행에서 확인한 공시. 모두 기준일까지 제출된 것
+    in_list: set[str] = set()     # 그 가운데 기업의 공시 목록에서 본 것. 전문 검색의 document 는 첨부일 수 있다
     texts: dict[tuple[str, str], list[str]] = {}
     lock = threading.Lock()
     as_of = ctx.as_of.isoformat()
 
-    def record(f: Filing):
+    def record(f: Filing, *, searched: bool = False):
         with lock:
-            seen.setdefault(f.accession, f)
+            if searched:
+                seen.setdefault(f.accession, f)
+            else:  # 대표 문서, 서식, 기간은 공시 목록의 것이 맞다
+                seen[f.accession] = f
+                in_list.add(f.accession)
         about = "; ".join(x for x in (f"기간 {f.report_date}" if f.report_date else "", f.description,
                                       f"항목 {f.items}" if f.items else "") if x)
         return ctx.evidence.add(kind=LISTING, title=f"{f.company} {f.form}", date=f.filed, url=f.url(), content=about,
@@ -158,14 +163,14 @@ def build(sec: SecClient, ctx: ToolContext) -> list:
         except SecError as e:
             raise ToolError(str(e)) from e
         rows = [f for f in rows if since <= f.filed <= until]
-        out = [{"evidence_id": record(f).id, "company": f.company, "cik": f.cik, "accession_no": f.accession,
+        out = [{"evidence_id": record(f, searched=True).id, "company": f.company, "cik": f.cik, "accession_no": f.accession,
                 "form": f.form, "filed": f.filed, "period": f.report_date, "document": f.document,
                 "description": f.description} for f in rows[:max(1, min(limit, MAX_FILINGS))]]
         return dump({"shown": len(out), "filings": out})
 
     @beta_tool
     def list_sec_documents(accession_no: str, company: str = "") -> str:
-        """공시 하나에 든 파일(본문과 첨부)의 이름과 크기를 돌려줍니다.
+        """공시 하나에 든 파일(본문과 첨부)의 이름과 크기를 돌려줍니다. main_document 는 본문이고, 모르면 비어 있습니다.
 
         Args:
             accession_no: 접수번호(예: 0000320193-24-000123).
@@ -177,7 +182,7 @@ def build(sec: SecClient, ctx: ToolContext) -> list:
                      and not re.fullmatch(r"R\d+\.htm|.*-index(?:-headers)?\.html?", d["name"], re.I)]
         except SecError as e:
             raise ToolError(str(e)) from e
-        return dump({"accession_no": f.accession, "form": f.form, "filed": f.filed, "main_document": f.document,
+        return dump({"accession_no": f.accession, "form": f.form, "filed": f.filed, "main_document": f.document if f.accession in in_list else "",
                      "documents": names[:100]})
 
     @beta_tool

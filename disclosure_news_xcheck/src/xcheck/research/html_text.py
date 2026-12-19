@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 
@@ -31,15 +31,42 @@ class Document:
     text: str
     published: list[date] = field(default_factory=list)  # 문서에 적힌 게시일
     modified: list[date] = field(default_factory=list)   # 문서에 적힌 수정일
+    unread_dates: list[str] = field(default_factory=list)  # 날짜 칸에 있지만 읽지 못한 글
+
+
+_MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_MONTH = rf"(?P<mon>{'|'.join(_MONTHS)})[a-z]*\.?"
+_NAMED_DAY = re.compile(rf"\b(?:{_MONTH}[\s\-]+(?P<d>\d{{1,2}})(?:st|nd|rd|th)?,?[\s\-]+(?P<y>\d{{4}})"
+                        rf"|(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?[\s\-]+(?:of\s+)?{_MONTH.replace('mon', 'mon2')},?[\s\-]+(?P<y2>\d{{4}}))\b", re.I)
 
 
 def parse_day(text: object) -> date | None:
-    """ISO, 20250407, 2025/04/07, RFC 822 날짜. 시간대는 바꾸지 않고 적힌 날짜를 그대로 쓴다."""
+    """날짜 칸의 글 → 날짜. ISO, 20250407(뒤에 시각이 붙어도), 2025-4-7, 2025년 4월 7일, April 7, 2025, 7 April 2025, RFC 822,
+    유닉스 시각(초, 밀리초). 시간대는 바꾸지 않고 적힌 날짜를 그대로 쓴다(유닉스 시각은 UTC).
+
+    04/07/2025 처럼 월과 일의 순서를 알 수 없으면 가능한 날짜 가운데 늦은 쪽이다: 하나라도 기준일 뒤면 막기 위해서다."""
     s = str(text or "").strip()
-    m = re.match(r"(\d{4})([-/.]?)(\d{2})\2(\d{2})(?!\d)", s)
+
+    def day(y, m, d) -> list[date]:
+        try:
+            return [date(int(y), int(m), int(d))]
+        except ValueError:
+            return []
+
+    if m := re.match(r"((?:19|20)\d{2})(\d{2})(\d{2})(?:(?:\d{2}){0,3}$|(?!\d))", s):  # 1712102400 은 유닉스 시각이다
+        if found := day(*m.groups()):
+            return found[0]
+    if m := re.match(r"(\d{4})(?:([-/.])\s?(\d{1,2})\2\s?(\d{1,2})(?!\d)|년\s?(\d{1,2})월\s?(\d{1,2})일)", s):
+        return next(iter(day(m[1], m[3] or m[5], m[4] or m[6])), None)
+    if m := re.match(r"(\d{1,2})([-/.])(\d{1,2})\2(\d{4})(?!\d)", s):
+        return max(day(m[4], m[1], m[3]) + day(m[4], m[3], m[1]), default=None)
+    if re.fullmatch(r"\d{10}(?:\.\d+)?|\d{13}", s):
+        return datetime.fromtimestamp(float(s[:10]), timezone.utc).date()
+    named = [d for m in _NAMED_DAY.finditer(s)
+             for d in day(m["y"] or m["y2"], _MONTHS[(m["mon"] or m["mon2"]).lower()], m["d"] or m["d2"])]
+    if named:
+        return max(named)
     try:
-        if m:
-            return date(int(m.group(1)), int(m.group(3)), int(m.group(4)))
         return parsedate_to_datetime(s).date()
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
@@ -209,17 +236,34 @@ def _ld_dates(blocks: list[str]) -> tuple[list, list]:
     return published, modified
 
 
+_HIDDEN = re.compile(r"<!--|<(script|style)\b", re.I)
+_CLOSE = {tag: re.compile(rf"</{tag}\b[^<>]*>?", re.I) for tag in ("script", "style")}
+
+
 def _tidy(html: str) -> str:
-    """주석, 선언(<!DOCTYPE>, <![if …]>), 닫히지 않은 태그를 치운다. HTMLParser 는 이런 글에서 예외를 내거나, 길이의 제곱만큼
-    오래 걸린다. 여기서는 길이에 비례하는 시간만 쓴다."""
+    """스크립트와 스타일, 주석, 선언(<!DOCTYPE>, <![if …]>), 닫히지 않은 태그를 치운다. HTMLParser 는 이런 글에서 예외를 내거나,
+    길이의 제곱만큼 오래 걸린다. 여기서는 길이에 비례하는 시간만 쓴다.
+
+    앞에서부터 먼저 나온 것을 뺀다: 스크립트 안의 '<!--' 는 주석이 아니고, 주석 안의 '<script>' 는 스크립트가 아니다.
+    날짜가 든 JSON-LD 는 남기되, 뒤의 정리가 건드리지 않게 '<' 를 이스케이프한다."""
     out, at = [], 0
-    while (start := html.find("<!--", at)) >= 0:
-        out.append(html[at:start])
-        end = html.find("-->", start + 4)
-        if end < 0:
+    while m := _HIDDEN.search(html, at):
+        out.append(html[at:m.start()])
+        if not m[1]:
+            end = html.find("-->", m.end())
+            at = end + 3 if end >= 0 else len(html)
+            continue
+        opened = html.find(">", m.end())
+        if opened < 0:
             at = len(html)
             break
-        at = end + 3
+        at, tag = opened + 1, html[m.start():opened + 1]
+        if tag.endswith("/>"):
+            continue
+        close = _CLOSE[m[1].lower()].search(html, at)
+        body, at = (html[at:close.start()], close.end()) if close else ("", len(html))
+        if "ld+json" in tag.lower():
+            out.append(tag + body.replace("<", "\\u003c") + "</script>")
     html = re.sub(r"<[!?][^<>]*>?", " ", "".join(out) + html[at:])
     return re.sub(r"<(?=[^<>]*(?:<|$))", "&lt;", html)
 
@@ -235,4 +279,5 @@ def parse_html(html: str) -> Document:
     def days(xs):
         return list(dict.fromkeys(d for d in map(parse_day, xs) if d))
 
-    return Document(re.sub(r"\s+", " ", "".join(r.title)).strip(), "\n".join(r.lines), days(published), days(modified))
+    unread = [str(x).strip() for x in published + modified if str(x or "").strip() and not parse_day(x)]
+    return Document(re.sub(r"\s+", " ", "".join(r.title)).strip(), "\n".join(r.lines), days(published), days(modified), unread)

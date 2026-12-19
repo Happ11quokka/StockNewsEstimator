@@ -135,7 +135,7 @@ def _index(v: Value) -> int | None:
 
 
 def _before_after(vs: list[Value], name: str) -> None:
-    """증감을 잴 수 있는 두 값인지: 단위, 기준값의 부호, 기간의 길이와 순서, 연결·별도."""
+    """증감을 잴 수 있는 두 값인지: 단위, 기준값의 부호, 기간의 길이와 순서."""
     old, new = vs
     if _same_unit(vs) in ("%", "%p") and name == "증감률":
         raise ToolError("% 값의 변화는 빼기로 구해 %p 로 씁니다.")
@@ -145,8 +145,6 @@ def _before_after(vs: list[Value], name: str) -> None:
         raise ToolError(f"기준값이 음수라 {name}에 뜻이 없습니다. 두 값과 차이를 그대로 쓰세요.")
     if old.span and new.span and old.span != new.span:
         raise ToolError(f"기간의 길이가 다릅니다: {old.span}, {new.span}")
-    if old.scope and new.scope and old.scope != new.scope:
-        raise ToolError("연결과 별도 재무제표의 값을 견줄 수 없습니다.")
     if _index(old) and _index(new) and _index(old) >= _index(new):
         raise ToolError("inputs 는 [이전 값, 이후 값] 순서입니다. 기간이 거꾸로이거나 같습니다.")
 
@@ -160,6 +158,8 @@ def compute(operation: str, vs: list[Value], years: int = 0) -> tuple[Decimal, s
         raise ToolError(f"{operation}은(는) 값 2개를 받습니다.")
     if years and operation != "연평균성장률":
         raise ToolError("years 는 연평균성장률에만 씁니다.")
+    if len({v.scope for v in vs if v.scope}) > 1:
+        raise ToolError("연결과 별도 재무제표의 값은 함께 계산할 수 없습니다.")
     shown = [show(v.number, v.unit) for v in vs]
     a, b = vs[0], vs[1]
     if operation == "더하기":

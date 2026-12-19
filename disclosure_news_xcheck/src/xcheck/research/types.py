@@ -171,6 +171,7 @@ class Findings:
     round: int = 1
     evidence_ids: tuple[str, ...] = ()  # 이 조사에서 본 근거
     reason: str = ""  # failed 일 때의 사유
+    draft: bool = False  # text 가 다 쓴 메모가 아니라 도구를 부르며 쓴 중간 글. 종합에는 넘기지만 공개하지 않는다
 
     @property
     def lost(self) -> bool:

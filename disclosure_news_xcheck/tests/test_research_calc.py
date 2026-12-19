@@ -14,8 +14,9 @@ import pytest
 
 from test_research import REPORT, Script, World, run, say, sentence, tool, use  # noqa: F401 (run 은 픽스처)
 from xcheck.dart_api import DartClient
+from xcheck.research.calculator import compute
 from xcheck.research.numbers import find_numbers, unsupported
-from xcheck.research.types import Value
+from xcheck.research.types import ToolError, Value
 
 FIX = Path(__file__).parent / "fixtures" / "dart_periodic"
 NO_DATA = {"status": "013", "message": "조회된 데이타가 없습니다."}
@@ -281,3 +282,16 @@ def test_concurrent_dart_calls_are_counted_and_spaced():
     assert dart.calls == len(started) == 12
     assert started[-1] - t0 >= 0.02 * 11 * 0.95
     assert time.monotonic() - t0 < 12 * (0.05 + 0.02)
+
+
+# --- 연결과 별도 ---
+
+@pytest.mark.parametrize("operation", ["더하기", "빼기", "곱하기", "나누기", "비율", "증감률", "연평균성장률"])
+def test_consolidated_and_separate_values_are_never_mixed(operation):
+    def values(*scopes):
+        return [Value(str(i), "100", "배" if operation == "곱하기" else "원", scope=s) for i, s in enumerate(scopes)]
+    years = {"years": 2} if operation == "연평균성장률" else {}
+    with pytest.raises(ToolError, match="연결과 별도"):
+        compute(operation, values("별도", "연결"), **years)
+    compute(operation, values("연결", "연결"), **years)
+    compute(operation, values("연결", ""), **years)  # 범위를 모르는 값은 막지 않는다

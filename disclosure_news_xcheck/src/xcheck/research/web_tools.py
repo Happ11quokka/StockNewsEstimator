@@ -1,7 +1,8 @@
 """웹 검색과 웹 문서 읽기 도구. 막은 주소와 기준일 뒤의 자료는 모델에게 주지 않고 기록만 남긴다.
 
 날짜는 검색 서비스가 어림한 게시일과 문서에 적힌 게시일·수정일로 본다. 하나라도 기준일 뒤면 쓰지 않는다: 지금 읽는 글은
-마지막으로 고친 글이라, 게시일이 앞서도 기준일 뒤의 내용이 섞였을 수 있다. 날짜를 모르면 제목 앞에 UNDATED 를 붙인다.
+마지막으로 고친 글이라, 게시일이 앞서도 기준일 뒤의 내용이 섞였을 수 있다. 날짜 칸이 있는데 읽지 못하면 기준일까지의 자료인지
+확인할 수 없으므로 쓰지 않고, 날짜 칸이 아예 없으면 제목 앞에 UNDATED 를 붙인다.
 """
 from __future__ import annotations
 
@@ -27,6 +28,9 @@ TOOL_NAMES = ("web_search", "read_web_page")
 GUIDE = f"""- 웹 검색(web_search): 제목과 발췌만 나옵니다. 중요한 내용은 read_web_page 로 본문을 읽고 확인합니다.
 - 웹 문서(read_web_page): HTML 과 일반 글만 읽습니다(PDF 는 읽지 못함). SEC 공시는 SEC 도구로 읽습니다.
 - 제목에 {UNDATED} 이 붙은 자료는 기준일까지 나온 것인지 알 수 없습니다. 다른 자료로 확인하고, 그 자료만 있으면 날짜를 확인하지 못했다고 씁니다."""
+
+
+_UNREAD = "날짜 칸을 읽지 못함: "
 
 
 class _Blocked(FetchError):
@@ -81,6 +85,9 @@ def build(search: TavilyClient, fetcher: PageFetcher, blocklist: Blocklist, log:
                 refuse("web_search", "검색 결과", url, reason)
                 continue
             stated = parse_day(x.get("published_date"))
+            if stated is None and str(x.get("published_date") or "").strip():
+                refuse("web_search", "검색 결과", url, _UNREAD + str(x["published_date"])[:80])
+                continue
             days = [d for d in (stated, _url_day(url)) if d]
             hinted[str(u)] = max(days, default=None)
             if any(d > until for d in days):
@@ -119,16 +126,19 @@ def build(search: TavilyClient, fetcher: PageFetcher, blocklist: Blocklist, log:
         except FetchError as e:
             raise ToolError(str(e)) from e
         if page.content_type == "text/plain":
-            title, text, days = "", page.text, []
+            title, text, days, unread = "", page.text, [], []
         else:
             doc = parse_html(page.text)
-            title, text, days = doc.title, doc.text, doc.published + doc.modified
+            title, text, days, unread = doc.title, doc.text, doc.published + doc.modified, doc.unread_dates
         if reason := blocklist.text(page.text) or blocklist.text(f"{title}\n{text}"):
             refuse("read_web_page", "본문", page.url, reason)
             raise ToolError("이 조사에서 쓸 수 없는 문서입니다. 다른 자료를 찾으세요.")
         if days and max(days) > ctx.as_of:
             refuse("read_web_page", "본문", page.url, f"기준일 뒤 자료({max(days).isoformat()})")
             raise ToolError("기준일 뒤에 나왔거나 고친 문서라 읽지 않습니다.")
+        if unread:
+            refuse("read_web_page", "본문", page.url, _UNREAD + unread[0][:80])
+            raise ToolError("문서의 날짜를 읽을 수 없어 기준일까지 나온 것인지 확인하지 못했습니다. 다른 자료를 찾으세요.")
         days = days or [d for d in (_url_day(page.url), hinted.get(page.url), hinted.get(str(parse_url(url)))) if d]
         if not days and (d := parse_day(page.last_modified)) and d <= ctx.as_of:
             days = [d]  # 그 뒤로 바뀌지 않았다는 서버의 표시. 기준일 뒤면 요청마다 새로 만드는 문서일 수 있어 보지 않는다
