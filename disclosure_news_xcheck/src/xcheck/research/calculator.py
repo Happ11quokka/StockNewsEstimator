@@ -63,7 +63,8 @@ def resolve(x: CalcInput, evidence: Evidence | None) -> Value:
     if not spots:
         raise ToolError(f"{evidence.id} 의 본문에 없는 글입니다: {quote[:80]}")
     inside = [n for n in find_numbers(text) if not n.label and any(s <= n.start and n.end <= s + len(quote) for s in spots)]
-    hits = [n for n in inside if re.sub(r"\s", "", number) in (re.sub(r"\s", "", n.text), re.sub(r"\s", "", n.digits))]
+    wanted = {re.sub(r"\s", "", number), re.sub(r"[\s()$]", "", number)}  # 표의 (10,069) 는 괄호째 적어도 받는다
+    hits = [n for n in inside if wanted & {re.sub(r"\s", "", n.text), re.sub(r"\s", "", n.digits)}]
     if not hits:
         raise ToolError(f"quote 안에 '{number}' 라는 수치가 없습니다. 있는 수치: {', '.join(n.text for n in inside[:15]) or '없음'}")
     if any(n.unclear_sign for n in hits):
@@ -76,8 +77,7 @@ def resolve(x: CalcInput, evidence: Evidence | None) -> Value:
         if not units:
             raise ToolError(f"'{n.text}' 의 단위를 근거에서 확인할 수 없어 계산하지 않습니다.")
         if x.unit:
-            want = parse_unit(x.unit)
-            units = tuple(u for u in units if u == want)
+            units = _pick_unit(x.unit, units)
             if not units:
                 raise ToolError(f"단위가 근거와 다릅니다: {x.unit}. 근거의 단위: {_units(n.units)}")
         if len(units) > 1:
@@ -87,6 +87,15 @@ def resolve(x: CalcInput, evidence: Evidence | None) -> Value:
         raise ToolError("같은 글이 여러 곳에 있고 값이 다릅니다. quote 를 더 길게 옮기세요.")
     (amount, unit), = found
     return Value("", f"{amount:f}", unit, quote)
+
+
+def _pick_unit(text: str, units: tuple) -> tuple:
+    """고른 단위. 오류 문구가 보여 준 표기(1,000,000×달러)도 받고, 배수 없이 '달러' 라고만 해도 후보가 하나면 받는다."""
+    shown, want = re.sub(r"\s", "", text), parse_unit(text)
+    if hit := tuple(u for u in units if u == want or _units((u,)) == shown):
+        return hit
+    same = tuple(u for u in units if want and want[1] == 1 and u[0] == want[0])
+    return same if len(same) == 1 else ()
 
 
 def _units(units: tuple) -> str:
