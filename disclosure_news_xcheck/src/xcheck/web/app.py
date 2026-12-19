@@ -432,7 +432,7 @@ def report_start(req: ReportRequest) -> dict:
             raise HTTPException(404, "기사 없음")
         kind, code = "news", req.stock_code or a["stock_code"] or ""
         news = {"title": a["title"] or "", "text": a["text"] or a["title"] or "", "url": a["url"] or "",
-                "date": (a["published_at"] or a["as_of"] or "")[:10]}
+                "date": (a["published_at"] or a["as_of"] or "")[:10], "summary": True}  # 저장된 글은 검색 요약이다
     elif valuation_news.only_link(text):
         return {"kind": "need_text", "message": "링크의 기사는 읽어 오지 않습니다. 기사 본문을 붙여 넣어 주세요."}
     elif valuation_news.looks_like_news(text):

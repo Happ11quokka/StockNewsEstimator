@@ -95,16 +95,13 @@ class ReportJobs:
         self.clock, self._max = clock, max_running
         self._lock = threading.RLock()
         self._live: dict[str, dict] = {}   # 이 프로세스에서 도는 문서
-        self._recovered: set = set()
 
     # ---------- 조회 ----------
 
     def store(self, paths: Paths) -> ReportStore:
         with self._lock:
             store = ReportStore(paths.reports)
-            if paths.reports not in self._recovered:
-                self._recovered.add(paths.reports)
-                store.recover(self.clock())
+            store.recover(self.clock(), set(self._live))
             return store
 
     def _doc(self, id: str, paths: Paths) -> dict | None:
@@ -150,7 +147,7 @@ class ReportJobs:
     def start(self, kind: str, company: CorpEntry, *, news: dict | None, fresh: bool, paths: Paths, ledger: CostLedger,
               tools: Tools) -> dict:
         """kind valuation / news. 같은 기업의 가치평가가 돌거나 선택을 기다리면 그것을, 오늘 만든 것이 있으면 그것을 돌려준다
-        (fresh 면 돌고 있는 것만). 뉴스 보고서도 같은 기사로 오늘 만든 것이 있으면 그것을 준다. news 가 있는 가치평가는 그 뉴스를 근거로 넣으므로 늘 새로 만든다."""
+        (fresh 면 돌고 있는 것만). 뉴스 보고서도 같은 기사로 도는 것이나 오늘 끝까지 조사한 것이 있으면 그것을 준다. news 가 있는 가치평가는 그 뉴스를 근거로 넣으므로 늘 새로 만든다."""
         now = self.clock().astimezone(KST)
         with self._lock:
             store = self.store(paths)
@@ -164,7 +161,9 @@ class ReportJobs:
                         return {"kind": "existing", "report": self.get(doc["id"], paths)}
             elif not fresh:  # 같은 기사로 오늘 만든 것이 있으면 다시 돈을 쓰지 않는다
                 for doc in store.all(stock_code=company.stock_code):
-                    if (doc["kind"], doc["news"], doc["as_of"]) == (kind, news, now.date().isoformat()) and doc["status"] in ("running", "done"):
+                    if doc["kind"] == kind and doc["news"] == news and (
+                            doc["status"] == "running" or doc["status"] == "done" and not doc["missing"]
+                            and doc["as_of"] == now.date().isoformat()):
                         return {"kind": "existing", "report": self.get(doc["id"], paths)}
             cap = stages.VALUATION_CAP if kind == "valuation" else stages.NEWS_CAP
             doc = {"id": uuid.uuid4().hex[:12], "kind": kind, "status": "running", "company": public_company(
@@ -274,7 +273,7 @@ class ReportJobs:
     def _news_evidence(self, doc: dict, run: Run) -> str | None:
         if not (news := doc["news"]):
             return None
-        return run.evidence.add(kind=stages.NEWS_KIND, title=news["title"] or "제목 없음", date=news.get("date") or "",
+        return run.evidence.add(kind=stages.NEWS_KIND, title=(news["title"] or "제목 없음") + (" (본문이 아니라 검색 요약)" if news.get("summary") else ""), date=news.get("date") or "",
                                 url=news.get("url") or "", content=news["text"]).id
 
     def _first(self, doc, store, run, toolset, company, as_of, tools) -> str:

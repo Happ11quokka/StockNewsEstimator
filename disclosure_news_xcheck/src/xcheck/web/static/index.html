@@ -265,7 +265,7 @@ function drawNews(){
     </div>`).join("") + (rows.length>200 ? `<div class="empty">앞 200건만 표시합니다. 기업·판정으로 좁혀 보세요.</div>` : "")
     || `<div class="empty">조건에 맞는 기사가 없습니다.</div>`;
   document.querySelectorAll("#nlist .item").forEach(el => el.onclick = ev => {
-    if (ev.target.closest(".detail")) return; toggleArticle(el); });
+    if (ev.composedPath().some(x => x.classList?.contains("detail"))) return; toggleArticle(el); });  // 누른 버튼이 이미 화면에서 빠졌을 수 있다
 }
 async function toggleArticle(el){
   const open = $(".detail", el); if (open){ open.remove(); return; }
@@ -282,7 +282,7 @@ async function toggleArticle(el){
       <button class="btn" id="eng-${a.id}">xcheck 엔진으로 다시 검증</button>
       <button class="btn ghost" id="rep-${a.id}">영향 보고서 만들기 (최대 ${REPORT_CAP.news})</button>
       <span class="note" style="margin:0">기준일 ${esc(a.as_of)} · 기준일 이후 공시는 근거로 쓰지 않습니다</span>
-    </div><div id="repout-${a.id}" role="status"></div><div id="engout-${a.id}"></div>`;
+    </div><p class="note">영향 보고서는 이 기사의 제목과 요약만 읽고 공시와 맞춰 봅니다. 본문 전체로 만들려면 보고서 탭에 본문을 붙여 넣으세요.</p><div id="repout-${a.id}" role="status"></div><div id="engout-${a.id}"></div>`;
   el.appendChild(d);
   const rep = $(`#rep-${a.id}`);
   rep.onclick = async () => { rep.disabled = true; try{ await startReport({article_id: a.id}, `#repout-${a.id}`); }finally{ rep.disabled = false; } };
@@ -911,11 +911,15 @@ async function renderReports(id){
     b.disabled = true; try{ await api(`/api/reports/${b.closest("li").dataset.id}`, {method:"DELETE"}); route(); }catch(e){ b.textContent = e.message; } });
 }
 async function startReport(body, box = "#rp-msg"){
-  const go = $("#rp-go"), say = html => { const o = $(box); if (o) o.innerHTML = html; };
+  const from = location.hash, go = $("#rp-go"), say = html => { const o = $(box); if (o) o.innerHTML = html; };
   if (go) go.disabled = true; say(`<p class="rbox small dots">확인하는 중</p>`);
   try{
     const a = await jpost("/api/reports", body);
-    if (a.report){ rstate.text = ""; location.hash = `report/${a.report.id}`; return; }
+    if (a.report){
+      if (body.text) rstate.text = "";
+      if (location.hash === from) location.hash = `report/${a.report.id}`;  // 기다리는 동안 다른 화면으로 갔으면 그대로 둔다
+      else say(`<p class="rbox info">보고서를 만들고 있습니다. <a href="#report/${esc(a.report.id)}">열기</a></p>`);
+      return; }
     const list = a.candidates || a.similar || [];
     say(`<div class="rbox ${list.length ? "info" : "warn"}"><b>${esc(a.message || (a.candidates ? "어느 기업의 보고서를 만들까요?" : "맞는 상장사를 찾지 못했습니다"))}</b>
       ${list.length ? `<div class="rrow">${list.map(c => `<button type="button" class="chip" data-code="${esc(c.stock_code)}">${esc(c.corp_name)} ${esc(c.stock_code)}</button>`).join("")}</div>` : ""}</div>`);
@@ -988,9 +992,9 @@ function drawDoc(d){
 }
 async function drawNewsDoc(d){
   const t = drawText(d, [["facts","뉴스가 전한 내용"],["checked","공시와 맞춰 본 결과"],["scale","규모"],["effects","가치평가에서 바뀌는 가정"],["unknowns","확인하지 못한 점"]]);
-  $("#view").innerHTML = `<div id="report">${docHead(d)}<section class="card">${t.head}${d.missing ? `<div class="rbox warn">조사가 중간에 멈췄습니다: ${esc(d.missing)}</div>` : ""}${t.body}</section>
+  $("#view").innerHTML = `<div id="report">${docHead(d)}<section class="card">${t.head}${d.news.summary ? `<div class="rbox">기사 본문이 아니라 제목과 검색 요약만 읽고 만든 보고서입니다.</div>` : ""}${d.missing ? `<div class="rbox warn">조사가 중간에 멈췄습니다: ${esc(d.missing)}</div>` : ""}${t.body}</section>
     <section class="card noprint"><h2>가치평가로 이어가기</h2><div id="rp-saved"></div><div class="rrow"><button class="btn" id="rp-go">이 뉴스를 넣어 가치평가 시작 (최대 ${REPORT_CAP.valuation})</button><button class="btn ghost" onclick="window.print()">인쇄 · PDF 저장</button></div><div id="rp-msg" role="status"></div></section>
-    ${drawPast(d)}<section class="card"><details><summary>보낸 뉴스</summary><p class="memo utext">${esc(d.news.text)}</p></details>${t.sources}<p class="small" style="margin-top:12px">문장의 수치가 붙은 출처에 있는지는 코드로 맞춰 봤습니다. 문장의 뜻이 맞는지는 링크를 열어 확인하세요.</p></section></div>`;
+    ${drawPast(d)}<section class="card"><details><summary>${d.news.summary ? "읽은 기사 요약" : "보낸 뉴스"}</summary><p class="memo utext">${esc(d.news.text)}</p></details>${t.sources}<p class="small" style="margin-top:12px">문장의 수치가 붙은 출처에 있는지는 코드로 맞춰 봤습니다. 문장의 뜻이 맞는지는 링크를 열어 확인하세요.</p></section></div>`;
   $("#rp-go").onclick = () => startReport({from_report: d.id});
   const gen = rstate.gen, saved = (await api("/api/reports")).find(r => r.kind === "valuation" && r.status === "done" && r.per_share != null && r.company.stock_code === d.company.stock_code);
   if (saved && gen === rstate.gen && $("#rp-saved")) $("#rp-saved").innerHTML = `<p class="small">저장된 가치평가(${esc(saved.as_of)}, 주당 ${perShare(saved.per_share)})가 있습니다. <a href="#report/${esc(saved.id)}">열어서 가정을 바꾸면</a> 주당 가치가 얼마나 달라지는지 무료로 계산합니다.</p>`;

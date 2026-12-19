@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 WAIT_TTL = timedelta(days=7)
-INTERRUPTED = "서버가 다시 시작돼 멈췄습니다."
+INTERRUPTED = "서버가 다시 시작됐거나 결과를 저장하지 못해 멈췄습니다."
 
 
 class ReportStore:
@@ -59,11 +59,13 @@ class ReportStore:
             con.commit()
             return cur.rowcount > 0
 
-    def recover(self, now: datetime) -> None:
-        """서버가 시작할 때: 돌다 끊긴 것을 정리한다. 이미 고른 시나리오가 있으면 다시 기다림으로 돌려 이어갈 수 있게 한다.
+    def recover(self, now: datetime, alive: set[str]) -> None:
+        """돌고 있다고 적혀 있지만 실제로 도는 것(alive)에 없는 문서를 정리한다: 서버가 다시 떴거나 마지막 저장이 실패한 것. 이미 고른 시나리오가 있으면 다시 기다림으로 돌려 이어갈 수 있게 한다.
         끊긴 실행이 쓴 금액은 마지막으로 적힌 값만 안다."""
-        for doc in self.all():
-            if doc["status"] == "running":
+        with closing(self._con()) as con:
+            rows = con.execute("select doc from reports where status='running'").fetchall()
+        for doc in (json.loads(r[0]) for r in rows):
+            if doc["id"] not in alive:
                 doc["status"] = "waiting" if doc.get("menu") else "error"
                 doc["error"] = {"stage": doc.get("stage") or "시작", "message": INTERRUPTED}
                 self.update(doc, now)

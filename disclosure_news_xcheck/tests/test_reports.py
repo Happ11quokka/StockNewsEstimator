@@ -337,14 +337,45 @@ def test_site_article_starts_a_report_once_a_day(site, monkeypatch):
            "published_at": "2026-10-02T11:12:00+09:00", "as_of": "2026-10-02"}
     monkeypatch.setattr(web_app, "data", lambda: SimpleNamespace(article=lambda i: art if i == "a-1" else None))
     d = site.settled(site.post(article_id="a-1"))
-    assert d["status"] == "done" and d["news"] == {"title": art["title"], "text": art["text"], "url": art["url"], "date": "2026-10-02"}
+    assert d["status"] == "done" and d["news"] == {"title": art["title"], "text": art["text"], "url": art["url"], "date": "2026-10-02", "summary": True}
     calls = len(site.llm.requests)
     again = site.post(article_id="a-1")
     assert again["kind"] == "existing" and again["report"]["id"] == d["id"] and len(site.llm.requests) == calls
+    assert "검색 요약" in site.llm.of("agent")[0]["messages"][0]["content"]
     site.post(article_id="a-2", status=404)
     site.clock.now += timedelta(days=1)
     tomorrow = site.post(article_id="a-1")
     assert tomorrow["kind"] == "job" and site.settled(tomorrow)["id"] != d["id"]
+
+
+def test_unfinished_news_report_is_not_reused_but_a_running_one_is_even_past_midnight(site):
+    d = site.settled(site.post(text=NEWS))
+    store = ReportStore(site.paths.reports)
+    store.update({**store.get(d["id"]), "missing": "조사 금액이 떨어져 중간에 멈춤"}, site.clock())
+    gate, entered = threading.Event(), threading.Event()
+
+    def held():
+        entered.set()
+        assert gate.wait(20)
+        return NEWS_TEXT
+    site.llm = Writer(news=held)
+    site.clock.now = datetime(2026, 12, 19, 23, 59, tzinfo=KST)
+    a = site.post(text=NEWS)
+    try:
+        assert a["kind"] == "job" and entered.wait(20)
+        site.clock.now += timedelta(minutes=5)
+        assert site.post(text=NEWS)["report"]["id"] == a["report"]["id"]
+    finally:
+        gate.set()
+    site.settled(a)
+
+
+def test_lost_final_save_does_not_leave_a_report_running_forever(site, monkeypatch):
+    real = ReportStore.update
+    monkeypatch.setattr(ReportStore, "update", lambda self, doc, now: (_ for _ in ()).throw(OSError("disk")) if doc["status"] == "done" else real(self, doc, now))
+    assert site.settled(site.post(text=NEWS))["status"] == "error"
+    monkeypatch.setattr(ReportStore, "update", real)
+    assert site.post(text=NEWS)["kind"] == "job"
 
 
 def test_news_input_is_sorted_out_without_the_llm(site):
