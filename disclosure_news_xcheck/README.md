@@ -197,6 +197,7 @@ uv run uvicorn xcheck.api:app         # POST /verify, GET /health(모델 ID·데
 uv run xcheck eval --split dev        # 기본 dry-run(어림 비용), --send 로 실제 실행
 uv run xcheck gate                    # 통과 기준·테스트 접근 횟수
 uv run xcheck findver --split testmini --mode engine   # 외부 벤치마크 (dry-run)
+uv run xcheck research --company 삼성중공업 --question "수주 상황은?"   # 종합 분석 (dry-run, --send 로 실제 실행)
 ```
 
 경로 기본값은 [`src/xcheck/config.py`](src/xcheck/config.py)에 있고, `XCHECK_DART_DB` · `XCHECK_NEWS_XLSX` · `XCHECK_DATA_DIR` 환경변수로 바꿀 수 있습니다. 라벨·캐시·평가 산출물(`data/`, `runs/eval/`)은 git에 넣지 않고, 실험 로그(`runs/experiments.jsonl`)·테스트 접근 기록·통과 기준·분할 manifest만 커밋합니다.

@@ -1,0 +1,107 @@
+"""`xcheck research`: 기업과 질문으로 종합 분석 보고서를 만든다. 기본은 dry-run, --send 일 때만 API 를 부른다.
+
+    xcheck research --company 삼성중공업 --question "수주 상황은?" --send
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import date
+
+from xcheck import config
+from xcheck.timeutil import now_kst
+
+from .agent import MAX_CALLS, MAX_TOKENS, MAX_TOOL_CALLS, model
+from .core import DEFAULT_QUESTION, MODES, Deps, research
+from .korea import KoreaToolset
+from .types import Company, ProgressEvent, ResearchResult
+
+STATUS = {"started": "시작", "finished": "끝", "failed": "실패"}
+
+
+def add_parser(sub) -> None:
+    p = sub.add_parser("research", help="종합 분석: 공시와 뉴스를 조사해 근거가 달린 보고서를 쓴다")
+    p.add_argument("--company", required=True, help="기업명, 약칭 또는 종목코드")
+    p.add_argument("--question", default="", help=f"질문 (기본: {DEFAULT_QUESTION})")
+    p.add_argument("--as-of", type=date.fromisoformat, help="기준일 YYYY-MM-DD (기본: 오늘, KST)")
+    p.add_argument("--mode", choices=MODES, default="single")
+    p.add_argument("--json", action="store_true", help="결과 전체를 JSON 으로 출력")
+    p.add_argument("--send", action="store_true", help="실제로 API 를 부른다(비용 발생). 없으면 계획만 출력")
+    p.set_defaults(func=cmd)
+
+
+def make_deps() -> Deps:
+    from xcheck.dart_api.command import make_client
+    from xcheck.llm import LLM
+    from xcheck.news_api import NaverHubNewsClient
+
+    missing = [k for k in ("ANTHROPIC_API_KEY", "DART_API_KEY", "NAVER_HUB_CLIENT_ID", "NAVER_HUB_CLIENT_SECRET")
+               if not os.environ.get(k)]
+    if missing:
+        raise SystemExit(f"{', '.join(missing)} 가 없습니다 (.env 확인)")
+    return Deps(llm=LLM.from_env(), toolset=KoreaToolset(make_client(), NaverHubNewsClient.from_env()))
+
+
+def find_company(query: str, dart) -> Company | None:
+    """상장사 목록(없으면 DART 에서 받음)에서 기업 하나. 못 정하면 후보를 표준오류에 쓰고 None."""
+    from xcheck.company_search import Candidates, CompanyFinder, Found, default_aliases
+    from xcheck.dart_api.corp_codes import load_corp_list, update_corp_list
+
+    path = config.DATA_DIR / "live" / "corp_list.json"
+    if load_corp_list(path) is None:
+        update_corp_list(dart, path)
+    entries, _ = load_corp_list(path)
+    hit = CompanyFinder(entries, default_aliases()[0]).find(query)
+    if isinstance(hit, Found):
+        c = hit.company
+        return Company(c.corp_name, c.stock_code, c.corp_code)
+    near = hit.candidates if isinstance(hit, Candidates) else hit.similar
+    print(f"기업을 하나로 정하지 못했습니다: {query}", file=sys.stderr)
+    for c in near:
+        print(f"  {c.stock_code} {c.corp_name}", file=sys.stderr)
+    return None
+
+
+def render(r: ResearchResult) -> str:
+    out = [f"# {r.company.name} 종합 분석", f"질문: {r.question}", f"기준일: {r.as_of.isoformat()}"]
+    if r.report:
+        for head, rows in r.report.sections():
+            out += ["", f"## {head}"]
+            out += [f"- [{s.kind}] {s.text}" + (f" ({', '.join(s.evidence_ids)})" if s.evidence_ids else "")
+                    for s in rows] or ["- 없음"]
+    else:
+        out += ["", f"보고서를 만들지 못했습니다. {r.error.stage} 단계: {r.error.message}"]
+        out += [f"\n## 조사 메모 ({f.agent})\n{f.text}" for f in r.findings]
+    out += ["", "## 근거"]
+    out += [f"- {e.id} {e.kind} · {e.title} · {e.date} · {e.url}" for e in r.evidence] or ["- 없음"]
+    out += ["", "## 사용량"]
+    out += [f"- {agent}: 호출 {u['calls']}회, 입력 {u['input_tokens']:,} · 출력 {u['output_tokens']:,} 토큰, "
+            f"${u['cost_usd']:.4f}, {u['seconds']:.0f}초" for agent, u in r.usage_by_agent().items()]
+    out.append(f"- 전체 {r.seconds:.0f}초, ${r.cost_usd:.4f}, 종료 이유: {r.stop_reason}")
+    return "\n".join(out)
+
+
+def _progress(e: ProgressEvent) -> None:
+    print(f"  [{e.agent}] {e.stage} {STATUS.get(e.status) or e.tool}", file=sys.stderr)
+
+
+def cmd(args: argparse.Namespace) -> int:
+    as_of = args.as_of or now_kst().date()
+    if not args.send:
+        print(f"dry-run: {args.company} · 질문 \"{args.question.strip() or DEFAULT_QUESTION}\" · 기준일 {as_of} · "
+              f"{args.mode} · {model()}\n조사 호출 최대 {MAX_CALLS}회(호출당 출력 {MAX_TOKENS:,} 토큰), "
+              f"도구 최대 {MAX_TOOL_CALLS}회, 종합 1회. 금액 상한은 아직 없습니다. 보내려면 --send")
+        return 0
+    deps = make_deps()
+    company = find_company(args.company, deps.toolset.dart)
+    if company is None:
+        return 2
+    try:
+        r = research(args.question, company, as_of, args.mode, _progress, deps=deps)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
+    print(json.dumps(r.to_json(), ensure_ascii=False, indent=2) if args.json else render(r))
+    return 0 if r.report else 1

@@ -1,10 +1,17 @@
-"""계층: OpenDART 수집(xcheck.dart_api)은 웹(xcheck.web)을 import 하지 않는다."""
+"""계층: OpenDART 수집(xcheck.dart_api)과 종합 분석(xcheck.research)은 웹(xcheck.web)을 import 하지 않는다."""
 import subprocess
 import sys
 
+import pytest
 
-def test_dart_api_does_not_import_web():
-    code = ("import sys, xcheck.dart_api, xcheck.dart_api.corp_codes, xcheck.dart_api.sync, xcheck.dart_api.client;"
+
+DART_API = "xcheck.dart_api, xcheck.dart_api.corp_codes, xcheck.dart_api.sync, xcheck.dart_api.client"
+RESEARCH = ", ".join(f"xcheck.research{m}" for m in ("", ".agent", ".cli", ".core", ".korea", ".synthesis", ".types"))
+
+
+@pytest.mark.parametrize("modules", [DART_API, RESEARCH + ", xcheck.company_search"])
+def test_does_not_import_web(modules):
+    code = (f"import sys, {modules};"
             "bad = sorted(m for m in sys.modules if m.startswith('xcheck.web'));"
             "print(bad); sys.exit(1 if bad else 0)")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)

@@ -1,0 +1,187 @@
+"""종합 분석이 주고받는 값: 기업, 근거, 보고서, 진행 보고, 결과, 도구 묶음의 약속."""
+from __future__ import annotations
+
+import threading
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict
+
+
+class ToolError(Exception):
+    """도구가 모델에게 그대로 보여 줘도 되는 실패 사유. 다른 예외는 종류 이름만 전달된다(주소에 API 키가 있을 수 있다)."""
+
+
+class StageError(Exception):
+    """한 단계(조사, 종합)가 결과를 내지 못했다."""
+
+    def __init__(self, stage: str, message: str):
+        super().__init__(message)
+        self.stage, self.message = stage, message
+
+
+@dataclass(frozen=True)
+class Company:
+    name: str
+    stock_code: str = ""
+    corp_code: str = ""  # OpenDART 고유번호(한국 도구만 쓴다)
+
+
+@dataclass(frozen=True)
+class Evidence:
+    id: str
+    kind: str  # 공시 목록 / 공시 원문 / 뉴스 …
+    title: str
+    date: str  # YYYY-MM-DD
+    url: str
+    content: str = ""  # 인용할 내용
+    source_id: str = ""  # 원자료 번호(DART 접수번호 등)
+
+
+class EvidenceStore:
+    """실행 하나의 근거 저장소. 여러 에이전트가 동시에 써도 ID 가 겹치지 않고, 같은 자료는 같은 ID 를 받는다."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._by_key: dict[tuple, Evidence] = {}
+
+    def add(self, *, kind: str, title: str, date: str, url: str, content: str = "", source_id: str = "") -> Evidence:
+        key = (kind, title, date, url, content, source_id)
+        with self._lock:
+            if key not in self._by_key:
+                self._by_key[key] = Evidence(f"E{len(self._by_key) + 1}", *key)
+            return self._by_key[key]
+
+    def all(self) -> list[Evidence]:
+        with self._lock:
+            return list(self._by_key.values())
+
+    def find(self, *, kind: str, source_id: str) -> Evidence | None:
+        return next((e for e in self.all() if e.kind == kind and e.source_id == source_id), None)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Sentence(_Strict):
+    text: str
+    kind: Literal["사실", "해석"]
+    evidence_ids: list[str]
+
+
+class Report(_Strict):
+    """칸의 순서가 보고서의 순서다."""
+    conclusion: Sentence
+    news_regulation: list[Sentence]
+    filings_finance: list[Sentence]
+    business_impact: list[Sentence]
+    conflicts: list[Sentence]
+    unknowns: list[Sentence]
+
+    def sections(self) -> list[tuple[str, list[Sentence]]]:
+        return [("한 줄 결론", [self.conclusion]), ("뉴스·규제", self.news_regulation),
+                ("공시·재무", self.filings_finance), ("사업 영향", self.business_impact),
+                ("어긋나는 점", self.conflicts), ("확인 못 한 점", self.unknowns)]
+
+    def sentences(self) -> list[Sentence]:
+        return [s for _, rows in self.sections() for s in rows]
+
+
+@dataclass(frozen=True)
+class CallRecord:
+    """LLM 호출 하나."""
+    agent: str
+    stage: str
+    model: str
+    usage: dict[str, int]
+    cost_usd: float
+    seconds: float
+    stop_reason: str
+
+
+@dataclass(frozen=True)
+class ProgressEvent:
+    """진행 보고 하나. 모델의 생각이나 도구 결과는 담지 않는다."""
+    agent: str
+    stage: str  # 조사 / 종합
+    status: Literal["started", "tool", "finished", "failed"]
+    tool: str | None = None
+    round: int = 1
+
+
+@dataclass(frozen=True)
+class Findings:
+    """에이전트 하나의 조사 메모. 메모가 비어 있어도 모은 근거는 저장소에 남는다."""
+    agent: str
+    text: str
+    stop_reason: str  # completed / max_calls / max_tokens
+
+
+@dataclass(frozen=True)
+class Missing:
+    """보고서에서 빠진 영역과 이유."""
+    area: str
+    reason: str
+
+
+@dataclass
+class ResearchResult:
+    question: str
+    company: Company
+    as_of: date
+    mode: str
+    started_at: datetime
+    seconds: float
+    stop_reason: str  # completed / max_calls / max_tokens / failed
+    report: Report | None = None
+    findings: list[Findings] = field(default_factory=list)
+    evidence: list[Evidence] = field(default_factory=list)
+    missing: list[Missing] = field(default_factory=list)
+    calls: list[CallRecord] = field(default_factory=list)
+    error: StageError | None = None
+
+    @property
+    def cost_usd(self) -> float:
+        return round(sum(c.cost_usd for c in self.calls), 6)
+
+    def usage_by_agent(self) -> dict[str, dict]:
+        """에이전트 → 호출 수, 토큰, 비용, LLM 을 기다린 시간."""
+        out: dict[str, dict] = {}
+        for c in self.calls:
+            row = out.setdefault(c.agent, {"calls": 0, "cost_usd": 0.0, "seconds": 0.0, **dict.fromkeys(c.usage, 0)})
+            row["calls"] += 1
+            row["cost_usd"] = round(row["cost_usd"] + c.cost_usd, 6)
+            row["seconds"] = round(row["seconds"] + c.seconds, 2)
+            for k, v in c.usage.items():
+                row[k] += v
+        return out
+
+    def to_json(self) -> dict:
+        return {
+            "question": self.question, "company": asdict(self.company), "as_of": self.as_of.isoformat(),
+            "mode": self.mode, "started_at": self.started_at.isoformat(timespec="seconds"), "seconds": self.seconds,
+            "stop_reason": self.stop_reason, "cost_usd": self.cost_usd,
+            "report": self.report.model_dump() if self.report else None,
+            "findings": [asdict(f) for f in self.findings], "evidence": [asdict(e) for e in self.evidence],
+            "missing": [asdict(m) for m in self.missing], "calls": [asdict(c) for c in self.calls],
+            "usage_by_agent": self.usage_by_agent(),
+            "error": {"stage": self.error.stage, "message": self.error.message} if self.error else None,
+        }
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    """도구가 실행마다 받는 것. 도구는 as_of 뒤의 자료를 돌려주지 않고, 돌려준 자료는 evidence 에 적는다."""
+    company: Company
+    as_of: date
+    evidence: EvidenceStore
+
+
+class Toolset(Protocol):
+    """자료 도구 묶음. 한국판은 xcheck.research.korea.KoreaToolset."""
+    guide: str  # 자료의 범위와 한계. 조사 프롬프트에 붙는다
+
+    def build(self, ctx: ToolContext) -> list:
+        """이번 실행에 쓸 도구(anthropic.beta_tool 로 만든 것)."""

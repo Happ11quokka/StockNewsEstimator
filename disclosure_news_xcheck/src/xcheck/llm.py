@@ -35,6 +35,7 @@ DEFAULT_MODELS = {
 # USD / 1M tokens (input, output, cache read). 캐시 쓰기(5분 TTL)는 입력 단가의 1.25배
 PRICES = {
     "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-sonnet-5": (2.00, 10.00, 0.20),  # Sonnet 5.5 거절 때 서버 쪽 fallback 이 쓰는 모델
     "claude-haiku-5-5": (0.10, 0.50, 0.01),
     "claude-opus-5-5": (4.00, 20.00, 0.20),
 }
@@ -76,6 +77,16 @@ USAGE_KEYS = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache
 
 def usage_of(message) -> dict[str, int]:
     return {k: getattr(message.usage, k, 0) or 0 for k in USAGE_KEYS}
+
+
+def message_cost(message) -> float:
+    """응답 하나의 비용. 서버 쪽 fallback 이 있었으면 거절된 시도까지 모델마다의 단가로 더한다
+    (message.usage 에는 답을 낸 시도만 있다)."""
+    attempts = getattr(message.usage, "iterations", None) or []
+    if any(a.type == "fallback_message" for a in attempts):
+        return round(sum(cost_usd(getattr(a, "model", None) or message.model,
+                                  {k: getattr(a, k, 0) or 0 for k in USAGE_KEYS}) for a in attempts), 6)
+    return cost_usd(message.model, usage_of(message))
 
 
 def response_text(message) -> str:
@@ -153,6 +164,17 @@ class LLM:
                    output=output, latency_s=latency)
         return output
 
+    def create(self, *, purpose: str, log: dict | None = None, **request):
+        """도구 루프처럼 대화를 직접 이어 가는 호출 한 번. 응답을 그대로 돌려준다(거절 확인은 부르는 쪽).
+        캐시하지 않는다. 비용 로그에는 log 의 칸(에이전트, 단계 등)을 덧붙인다."""
+        if self.offline:
+            raise LLMCacheMiss(f"오프라인 모드에서는 대화 호출을 할 수 없습니다({purpose}).")
+        t0 = time.monotonic()
+        resp = self.client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **request)
+        self._log(purpose, resp.model, "", usage_of(resp), cached=False, latency_s=round(time.monotonic() - t0, 2),
+                  cost=message_cost(resp), **(log or {}))
+        return resp
+
     @property
     def client(self):
         if self._client is None:
@@ -161,13 +183,13 @@ class LLM:
         return self._client
 
     def _log(self, purpose: str, model: str, key: str, usage: dict, *, cached: bool, latency_s: float,
-             batch: bool = False, **extra) -> None:
+             batch: bool = False, cost: float | None = None, **extra) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)
         line = {
             "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "purpose": purpose,
             "model": model, "key": key[:16], "cached": cached, "latency_s": latency_s, **usage,
-            "cost_usd": 0.0 if cached else cost_usd(model, usage, batch=batch),
-            **({"batch": True, **extra} if batch else {}),
+            "cost_usd": 0.0 if cached else cost_usd(model, usage, batch=batch) if cost is None else cost,
+            **({"batch": True} if batch else {}), **extra,
             **({"tag": self.tag} if self.tag else {}),
         }
         with self.log_path.open("a", encoding="utf-8") as f:

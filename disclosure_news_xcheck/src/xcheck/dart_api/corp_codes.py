@@ -1,4 +1,4 @@
-"""OpenDART 기업 고유번호 목록(corpCode.xml)에서 상장사만 골라 보관한다. 기업 찾기(xcheck.web.company_search)가 읽는다.
+"""OpenDART 기업 고유번호 목록(corpCode.xml)에서 상장사만 골라 보관한다. 기업 찾기(xcheck.company_search)가 읽는다.
 
     entries = parse_corp_codes(client.corp_code_xml())   # 종목코드가 있는 법인 = 상장사
     save_corp_list(path, entries, fetched_at=...)
