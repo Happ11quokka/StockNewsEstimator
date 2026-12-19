@@ -15,13 +15,14 @@ from xcheck.research import CAP_USD, MODES
 from . import grading
 from .frozen import Experiment
 from .schedule import Task
-from .sets import SETS
+from .sets import CLAUDE_GRADED, SETS
 
 RULES = ("primary", "strict")
 RULE_NAMES = {"primary": "대표(보고서가 없을 때만 오답)", "strict": "참고(실패·상한 도달도 오답)"}
-SET_NAMES = {"us": "미국(Finance Agent 공개 문항, Claude 채점)", "kr": "한국(공식 수치 문항, 규칙 채점)"}
-# 실제로 재기 전의 예상. 조사는 티켓 06 의 흉내($0.56~0.65), 채점은 입력 4천·출력 2천 토큰 어림
-EXPECTED_RUN_USD, EXPECTED_GRADE_USD = 0.60, 0.06
+SET_NAMES = {"us": "미국(Finance Agent 공개 문항, Claude 채점)", "kr": "한국(공식 수치 문항, 규칙 채점)",
+             "fb": "FinanceBench(공개 문항, Claude 채점)"}
+# 이 연구에서 재기 전의 예상. 조사는 2026-12-19 한국 기업 실제 실행 5건의 평균(티켓 09, 17), 채점은 입력 4천·출력 2천 토큰 어림
+EXPECTED_RUN_USD, EXPECTED_GRADE_USD = {"single": 0.10, "centralized": 0.48}, 0.06
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,12 @@ class Row:
     @property
     def result(self) -> dict:
         return self.saved["result"]
+
+
+def present(tasks: Iterable[Task]) -> list[str]:
+    """이 연구에 들어 있는 세트."""
+    have = {t.set for t in tasks}
+    return [s for s in SETS if s in have]
 
 
 def rows(exp: Experiment, tasks: Iterable[Task], run_id: str, grade_id: str) -> list[Row]:
@@ -75,14 +82,14 @@ def estimate(exp: Experiment, tasks: Sequence[Task], run_id: str | None, grade_i
         have = exp.result(run_id, t) if run_id else None
         if have and exp.grade(run_id, grade_id, t):
             continue
-        if t.set == "us" and not (have and have["result"]["report"] is None):
+        if t.set in CLAUDE_GRADED and not (have and have["result"]["report"] is None):
             g = graded or [EXPECTED_GRADE_USD]
             worst, expected, low, high = worst + grading.CAP_USD, expected + mean(g), low + min(g), high + max(g)
         if have:
             grade_only += 1
             continue
         todo += 1
-        m = measured.get((t.set, t.mode)) or [EXPECTED_RUN_USD]
+        m = measured.get((t.set, t.mode)) or [EXPECTED_RUN_USD[t.mode]]
         worst, expected, low, high = worst + CAP_USD, expected + mean(m), low + min(m), high + max(m)
     return {"runs": todo, "grade_only": grade_only, "worst_usd": round(worst, 2), "expected_usd": round(expected, 2),
             "observed_range_usd": [round(low, 2), round(high, 2)] if measured else None}
@@ -133,7 +140,7 @@ def tables(exp: Experiment, tasks: Sequence[Task], frozen: dict) -> dict:
         found = rows(exp, which, run_id, grade_id)
         return {"run_id": run_id, "grade_id": grade_id, "sets": {s: {
             **compare([x for x in found if x.task.set == s], len({t.id for t in which if t.set == s})),
-            "spending": {m: spending([x for x in found if (x.task.set, x.task.mode) == (s, m)]) for m in MODES}} for s in SETS}}
+            "spending": {m: spending([x for x in found if (x.task.set, x.task.mode) == (s, m)]) for m in MODES}} for s in present(tasks)}}
 
     return {"main": {**block(main, *ids), "pilot_included": not old},
             "pilot_separate": [block(pilot, *c) for c in (*old, ids) if rows(exp, pilot, *c)] if old else [],
@@ -162,7 +169,7 @@ def cost_text(exp: Experiment, tasks: Sequence[Task], frozen: dict) -> str:
     """방식별 비용과 남은 예상 비용. 채점 결과는 읽지 않는다."""
     found = rows(exp, tasks, frozen["run_id"], frozen["grade_id"])
     out = [f"설정 {frozen['run_id']}/{frozen['grade_id']}"]
-    for s in SETS:
+    for s in present(tasks):
         by = {m: spending([x for x in found if (x.task.set, x.task.mode) == (s, m)]) for m in MODES}
         out += ["", f"## {SET_NAMES[s]}", "", *spending_lines(by)]
     out += ["", "## 장부(버린 시도와 앞선 설정까지 모두)", ""]

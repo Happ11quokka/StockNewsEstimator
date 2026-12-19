@@ -34,7 +34,7 @@ SRC = config.ROOT / "src" / "xcheck"
 # 조사나 채점 결과를 바꿀 수 있는 코드. 주석만 바꿔도 해시가 바뀐다(모르고 섞는 것보다 낫다)
 # 실행이 닿는 모듈이 빠지면 tests/test_research_eval.py 의 시험이 깨진다
 RUN_SOURCES = ("research/*.py", "verify/*.py", "dart_api/*.py", "llm.py", "news_api.py", "timeutil.py", "fsutil.py", "config.py", "paths.py",
-               "krnum/data.py", "research_eval/kits.py", "research_eval/runner.py", "research_eval/schedule.py", "research_eval/sets.py")
+               "krnum/data.py", "research_eval/kits.py", "research_eval/runner.py", "research_eval/schedule.py", "research_eval/sets.py", "research_eval/financebench.py")
 GRADE_SOURCES = ("research_eval/grading.py", "krnum/grade.py")
 NOT_USED = ("cli.py",)  # 명령줄은 실행에 쓰이지 않는다
 
@@ -52,11 +52,11 @@ def _sources(patterns: tuple[str, ...]) -> dict[str, str]:
     return {p.relative_to(SRC).as_posix(): sha256(p.read_bytes()) for p in files}
 
 
-def compute(bench: Bench, db_sha256: str) -> dict:
+def compute(bench: Bench, db_sha256: str | None) -> dict:
     """지금 코드와 환경의 설정. run_id 와 grade_id 는 각 부분의 해시다."""
     model = agent.model()
     run = {
-        "questions": {**{k: v for k, v in bench.hashes.items() if k != "kr_gold"},
+        "questions": {**{k: v for k, v in bench.hashes.items() if k != "kr_gold" and k != "fb_corpus"},
                       "pilot": digest(bench.pilot), "order": digest([vars(t) for t in schedule(bench.ids, bench.pilot)]),
                       "order_seed": ORDER_SEED,
                       "tasks": digest({f"{s}/{i.id}": core.task_text(i.question, i.company, i.as_of)
@@ -67,18 +67,18 @@ def compute(bench: Bench, db_sha256: str) -> dict:
             "점검": centralized.REVIEW_SYSTEM, "종합": synthesis.SYSTEM, "보고서 형식": types.Report.model_json_schema()}.items()},
         "models": {"research": model, "fallback": list(FALLBACK_MODELS.get(model, ())), "engine": model_for("extract"),
                    "beta": FALLBACK_BETA},
-        "tools": {name: digest(spec) for name, spec in describe_toolsets().items()},
+        "tools": {name: digest(spec) for name, spec in describe_toolsets(bench.items).items()},
         "limits": {"modes": list(MODES), "run_cap_usd": CAP_USD, "synthesis_usd": SYNTHESIS_USD, "time_limit_s": TIME_LIMIT_S,
                    "max_calls": agent.MAX_CALLS, "max_tool_calls": agent.MAX_TOOL_CALLS, "max_tokens": agent.MAX_TOKENS,
                    "plan_max_tokens": centralized.PLAN_MAX_TOKENS, "review_max_tokens": centralized.REVIEW_MAX_TOKENS,
                    "synthesis_max_tokens": synthesis.MAX_TOKENS, "keep_usd": centralized.KEEP_USD,
                    "follow_up_usd": centralized.FOLLOW_UP_USD, "follow_up_extra_usd": centralized.FOLLOW_UP_EXTRA_USD, **US_LIMITS},
-        "data": {"dart_db": db_sha256},
+        "data": {"dart_db": db_sha256} if db_sha256 else {"fb_corpus": bench.hashes["fb_corpus"]},
         "packages": {p: version(p) for p in ("anthropic", "httpx", "pydantic")},
         "sources": _sources(RUN_SOURCES),
     }
     grade = {
-        "gold": {"us": bench.hashes["us"], "kr": bench.hashes["kr_gold"]},
+        "gold": {s: bench.hashes.get(f"{s}_gold") or bench.hashes[s] for s in bench.items},
         "us_grader": {"model": grading.MODEL, "fallback": list(FALLBACK_MODELS[grading.MODEL]), "effort": grading.EFFORT,
                       "max_tokens": grading.MAX_TOKENS, "cap_usd": grading.CAP_USD, "prompt": digest(grading.SYSTEM),
                       "schema": digest(grading.Verdicts.model_json_schema())},
@@ -124,13 +124,16 @@ class Experiment:
             raise FrozenError("고정한 공시 DB 가 없습니다. `xcheck research-eval freeze` 를 먼저 하세요")
         return sha256(self.db_path.read_bytes())
 
+    def _db_hash(self, bench: Bench) -> str | None:
+        return self.db_sha256() if "kr" in bench.items else None  # 공시 DB 는 한국 문항만 쓴다
+
     def frozen(self) -> dict | None:
         """지금 쓰는 고정 설정. 없으면 None."""
         return json.loads(self._frozen.read_text(encoding="utf-8"))[-1] if self._frozen.exists() else None
 
     def freeze(self, bench: Bench, *, source_db: Path, at: datetime, new_config: bool = False) -> dict:
         """지금 설정을 고정한다. 결과가 이미 있는데 설정이 다르면 new_config 없이는 거부한다."""
-        if not self.db_path.exists():
+        if "kr" in bench.items and not self.db_path.exists():
             if not source_db.exists():
                 raise FrozenError(f"공시 DB 가 없습니다({source_db.name}). 대조 엔진 도구가 쓰므로 먼저 받아야 합니다")
             self.folder.mkdir(parents=True, exist_ok=True)
@@ -139,7 +142,7 @@ class Experiment:
             with closing(sqlite3.connect(f"{source_db.resolve().as_uri()}?mode=ro", uri=True)) as a, closing(sqlite3.connect(tmp)) as b:
                 a.backup(b)
             tmp.replace(self.db_path)
-        now, before = compute(bench, self.db_sha256()), self.frozen()
+        now, before = compute(bench, self._db_hash(bench)), self.frozen()
         if before and (before["run_id"], before["grade_id"]) == (now["run_id"], now["grade_id"]):
             return before
         if before and any((self.folder / "runs").glob("*/*/*/result.json")) and not new_config:
@@ -155,7 +158,7 @@ class Experiment:
         before = self.frozen()
         if before is None:
             raise FrozenError("설정을 고정하지 않았습니다. `xcheck research-eval freeze` 를 먼저 하세요")
-        now = compute(bench, self.db_sha256())
+        now = compute(bench, self._db_hash(bench))
         if changed := [d for part in ("run", "grade") for d in differences(before[part], now[part], part)]:
             raise FrozenError("고정한 설정과 지금이 다릅니다: " + ", ".join(changed))
         return before

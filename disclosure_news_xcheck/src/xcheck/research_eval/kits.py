@@ -14,13 +14,14 @@ import time
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Callable, Iterable, Protocol
 
 from xcheck.dart_api.corp_codes import load_or_fetch
 from xcheck.llm import LLM
 from xcheck.news_api import NaverHubError, NaverHubNewsClient
 from xcheck.paths import Paths
 from xcheck.research import Budget, Company, Deps, EngineToolset, EvidenceStore, KoreaToolset, ToolContext, USToolset, us
+from xcheck.research.filing_corpus import CorpusToolset, load_company
 from xcheck.research.blocklist import BlockLog, Blocklist
 from xcheck.research.sec_client import CONTACT_ENV, SecClient
 from xcheck.research.web_client import MAX_BYTES, MAX_SECONDS, TavilyClient
@@ -157,12 +158,27 @@ class KoreaKit:
         return Company(item.company.name, item.company.stock_code, code)
 
 
-def describe_toolsets() -> dict[str, dict]:
-    """두 세트의 도구 설명·입력 형식, 안내 글, 역할 나누기. 네트워크를 쓰지 않는다(설정 해시용)."""
+class CorpusKit:
+    """FinanceBench: 내려받아 둔 그 기업의 공시만. 바깥 서비스를 쓰지 않는다."""
+
+    def __init__(self, corpus: Path):
+        self._corpus = corpus
+
+    def missing(self) -> list[str]:
+        return [] if os.environ.get("ANTHROPIC_API_KEY", "").strip() else ["ANTHROPIC_API_KEY 가 없습니다"]
+
+    def open(self, item: Item, llm: LLM, folder: Path) -> Session:
+        return Session(Deps(llm, CorpusToolset(load_company(self._corpus, item.company.name))), item.company)
+
+
+def describe_toolsets(names: Iterable[str] = ("us", "kr")) -> dict[str, dict]:
+    """세트마다의 도구 설명·입력 형식, 안내 글, 역할 나누기. 네트워크를 쓰지 않는다(설정 해시용)."""
     toolsets = {"us": (USToolset(None, None), us.LAST_DAY),
-                "kr": (EngineToolset(KoreaToolset(None, None), None, None, Path("-")), date(2026, 11, 30))}
+                "kr": (EngineToolset(KoreaToolset(None, None), None, None, Path("-")), date(2026, 11, 30)),
+                "fb": (CorpusToolset(), date(2024, 12, 31))}
     out = {}
-    for name, (toolset, day) in toolsets.items():
+    for name in names:
+        toolset, day = toolsets[name]
         tools = toolset.build(ToolContext(Company("-"), day, EvidenceStore(), Budget(), lambda _: None))
         out[name] = {"tools": [t.to_dict() for t in tools], "guide": toolset.guide, "scope_note": toolset.scope_note,
                      "roles": {k: [list(r.tools), r.guide] for k, r in toolset.roles.items()}}

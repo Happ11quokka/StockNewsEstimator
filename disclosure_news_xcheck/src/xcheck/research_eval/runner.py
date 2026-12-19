@@ -25,7 +25,7 @@ from . import grading
 from .frozen import Experiment
 from .kits import Kit
 from .schedule import Task
-from .sets import Bench, Item
+from .sets import CLAUDE_GRADED, Bench, Item
 
 MAX_SILENT = 3  # 응답이 하나도 없던 실행을 실패로 세기까지의 시도 수
 SILENT = "첫 호출부터 응답이 없음"
@@ -145,7 +145,7 @@ def run(exp: Experiment, bench: Bench, tasks: Sequence[Task], kits: Mapping[str,
                 continue
             key = f"{frozen['run_id']}/{t.set}/{t.id}.{t.mode}"
             wants = [] if have else [("조사", key, CAP_USD)]
-            paid = t.set == "us" and not (have and have["result"]["report"] is None)
+            paid = t.set in CLAUDE_GRADED and not (have and have["result"]["report"] is None)
             wants += [("채점", key, grading.CAP_USD)] if paid else []
             entries = runner.ledger.reserve(cap_usd, wants)
             if entries is None:
