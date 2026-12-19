@@ -57,7 +57,7 @@ class Evidence:
     id: str
     kind: str  # 공시 목록 / 공시 원문 / 뉴스 …
     title: str
-    date: str  # YYYY-MM-DD
+    date: str  # YYYY-MM-DD. 날짜를 확인할 수 없는 웹 문서는 빈 글
     url: str
     content: str = ""  # 인용할 내용
     source_id: str = ""  # 원자료 번호(DART 접수번호 등)

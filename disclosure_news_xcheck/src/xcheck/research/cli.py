@@ -13,7 +13,7 @@ from datetime import date
 from xcheck import config
 from xcheck.timeutil import now_kst
 
-from . import centralized
+from . import centralized, us
 from .agent import MAX_CALLS, MAX_TOKENS, MAX_TOOL_CALLS, model
 from .budget import CAP_USD, SYNTHESIS_USD
 from .core import DEFAULT_QUESTION, MODES, Deps, research
@@ -31,6 +31,8 @@ def add_parser(sub) -> None:
     p.add_argument("--company", required=True, help="기업명, 약칭 또는 종목코드")
     p.add_argument("--question", default="", help=f"질문 (기본: {DEFAULT_QUESTION})")
     p.add_argument("--as-of", type=date.fromisoformat, help="기준일 YYYY-MM-DD (기본: 오늘, KST)")
+    p.add_argument("--sources", choices=("kr", "us"), default="kr",
+                   help=f"자료 도구 묶음. us 는 연구용 미국 자료(기준일 {us.LAST_DAY} 까지, --company 는 티커·CIK·영문 이름)")
     p.add_argument("--mode", choices=MODES, default="single",
                    help="single: 에이전트 하나가 모두 조사, centralized: 메인이 세 전문 에이전트에게 나눠 맡김 (기본: %(default)s)")
     p.add_argument("--json", action="store_true", help="결과 전체를 JSON 으로 출력")
@@ -83,7 +85,7 @@ def render(r: ResearchResult) -> str:
         out += ["", f"보고서를 만들지 못했습니다. {r.error.stage} 단계: {r.error.message}"]
         out += [f"\n## 조사 메모 ({f.agent})\n{f.text}" for f in r.findings]
     out += ["", "## 근거"]
-    out += [f"- {e.id} {e.kind} · {e.title} · {e.date} · {e.url or '입력 ' + ', '.join(e.inputs)}" for e in r.evidence] or ["- 없음"]
+    out += [f"- {e.id} {e.kind} · {e.title} · {e.date or '날짜 확인 안 됨'} · {e.url or '입력 ' + ', '.join(e.inputs)}" for e in r.evidence] or ["- 없음"]
     out += ["", "## 사용량"]
     out += [f"- {agent}: 호출 {u['calls']}회, 입력 {u['input_tokens']:,} · 출력 {u['output_tokens']:,} 토큰, "
             f"${u['cost_usd']:.4f}, {u['seconds']:.0f}초" for agent, u in r.usage_by_agent().items()]
@@ -97,7 +99,11 @@ def _progress(e: ProgressEvent) -> None:
 
 
 def cmd(args: argparse.Namespace) -> int:
-    as_of = args.as_of or now_kst().date()
+    is_us = args.sources == "us"
+    as_of = args.as_of or (us.LAST_DAY if is_us else now_kst().date())
+    if is_us and as_of > us.LAST_DAY:
+        print(f"미국 자료의 기준일은 {us.LAST_DAY} 를 넘을 수 없습니다", file=sys.stderr)
+        return 2
     if not args.send:
         team = args.mode == "centralized"
         plan = f"계획 1회(출력 {centralized.PLAN_MAX_TOKENS:,} 토큰), 전문 에이전트 셋이 각각 " if team else ""
@@ -105,9 +111,11 @@ def cmd(args: argparse.Namespace) -> int:
               f"{args.mode} · {model()}\n{plan}조사 호출 최대 {MAX_CALLS}회(호출당 출력 {MAX_TOKENS:,} 토큰), "
               f"도구 최대 {MAX_TOOL_CALLS}회, 종합 1회. "
               f"LLM 비용 상한 ${CAP_USD:.2f}(종합 몫 ${SYNTHESIS_USD:.2f} 포함). 보내려면 --send")
+        for reason in us.missing_settings() if is_us else ():
+            print(f"지금은 보낼 수 없음: {reason}")
         return 0
-    deps = make_deps()
-    company = find_company(args.company, deps.toolset.dart)
+    deps = us.make_deps() if is_us else make_deps()
+    company = us.find_company(args.company, deps.toolset.sec) if is_us else find_company(args.company, deps.toolset.dart)
     if company is None:
         return 2
     try:
