@@ -3,19 +3,20 @@ from __future__ import annotations
 
 import re
 import threading
+from datetime import date
 
 from anthropic import beta_tool
 
 from .dart_text import PART_CHARS, split_parts
 from .html_text import parse_html
 from .sec_client import Filing, SecClient, SecError
+from .tool_common import day, dump, period, pick_part
 from .types import ToolContext, ToolError
-from .us_common import day, dump, pick_part
 
 LISTING, DOCUMENT = "SEC 공시 목록", "SEC 공시 원문"
 MAX_FILINGS = 40
 MAX_COMPANIES = 10
-FIRST_DAY = "1993-01-01"
+FULL_TEXT_FROM = date(2001, 1, 1)  # 전문 검색이 되는 첫 해
 TOOL_NAMES = ("find_sec_company", "list_sec_filings", "search_sec_filings", "list_sec_documents", "read_sec_filing")
 GUIDE = """- SEC 공시: company 에는 티커나 CIK 를 씁니다. 비우면 조사 대상 기업입니다. 다른 기업의 공시도 볼 수 있습니다.
 - 8-K 는 본문이 짧고 실적 발표 같은 내용은 첨부(EX-99 등)에 있습니다. list_sec_documents 로 파일을 찾아 read_sec_filing 의 document 로 읽습니다.
@@ -77,12 +78,9 @@ def build(sec: SecClient, ctx: ToolContext) -> list:
         return ctx.evidence.add(kind=LISTING, title=f"{f.company} {f.form}", date=f.filed, url=f.url(), content=about,
                                 source_id=f.accession)
 
-    def period(date_from: str, date_to: str) -> tuple[str, str]:
-        until = min(day(date_to, ctx.as_of), ctx.as_of).isoformat()
-        since = (day(date_from, None) or day(FIRST_DAY, None)).isoformat()
-        if since > until:
-            raise ToolError(f"시작일이 끝일보다 늦습니다(기준일 {as_of} 뒤는 조회할 수 없음)")
-        return since, until
+    def days(date_from: str, date_to: str, first: date) -> tuple[str, str]:
+        since, until = period(date_from, date_to, ctx.as_of, first)
+        return since.isoformat(), until.isoformat()
 
     def listed(accession_no: str, company: str) -> Filing:
         if not re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession_no):
@@ -129,7 +127,7 @@ def build(sec: SecClient, ctx: ToolContext) -> list:
         """
         cik = resolve_company(sec, ctx, company)
         until = min(day(date_to, ctx.as_of), ctx.as_of)
-        since, last = period(date_from or day(f"{until.year - 2}-{until.month:02d}-01", None).isoformat(), until.isoformat())
+        since, last = days(date_from, date_to, date(until.year - 2, until.month, 1))
         try:
             rows = [f for f in sec.filings(cik, since) if since <= f.filed <= last and _matches(f.form, forms)]
         except SecError as e:
@@ -155,7 +153,7 @@ def build(sec: SecClient, ctx: ToolContext) -> list:
         """
         if not query.strip():
             raise ToolError("검색어가 비어 있습니다.")
-        since, until = period(date_from or "2001-01-01", date_to)
+        since, until = days(date_from, date_to, FULL_TEXT_FROM)
         cik = resolve_company(sec, ctx, company) if company.strip() else None
         try:
             rows = sec.full_text(query.strip(), start=since, end=until, cik=cik,

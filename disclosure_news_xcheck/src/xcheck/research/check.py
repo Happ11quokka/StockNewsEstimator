@@ -9,20 +9,17 @@ from __future__ import annotations
 import re
 
 from .numbers import unsupported
-from .types import CheckFailure, Evidence, Report, Sentence
+from .types import CONFLICTS, INLINE_IDS, UNKNOWNS, CheckFailure, Evidence, Report, Sentence, cited_ids
 
 UNKNOWN_PREFIX = "확인 못 함: "
-CONFLICTS = "어긋나는 점"
-UNKNOWNS = "확인 못 한 점"
 NO_CONCLUSION = "근거를 갖춘 결론을 내지 못했습니다."
 # 확인하지 못했다는 말이 문장에 들어 있는지. '확인 못 한 점' 의 문장이 수치를 사실처럼 말하는 것과 가른다
 _DOUBT = re.compile(r"확인\s?(?:못|불가|필요|되지|하지|할 수|이 안|이 필요)|미확인|불분명|불확실|불명|알 수 없|알지 못|찾지 못|못 찾|모른다|"
                     r"나오지 않|나와 있지 않|공개되지|공개하지|밝히지|밝혀지지|여부")
-_INLINE = re.compile(r"[\[(]\s*(E\d+(?:\s*[,·]\s*E\d+)*)\s*[\])]")  # 본문에 쓴 [E1], (E1, E2)
 
 
 def _failure(s: Sentence, known: dict[str, Evidence]) -> str | None:
-    cited = set(s.evidence_ids) | {i for m in _INLINE.finditer(s.text) for i in re.findall(r"E\d+", m.group(1))}
+    cited = set(s.evidence_ids) | {i for m in INLINE_IDS.finditer(s.text) for i in cited_ids(m[1])}
     if missing := sorted(cited - set(known)):
         return f"조회하지 않은 근거: {', '.join(missing)}"
     if s.kind == "사실" and not s.evidence_ids:
@@ -32,7 +29,7 @@ def _failure(s: Sentence, known: dict[str, Evidence]) -> str | None:
 
 def _numbers(s: Sentence, cited: list[Evidence]) -> str | None:
     sources = [(f"{e.title}\n{e.content}" if e.quotable else "", e.values) for e in cited]
-    if numbers := unsupported(_INLINE.sub("", s.text), sources):
+    if numbers := unsupported(INLINE_IDS.sub("", s.text), sources):
         return f"붙인 근거와 계산 결과에 없는 수치: {', '.join(numbers)}"
     return None
 
@@ -42,14 +39,14 @@ def _unknown(s: Sentence, known: dict[str, Evidence]) -> tuple[Sentence, str | N
     않는다. 근거를 갖추지 못한 '사실' 은 '해석' 으로 바꾼다. 다만 근거에 없는 수치를 확인 못 했다는 말도 없이 적었으면
     다른 칸에서 옮긴 문장처럼 다룬다."""
     def real(m: re.Match) -> str:
-        left = [i for i in re.findall(r"E\d+", m[1]) if i in known]
+        left = [i for i in cited_ids(m[1]) if i in known]
         return f"{m[0][0]}{', '.join(left)}{m[0][-1]}" if left else ""
 
-    out = Sentence(text=_INLINE.sub(real, s.text).strip(), kind=s.kind, evidence_ids=[i for i in s.evidence_ids if i in known])
-    cited = {*out.evidence_ids, *(i for m in _INLINE.finditer(out.text) for i in re.findall(r"E\d+", m[1]))}
+    out = Sentence(text=INLINE_IDS.sub(real, s.text).strip(), kind=s.kind, evidence_ids=[i for i in s.evidence_ids if i in known])
+    cited = {*out.evidence_ids, *(i for m in INLINE_IDS.finditer(out.text) for i in cited_ids(m[1]))}
     reason = _numbers(out, [known[i] for i in sorted(cited)])
     if reason and not _DOUBT.search(out.text):
-        return Sentence(text=UNKNOWN_PREFIX + _INLINE.sub("", out.text).strip(), kind="해석", evidence_ids=[]), reason
+        return Sentence(text=UNKNOWN_PREFIX + INLINE_IDS.sub("", out.text).strip(), kind="해석", evidence_ids=[]), reason
     return out.model_copy(update={"kind": "해석"}) if reason or not out.evidence_ids else out, None
 
 
@@ -76,7 +73,7 @@ def check_report(report: Report, evidence: list[Evidence]) -> tuple[Report, list
                 reason = "어긋나는 양쪽의 근거가 붙어 있지 않음"
             if reason:
                 failures.append(CheckFailure(head, s.text, reason))
-                text = _INLINE.sub("", s.text).strip()
+                text = INLINE_IDS.sub("", s.text).strip()
                 moved.append(Sentence(text=UNKNOWN_PREFIX + text, kind="해석", evidence_ids=[]))
             else:
                 kept.append(s)

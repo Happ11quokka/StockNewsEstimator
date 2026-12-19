@@ -40,5 +40,7 @@
 - 07(웹): `progress` 는 조사하는 스레드에서 바로 불리고, `ProgressEvent(agent, stage, status, tool, round)` 에는 모델의 생각이 없다. 저장용 JSON 은 `ResearchResult.to_json()`. 조사 메모(`findings`)를 화면에 낼지는 07 이 정한다. 질문 길이 제한은 없다.
 - 주가 전망·매매 의견 금지와 자료 속 지시 무시는 프롬프트 규칙이다. 코드로는 종합 입력의 자료를 태그 안 JSON 으로 넣고 `<` 를 이스케이프해 본문이 태그를 닫지 못하게 한다. 실제 모델이 지키는지는 실제 실행에서 확인해야 한다.
 - 명령줄: `xcheck research --company 삼성중공업 [--question …] [--as-of …] [--json] [--send]`. 다른 명령처럼 기본은 dry-run 이고 `--send` 일 때만 부른다. 모델은 `XCHECK_MODEL_RESEARCH` 로 바꿀 수 있다.
-- 옮긴 것: 기업 찾기는 `xcheck.company_search` 로 내렸고 `xcheck.web.company_search` 는 이름만 다시 내보낸다. `llm.PRICES` 에 fallback 모델 `claude-sonnet-5` 단가를 넣었다(전에는 $0 으로 셌다). 챗봇 비용 계산은 그대로라 거절된 시도는 아직 빠진다.
+- 2026-12-19 리뷰 뒤(C4): `read_disclosure` 의 `keyword` 가 미국판과 같은 찾기(`tool_common.pick_part`)를 쓴다. 대소문자와 빈칸 수를 가리지 않으므로 전에 못 찾던 부분도 나온다. 날짜 기간과 JSON 만들기도 한 곳에 있다(`us_common.py` 는 `tool_common.py` 로 이름을 바꿈).
+- 종료 이유(`Stop`, 읽는 말 `ENDED`), 보고서의 칸 이름(`CONCLUSION` 등), 근거 ID 찾기(`cited_ids`)는 `research/types.py` 에 한 번만 있다. 명령줄의 종료 이유 문구는 이 말로 통일했다.
+- 옮긴 것: 기업 찾기는 `xcheck.company_search` 로 내렸고 `xcheck.web.company_search` 는 이름만 다시 내보낸다. 상장사 목록 읽기(`load_finder`)와 데이터 폴더의 파일 위치(`xcheck.paths.Paths`)도 web 밖에 있다. `llm.PRICES` 에 fallback 모델 `claude-sonnet-5` 단가를 넣었다(전에는 $0 으로 셌다). 챗봇 비용 계산은 그대로라 거절된 시도는 아직 빠진다.
 - 전체 테스트 492개 통과. 기존 웹 테스트 13개는 환경에 `ANTHROPIC_API_KEY` 가 있어야 통과한다(없으면 503, 이 티켓 전에도 같음). `.env` 가 없는 작업 폴더에서는 가짜 값을 넣어 돌린다: `ANTHROPIC_API_KEY=dummy uv run pytest -q`.

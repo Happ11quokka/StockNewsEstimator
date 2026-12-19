@@ -1,16 +1,50 @@
 """종합 분석이 주고받는 값: 기업, 근거, 보고서, 진행 보고, 결과, 도구 묶음의 약속."""
 from __future__ import annotations
 
+import re
 import threading
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from enum import Enum
 from typing import Callable, Literal, Mapping, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
 from .budget import Budget
+
+
+class Stop(str, Enum):
+    """종료 이유. 조사 하나(Findings)와 실행 전체(ResearchResult)가 같이 쓴다. JSON 과 비교에서는 값(글)과 같다."""
+    COMPLETED = "completed"
+    MAX_CALLS = "max_calls"
+    MAX_TOKENS = "max_tokens"
+    BUDGET = "budget"
+    TIME = "time"
+    AGENT_FAILED = "agent_failed"  # 실행 전체만: 일부 조사가 실패했지만 보고서는 있다
+    FAILED = "failed"              # 조사 하나면 LLM 호출의 실패, 실행 전체면 보고서가 없다는 뜻
+
+    __str__ = str.__str__
+    __hash__ = str.__hash__
+
+
+# 읽는 말로. 모델에게 주는 조사 메모와 빠진 영역의 이유에도 쓴다
+ENDED = {Stop.COMPLETED: "끝까지 조사함", Stop.MAX_CALLS: "호출 횟수 상한에 닿아 모은 자료로 메모를 씀",
+         Stop.MAX_TOKENS: "출력 한도에서 메모가 잘림", Stop.BUDGET: "조사 금액이 떨어져 중간에 멈춤",
+         Stop.TIME: "조사 시간이 지나 중간에 멈춤", Stop.FAILED: "LLM 호출이 실패해 중간에 멈춤"}
+RESULT_ENDED = {**ENDED, Stop.AGENT_FAILED: "일부 조사가 실패함", Stop.FAILED: "보고서를 만들지 못함"}
+
+# 보고서의 칸 이름. 세 영역의 이름은 ROLES 에 있다
+CONCLUSION, CONFLICTS, UNKNOWNS = "한 줄 결론", "어긋나는 점", "확인 못 한 점"
+
+_EVIDENCE_ID = re.compile(r"(?<![A-Za-z0-9])E\d+")  # EvidenceStore 가 붙이는 ID
+INLINE_IDS = re.compile(r"[\[(]\s*(E\d+(?:\s*[,·]\s*E\d+)*)\s*[\])]")  # 본문에 쓴 [E1], (E1, E2)
+
+
+def cited_ids(text: str) -> list[str]:
+    """글에 나온 근거 ID(나온 순서, 겹칠 수 있음)."""
+    return _EVIDENCE_ID.findall(text)
 
 
 class ToolError(Exception):
@@ -28,7 +62,7 @@ class StageError(Exception):
 class BudgetExhausted(StageError):
     """예약을 받지 못해 부르지 않았다. cause 는 budget(금액) 또는 time(조사 시간)."""
 
-    def __init__(self, stage: str, message: str, cause: str = "budget"):
+    def __init__(self, stage: str, message: str, cause: Stop = Stop.BUDGET):
         super().__init__(stage, message)
         self.cause = cause
 
@@ -131,9 +165,8 @@ class Report(_Strict):
     unknowns: list[Sentence]
 
     def sections(self) -> list[tuple[str, list[Sentence]]]:
-        return [("한 줄 결론", [self.conclusion]), ("뉴스·규제", self.news_regulation),
-                ("공시·재무", self.filings_finance), ("사업 영향", self.business_impact),
-                ("어긋나는 점", self.conflicts), ("확인 못 한 점", self.unknowns)]
+        return [(CONCLUSION, [self.conclusion]), *((name, getattr(self, key)) for key, name in ROLES.items()),
+                (CONFLICTS, self.conflicts), (UNKNOWNS, self.unknowns)]
 
     def sentences(self) -> list[Sentence]:
         return [s for _, rows in self.sections() for s in rows]
@@ -167,7 +200,7 @@ class Findings:
     """에이전트 하나의 조사 메모. 메모가 비어 있어도 모은 근거는 저장소에 남는다."""
     agent: str
     text: str
-    stop_reason: str  # completed / max_calls / max_tokens / budget / time / failed
+    stop_reason: Stop  # AGENT_FAILED 는 쓰지 않는다
     round: int = 1
     evidence_ids: tuple[str, ...] = ()  # 이 조사에서 본 근거
     reason: str = ""  # failed 일 때의 사유
@@ -176,7 +209,7 @@ class Findings:
     @property
     def lost(self) -> bool:
         """실패했고 남긴 자료도 없는지. 자료를 모은 뒤 실패한 조사는 결과로 친다."""
-        return self.stop_reason == "failed" and not self.evidence_ids
+        return self.stop_reason == Stop.FAILED and not self.evidence_ids
 
 
 @dataclass(frozen=True)
@@ -220,9 +253,7 @@ class ResearchResult:
     mode: str
     started_at: datetime
     seconds: float
-    # completed / max_calls / max_tokens / budget(조사 금액이 떨어짐) / time(조사 시간이 지남) / agent_failed(일부 조사가
-    # 실패했지만 보고서는 있음) / failed(보고서 없음)
-    stop_reason: str
+    stop_reason: Stop
     report: Report | None = None
     findings: list[Findings] = field(default_factory=list)
     evidence: list[Evidence] = field(default_factory=list)

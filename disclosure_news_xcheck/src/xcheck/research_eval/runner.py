@@ -53,7 +53,6 @@ class _Runner:
     frozen: dict
     bench: Bench
     kits: Mapping[str, Kit]
-    cap_usd: float
     client: Any
     clock: Callable[[], datetime]
     sleep: Callable[[float], None]
@@ -137,7 +136,7 @@ def run(exp: Experiment, bench: Bench, tasks: Sequence[Task], kits: Mapping[str,
     out = Outcome()
     with exp.lock():
         frozen = exp.check(bench)
-        runner = _Runner(exp, frozen, bench, kits, cap_usd, client, clock, sleep, log, commit)
+        runner = _Runner(exp, frozen, bench, kits, client, clock, sleep, log, commit)
         if n := runner.ledger.recover():
             log(f"정산하지 못한 예약 {n}건을 확인 못 한 비용으로 남겼습니다")
         for n, t in enumerate(tasks, 1):

@@ -51,12 +51,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from xcheck.dart_api.corp_codes import CorpEntry, load_corp_list, update_corp_list
+from xcheck import company_search
+from xcheck.dart_api.corp_codes import CorpEntry, CorpListError
 from xcheck.fsutil import atomic_write_text
 from xcheck.timeutil import now_kst
 from xcheck.verify import saved
 from xcheck.web.cost_ledger import DAILY_CAP_NOTICE, CostLedger
-from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
+from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound
 from xcheck.web.live_data import dart_url
 from xcheck.web.refresh import DART_OVERLAP_DAYS
 from xcheck.web.runtime import FILINGS_DB_LOCK, Clients, Paths
@@ -146,20 +147,10 @@ Result = Candidates | NotFound | Analysis
 
 def load_finder(paths: Paths, dart=None) -> CompanyFinder:
     """상장사 목록을 읽는다. 볼륨에 없거나 깨졌으면 dart 로 받아 저장한다(dart 가 없으면 AnalysisError)."""
-    listing = load_corp_list(paths.corp_list)
-    if listing is None:
-        if dart is None:
-            raise AnalysisError("company", "상장사 목록이 없고(또는 읽을 수 없고) DART 클라이언트도 없습니다")
-        try:
-            update_corp_list(dart, paths.corp_list)
-        except Exception as e:
-            raise AnalysisError("company", f"상장사 목록 받기 실패: {type(e).__name__}: {e}") from e
-        listing = load_corp_list(paths.corp_list)
-        if listing is None:
-            raise AnalysisError("company", "받은 상장사 목록을 읽을 수 없습니다")
-    entries, _ = listing
-    by_stock, by_corp = default_aliases(paths.dart_db)
-    return CompanyFinder(entries, by_stock, by_corp)
+    try:
+        return company_search.load_finder(paths, dart)
+    except CorpListError as e:
+        raise AnalysisError("company", str(e)) from e
 
 
 def find_company(query: str, *, data_dir: Path, dart=None) -> Found | Candidates | NotFound:

@@ -21,6 +21,7 @@ from xcheck.research import Budget, Report, StageError
 from xcheck.research.agent import reserved_call, text_of
 from xcheck.research.check import UNKNOWN_PREFIX
 from xcheck.research.synthesis import as_data
+from xcheck.research.types import INLINE_IDS, Stop
 
 MODEL = "claude-opus-5-5"  # 조사 모델(Sonnet 5.5)과 다르지만 같은 Claude 계열이다. 보고서에 한계로 밝힌다
 EFFORT = "medium"
@@ -68,7 +69,7 @@ class Verdicts(BaseModel):
 
 # 조사 구조를 드러내는 표현만 바꾼다. 'AI 에이전트', '담당 임원' 처럼 기업 이야기일 수 있는 말은 건드리지 않는다
 _NEUTRAL = [(re.compile(p, re.I), to) for p, to in (
-    (r"\s*[\[(]\s*E\d+(?:\s*[,·]\s*E\d+)*\s*[\])]", ""),
+    (r"\s*" + INLINE_IDS.pattern, ""),
     (r"['‘’\"]?(?:뉴스·규제|공시·재무|사업 영향)['‘’\"]?\s*(?:전문\s*)?(?:담당|에이전트)", "조사"),
     (r"(?:(?:세|다른|메인|단일|멀티|전문|하위|조사)\s*)+에이전트(?:들)?|(?:세|전문)\s*(?:전문\s*)?담당", "조사"),
     (r"(?:첫|추가)\s*조사", "조사"),
@@ -123,7 +124,7 @@ def no_report(name: str, gold: dict) -> dict:
 
 def interruptions(result: dict) -> list[str]:
     """실패했거나 상한에 닿은 흔적. result 는 ResearchResult.to_json(). 끝까지 마쳤으면 빈 목록."""
-    stop = [] if result["stop_reason"] == "completed" else [result["stop_reason"]]
+    stop = [] if result["stop_reason"] == Stop.COMPLETED else [result["stop_reason"]]
     return stop + [f"{m['area']}: {m['reason']}" for m in result["missing"]]
 
 

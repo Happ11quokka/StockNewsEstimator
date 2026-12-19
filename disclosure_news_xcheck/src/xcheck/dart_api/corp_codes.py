@@ -3,6 +3,7 @@
     entries = parse_corp_codes(client.corp_code_xml())   # 종목코드가 있는 법인 = 상장사
     save_corp_list(path, entries, fetched_at=...)
     entries, fetched_at = load_corp_list(path) or ([], None)   # 없거나 읽을 수 없으면 None → 다시 받는다
+    entries = load_or_fetch(path, client)                # 저장된 것, 없으면 받아서
     update_corp_list(client, path)                       # 받아서 저장까지(자동 갱신이 하루 한 번 부르게 될 것)
 """
 from __future__ import annotations
@@ -57,6 +58,24 @@ def load_corp_list(path: Path) -> tuple[list[CorpEntry], str | None] | None:
         return [CorpEntry(**e) for e in d["companies"]], d.get("fetched_at")
     except (FileNotFoundError, ValueError, KeyError, TypeError):
         return None
+
+
+class CorpListError(RuntimeError):
+    """상장사 목록을 읽지도 받지도 못했다. 문구에 요청 주소가 섞일 수 있어 공개하지 않는다."""
+
+
+def load_or_fetch(path: Path, client=None) -> list[CorpEntry]:
+    """저장된 상장사 목록. 없거나 깨졌으면 client 로 받아 저장한다(client 가 없으면 CorpListError)."""
+    if (listing := load_corp_list(path)) is None:
+        if client is None:
+            raise CorpListError("상장사 목록이 없고(또는 읽을 수 없고) DART 클라이언트도 없습니다")
+        try:
+            update_corp_list(client, path)
+        except Exception as e:
+            raise CorpListError(f"상장사 목록 받기 실패: {type(e).__name__}: {e}") from e
+        if (listing := load_corp_list(path)) is None:
+            raise CorpListError("받은 상장사 목록을 읽을 수 없습니다")
+    return listing[0]
 
 
 def update_corp_list(client, path: Path, *, now: datetime | None = None) -> dict:

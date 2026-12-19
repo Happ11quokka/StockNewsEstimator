@@ -33,7 +33,7 @@ from .sets import Bench, sha256
 SRC = config.ROOT / "src" / "xcheck"
 # 조사나 채점 결과를 바꿀 수 있는 코드. 주석만 바꿔도 해시가 바뀐다(모르고 섞는 것보다 낫다)
 # 실행이 닿는 모듈이 빠지면 tests/test_research_eval.py 의 시험이 깨진다
-RUN_SOURCES = ("research/*.py", "verify/*.py", "dart_api/*.py", "llm.py", "news_api.py", "timeutil.py", "fsutil.py", "config.py",
+RUN_SOURCES = ("research/*.py", "verify/*.py", "dart_api/*.py", "llm.py", "news_api.py", "timeutil.py", "fsutil.py", "config.py", "paths.py",
                "krnum/data.py", "research_eval/kits.py", "research_eval/runner.py", "research_eval/schedule.py", "research_eval/sets.py")
 GRADE_SOURCES = ("research_eval/grading.py", "krnum/grade.py")
 NOT_USED = ("cli.py",)  # 명령줄은 실행에 쓰이지 않는다
@@ -164,6 +164,11 @@ class Experiment:
 
     def task_dir(self, run_id: str, t: Task) -> Path:
         return self.folder / "runs" / run_id / t.set / f"{t.id}.{t.mode}"
+
+    def finished(self, run_id: str, grade_id: str | None) -> Iterator[tuple[dict, dict | None]]:
+        """이 설정으로 끝난 모든 실행의 (result.json, 채점). 채점하지 않았으면 None."""
+        for f in sorted((self.folder / "runs").glob(f"{run_id}/*/*/result.json")):
+            yield self._read(f), self._read(f.parent / f"grade-{grade_id}.json")
 
     @staticmethod
     def _read(path: Path) -> dict | None:

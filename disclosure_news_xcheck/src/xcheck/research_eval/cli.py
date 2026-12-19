@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from xcheck import config
+from xcheck.paths import Paths
 from xcheck.timeutil import now_kst
 
 from . import grading, results
@@ -84,7 +85,7 @@ def cmd_freeze(args) -> int:
     try:
         bench = load_bench(exp.us_path)
         with exp.lock():
-            row = exp.freeze(bench, source_db=config.DATA_DIR / "live" / "dart_2026.sqlite", at=now_kst(), new_config=args.new_config)
+            row = exp.freeze(bench, source_db=Paths(config.DATA_DIR).dart_db, at=now_kst(), new_config=args.new_config)
     except (SetError, FrozenError) as e:
         return _fail(e)
     print(f"고정함: 실행 설정 {row['run_id']}, 채점 설정 {row['grade_id']} ({row['frozen_at']})")
@@ -110,7 +111,7 @@ def cmd_run(args) -> int:
     except (SetError, FrozenError) as e:
         problems.append(str(e))
     kits = {"us": USKit(tuple(i.question for i in bench.items["us"]) if bench else ()),
-            "kr": KoreaKit(exp.db_path, config.DATA_DIR / "live" / "corp_list.json")}
+            "kr": KoreaKit(exp.db_path, Paths(config.DATA_DIR).corp_list)}
     problems += [m for s in SETS if args.set in (s, "both") for m in kits[s].missing()]
     if os.environ.get("XCHECK_LLM_OFFLINE") == "1":
         problems.append("XCHECK_LLM_OFFLINE=1 입니다(LLM 을 부르지 않는 설정)")

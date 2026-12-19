@@ -19,7 +19,7 @@ import anthropic
 from xcheck.llm import LLM, LLMCacheMiss, has_known_prices, max_cost, message_cost, usage_of
 
 from .budget import Budget
-from .types import BudgetExhausted, CallRecord, EvidenceStore, Findings, ProgressEvent, StageError, ToolError
+from .types import BudgetExhausted, CallRecord, EvidenceStore, Findings, ProgressEvent, StageError, Stop, ToolError
 
 MAX_CALLS = 12        # 에이전트 하나의 LLM 호출 수
 MAX_TOOL_CALLS = 30   # 에이전트 하나가 실행하는 도구 수
@@ -91,7 +91,7 @@ def reserved_call(llm: LLM, budget: Budget, record: Callable[[CallRecord], None]
         hold = budget.reserve(usd, synthesis=synthesis)
         if hold is None:
             if budget.expired and not synthesis:
-                raise BudgetExhausted(stage, "조사 시간이 지났습니다", "time")
+                raise BudgetExhausted(stage, "조사 시간이 지났습니다", Stop.TIME)
             raise BudgetExhausted(stage, "남은 금액으로 LLM 을 더 부를 수 없습니다")
         try:  # 여기서 나는 어떤 예외도 예약을 열어 둔 채 나가면 안 된다(다른 에이전트가 정산을 기다린다)
             t0 = clock()
@@ -191,11 +191,11 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
     def report(status, tool=None, findings=None):
         run.report(ProgressEvent(agent, stage, status, tool, round, findings))
 
-    def ended(stop: str, memo: str | None, reason: str = "") -> Findings:
+    def ended(stop: Stop, memo: str | None, reason: str = "") -> Findings:
         """memo 가 None 이면 메모를 쓰지 못하고 끝난 것이라 중간 글을 대신 남긴다."""
         text = "\n".join(n for n in notes if n) if memo is None else memo
         findings = Findings(agent, text, stop, round, tuple(seen), reason, draft=memo is None)
-        report("failed" if stop == "failed" else "finished", findings=findings)
+        report("failed" if stop == Stop.FAILED else "finished", findings=findings)
         return findings
 
     report("started")
@@ -211,7 +211,7 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
                 results = []
                 for b in blocks:
                     if run.budget.closed or run.budget.expired:
-                        raise BudgetExhausted(stage, "실행이 멈췄습니다", "time")
+                        raise BudgetExhausted(stage, "실행이 멈췄습니다", Stop.TIME)
                     used += 1
                     if used > MAX_TOOL_CALLS:
                         results.append({"type": "tool_result", "tool_use_id": b.id, "is_error": True,
@@ -223,10 +223,10 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
                     results.append({"type": "text", "text": LAST_CALL})
                 messages += [{"role": "assistant", "content": msg.content}, {"role": "user", "content": results}]
         except StageError as e:
-            stop = e.cause if isinstance(e, BudgetExhausted) else "failed"
-            return ended(stop, None, e.message if stop == "failed" else "")
-    stop = "max_tokens" if msg.stop_reason == "max_tokens" else "completed" if left else "max_calls"
-    if stop == "max_tokens" and (blocks or not text_of(msg)):  # 도구를 부르거나 생각하던 중에 잘렸다
+            stop = e.cause if isinstance(e, BudgetExhausted) else Stop.FAILED
+            return ended(stop, None, e.message if stop == Stop.FAILED else "")
+    stop = Stop.MAX_TOKENS if msg.stop_reason == "max_tokens" else Stop.COMPLETED if left else Stop.MAX_CALLS
+    if stop == Stop.MAX_TOKENS and (blocks or not text_of(msg)):  # 도구를 부르거나 생각하던 중에 잘렸다
         notes.append(text_of(msg))
         return ended(stop, None)
     return ended(stop, text_of(msg))

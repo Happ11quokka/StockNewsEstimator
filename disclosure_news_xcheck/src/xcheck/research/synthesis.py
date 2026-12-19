@@ -6,21 +6,18 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import date
 
 from pydantic import ValidationError
 
 from .agent import COMMON_RULES, Run, text_of
 from .check import check_report
-from .types import BudgetExhausted, CheckFailure, Company, Evidence, Findings, ProgressEvent, Report, StageError
+from .types import (ENDED, BudgetExhausted, CheckFailure, Company, Evidence, Findings, ProgressEvent, Report, StageError,
+                    cited_ids)
 
 STAGE = "종합"
 MAX_TOKENS = 12000
 MATERIAL_CHARS = (60_000, 45_000, 30_000, 20_000, 10_000, 4_000, 0)  # 근거 자료(와 메모)에 쓰는 글자 수. 금액에 맞을 때까지 줄인다
-ENDED = {"completed": "끝까지 조사함", "max_calls": "호출 횟수 상한에 닿아 모은 자료로 메모를 씀",
-         "max_tokens": "출력 한도에서 메모가 잘림", "budget": "조사 금액이 떨어져 중간에 멈춤",
-         "time": "조사 시간이 지나 중간에 멈춤", "failed": "LLM 호출이 실패해 중간에 멈춤"}  # Findings.stop_reason 을 읽는 말로
 MIN_EXCERPT = 300        # 인용된 자료는 적어도 이만큼 보여 준다
 
 SYSTEM = """당신은 조사 메모와 근거 자료로 기업 보고서를 쓰는 편집자입니다. 읽는 사람은 투자자입니다.
@@ -79,7 +76,7 @@ def synthesize(run: Run, *, agent: str, question: str, company: Company, as_of: 
 
     evidence = run.evidence.all()
     cited = {i for text in (*(f.text for f in findings), *conflicts)
-             for i in re.findall(r"(?<![A-Za-z0-9])E\d+", text)}
+             for i in cited_ids(text)}
 
     def prompt(chars: int) -> str:
         memo = chars // max(1, len(findings))

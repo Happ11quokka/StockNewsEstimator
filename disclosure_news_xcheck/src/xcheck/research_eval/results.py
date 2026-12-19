@@ -11,6 +11,7 @@ from typing import Iterable, Sequence
 
 from xcheck.evaluate.layers import bootstrap_ci
 from xcheck.research import CAP_USD, MODES
+from xcheck.research.types import CONCLUSION
 
 from . import grading
 from .frozen import Experiment
@@ -55,7 +56,7 @@ def spending(found: Sequence[Row]) -> dict:
             "unconfirmed_usd": round(sum(r["unconfirmed_usd"] for r in rs), 4), "seconds": _spread([r["seconds"] for r in rs]),
             "stop_reasons": dict(Counter(r["stop_reason"] for r in rs)), "no_report": sum(r["report"] is None for r in rs),
             "interrupted": sum(bool(grading.interruptions(r)) for r in rs),
-            "answer_flagged": sum(any(c["section"] == "한 줄 결론" for c in r["check_failures"]) for r in rs),
+            "answer_flagged": sum(any(c["section"] == CONCLUSION for c in r["check_failures"]) for r in rs),
             "ran_first": sum(x.task.first for x in found), "tavily_credits": sum(x.saved["tavily_credits"] for x in found),
             "blocked": sum(x.saved["blocked"] for x in found)}
 
@@ -67,10 +68,9 @@ def estimate(exp: Experiment, tasks: Sequence[Task], run_id: str | None, grade_i
     todo = grade_only = 0
     measured: dict[tuple[str, str], list[float]] = {}
     graded: list[float] = []
-    for f in (exp.folder / "runs").glob(f"{run_id}/*/*/result.json") if run_id else ():
-        saved = exp._read(f)
+    for saved, g in exp.finished(run_id, grade_id) if run_id else ():
         measured.setdefault((saved["set"], saved["mode"]), []).append(saved["result"]["cost_usd"])
-        if (g := exp._read(f.parent / f"grade-{grade_id}.json")) and g["cost_usd"]:
+        if g and g["cost_usd"]:
             graded.append(g["cost_usd"])
     for t in tasks:
         have = exp.result(run_id, t) if run_id else None

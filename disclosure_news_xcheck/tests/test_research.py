@@ -315,6 +315,16 @@ def test_a_memo_cut_at_the_limit_is_still_a_memo(run):
     assert public_partial(r.findings, r.evidence)["findings"][0]["memo"] == "길게 쓴 메모 [E1]"
 
 
+def test_keyword_ignores_case_and_spacing(run):
+    """미국판과 같은 찾기를 쓴다(lng선 = LNG선, 빈칸 수는 보지 않음)."""
+    world = World()
+    world.documents[CONTRACT] = "".join(f"<P>문단{i} {'가' * 90}</P>" for i in range(100)) + "<P>LNG 운반선 2척</P>"
+    script = Script(use(tool("list_disclosures")), use(tool("read_disclosure", rcept_no=CONTRACT, keyword="lng  운반선")), say("메모"))
+    run(script, world)
+    err, text = script.tool_results()[1]
+    assert not err and "LNG 운반선 2척" in json.loads(text)["text"]
+
+
 def api_error():
     return anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com"))
 

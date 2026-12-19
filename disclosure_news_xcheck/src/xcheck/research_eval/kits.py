@@ -16,9 +16,10 @@ from datetime import date
 from pathlib import Path
 from typing import Callable, Protocol
 
-from xcheck.dart_api.corp_codes import load_corp_list, update_corp_list
+from xcheck.dart_api.corp_codes import load_or_fetch
 from xcheck.llm import LLM
 from xcheck.news_api import NaverHubError, NaverHubNewsClient
+from xcheck.paths import Paths
 from xcheck.research import Budget, Company, Deps, EngineToolset, EvidenceStore, KoreaToolset, ToolContext, USToolset, us
 from xcheck.research.blocklist import BlockLog, Blocklist
 from xcheck.research.sec_client import CONTACT_ENV, SecClient
@@ -143,16 +144,14 @@ class KoreaKit:
         fatal: list[str] = []
         dart = Watched(make_client(), fatal, _dart_reason)
         work = folder / "work"
-        (work / "live").mkdir(parents=True)
-        shutil.copyfile(self._db, work / "live" / "dart_2026.sqlite")
+        db = Paths(work).dart_db
+        db.parent.mkdir(parents=True)
+        shutil.copyfile(self._db, db)
         base = KoreaToolset(dart, watched_news(NaverHubNewsClient.from_env(), fatal))
         return Session(Deps(llm, EngineToolset(base, llm, dart, work)), self._company(item, dart), fatal=fatal)
 
     def _company(self, item: Item, dart) -> Company:
-        if load_corp_list(self._corp_list) is None:
-            update_corp_list(dart, self._corp_list)
-        entries, _ = load_corp_list(self._corp_list)
-        code = next((e.corp_code for e in entries if e.stock_code == item.company.stock_code), None)
+        code = next((e.corp_code for e in load_or_fetch(self._corp_list, dart) if e.stock_code == item.company.stock_code), None)
         if code is None:
             raise LookupError(f"상장사 목록에 없는 종목코드: {item.company.stock_code}")
         return Company(item.company.name, item.company.stock_code, code)

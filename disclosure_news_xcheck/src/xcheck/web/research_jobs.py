@@ -16,7 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 import sqlite3
 import threading
 import traceback
@@ -32,13 +31,14 @@ from typing import Callable, Iterable
 import xcheck
 from xcheck.dart_api.corp_codes import CorpEntry
 from xcheck.llm import models
+from xcheck.paths import Paths
 from xcheck.research import (DEFAULT_QUESTION, ROLES, Budget, Company, Deps, EngineToolset, Evidence, Findings,
                              KoreaToolset, ProgressEvent, ResearchResult, research)
 from xcheck.research.agent import model
 from xcheck.research.centralized import MAIN
+from xcheck.research.types import cited_ids
 from xcheck.timeutil import KST, now_kst
 from xcheck.web.cost_ledger import CostLedger, Lease
-from xcheck.web.runtime import Paths
 
 MAX_QUESTION = 500          # 질문 글자 수
 MAX_RUNNING = 2             # 동시에 도는 실행. 하루 장부만으로는 다섯까지 함께 돌 수 있다
@@ -155,15 +155,11 @@ def public_reason(text: str) -> str:
     return text if not found else f"{head}LLM 호출 실패" + (")" if head.count("(") > head.count(")") else "")
 
 
-def _cited(text: str) -> list[str]:
-    return re.findall(r"(?<![A-Za-z0-9])E\d+", text)
-
-
 def _public_findings(findings: Iterable[Findings]) -> list[dict]:
     rows = []
     for f in findings:
         memo = "" if f.draft else f.text
-        ids = dict.fromkeys([*(i for i in _cited(memo) if i in f.evidence_ids), *f.evidence_ids])
+        ids = dict.fromkeys([*(i for i in cited_ids(memo) if i in f.evidence_ids), *f.evidence_ids])
         rows.append({"agent": f.agent, "round": f.round, "ended": f.stop_reason, "memo": memo,
                      "evidence_ids": list(ids)[:MAX_LISTED], "evidence_total": len(f.evidence_ids)})
     return rows
@@ -186,7 +182,7 @@ def public_partial(findings: list[Findings], evidence: list[Evidence]) -> dict:
     """도는 동안의 부분 결과. 최종 결과(public_result)에도 있는 칸만 쓴다."""
     rows = _public_findings(findings)
     return {"report": None, "findings": rows, "missing": [],
-            "evidence": _public_evidence(evidence, [i for r in rows for i in (*r["evidence_ids"], *_cited(r["memo"]))])}
+            "evidence": _public_evidence(evidence, [i for r in rows for i in (*r["evidence_ids"], *cited_ids(r["memo"]))])}
 
 
 def public_result(r: ResearchResult, model_name: str) -> dict:
@@ -195,7 +191,7 @@ def public_result(r: ResearchResult, model_name: str) -> dict:
     if r.report:
         body["report"] = r.report.model_dump()
         body["evidence"] = _public_evidence(r.evidence, [i for s in r.report.sentences()
-                                                         for i in (*s.evidence_ids, *_cited(s.text))])
+                                                         for i in (*s.evidence_ids, *cited_ids(s.text))])
     return {
         "company": _public_company(r.company), "question": r.question, "as_of": r.as_of.isoformat(), "mode": r.mode,
         "model": model_name, "started_at": _iso(r.started_at), "seconds": r.seconds, "stop_reason": r.stop_reason,
@@ -328,7 +324,8 @@ class ResearchJobs:
                 job = ResearchJob(uuid.uuid4().hex[:12], Company(company.corp_name, company.stock_code, company.corp_code),
                                   question, now.date().isoformat(), _iso(now))
                 llm.tag = f"research:{company.stock_code}:{job.id}"  # LLM 호출 로그에서 이 실행을 찾는 열쇠
-                deps = Deps(llm, _Watched(EngineToolset(KoreaToolset(dart, naver), llm, dart, paths.data_dir), job),
+                deps = Deps(llm, _Watched(EngineToolset(KoreaToolset(dart, naver), llm, dart, paths.data_dir,
+                                                         clock=self.clock), job),
                             self.clock)
                 answer = {"kind": "job", "joined": False, **job.to_json()}
                 threading.Thread(target=self._work, args=(job, now.date(), deps, budget, lease, cache, key, on_done),

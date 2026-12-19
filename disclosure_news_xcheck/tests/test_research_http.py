@@ -21,7 +21,7 @@ from test_research import CONTRACT, DART_KEY, REPORT, World, api_error, article,
 from test_research_team import BUSINESS, FILINGS, NEWS, Team, reviewed
 from xcheck.llm import LLM
 from xcheck.research import DEFAULT_QUESTION, ROLES, Budget, EngineToolset
-from xcheck.research.synthesis import ENDED
+from xcheck.research.types import ENDED
 from xcheck.research.types import Report
 from xcheck.timeutil import KST
 from xcheck.web import app as web_app

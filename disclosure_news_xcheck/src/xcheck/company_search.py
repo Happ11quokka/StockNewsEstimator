@@ -20,7 +20,8 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from xcheck.dart_api.corp_codes import CorpEntry
+from xcheck.dart_api.corp_codes import CorpEntry, load_or_fetch
+from xcheck.paths import Paths
 
 MAX_CANDIDATES = 20
 MAX_SIMILAR = 5
@@ -72,6 +73,12 @@ def default_aliases(dart_db: Path | None = None) -> tuple[dict[str, tuple[str, .
                 if listed:
                     by_corp[corp] = (listed,)
     return by_stock, by_corp
+
+
+def load_finder(paths: Paths, dart=None) -> CompanyFinder:
+    """상장사 목록과 별칭으로 만든 기업 찾기. 목록이 없거나 깨졌으면 dart 로 받아 저장한다(안 되면 CorpListError)."""
+    entries = load_or_fetch(paths.corp_list, dart)
+    return CompanyFinder(entries, *default_aliases(paths.dart_db))
 
 
 @dataclass

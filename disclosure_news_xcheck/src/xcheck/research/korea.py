@@ -4,10 +4,8 @@
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
 from typing import Literal
 
 from anthropic import beta_tool
@@ -17,13 +15,13 @@ from xcheck.news_api import KST, NaverHubError, NaverHubNewsClient, NewsItem
 
 from . import business_report, calculator, financials
 from .dart_text import PART_CHARS, document_text, filing_url, split_parts
+from .tool_common import dump, period, pick_part
 from .types import RoleTools, ToolContext, ToolError
 
 LISTING, DOCUMENT, NEWS = "공시 목록", "공시 원문", "뉴스"
 MAX_FILINGS = 40
 MAX_NEWS = 20
 NEWS_PAGE, NEWS_PAGES = 100, 3
-DEFAULT_DAYS = 365
 DART_GUIDE = "- DART: 이 기업의 공시 목록과 공시 원문입니다."
 NEWS_GUIDE = "- NAVER 뉴스: 제목과 짧은 요약만 있고 기사 전문은 없습니다. 요약에 없는 내용을 기사에 있다고 쓰지 않습니다."
 ROLE_TOOLS = {
@@ -33,27 +31,6 @@ ROLE_TOOLS = {
     "business_impact": RoleTools(("read_business_report", "list_disclosures", "read_disclosure", "search_news", "calculate"),
                                  "\n".join([business_report.GUIDE, DART_GUIDE, NEWS_GUIDE, calculator.GUIDE])),
 }
-
-
-def _day(text: str, default: date) -> date:
-    if not text:
-        return default
-    try:
-        return date.fromisoformat(text)
-    except ValueError:
-        raise ToolError(f"날짜는 YYYY-MM-DD 로 씁니다: {text}") from None
-
-
-def _period(date_from: str, date_to: str, as_of: date) -> tuple[date, date]:
-    until = min(_day(date_to, as_of), as_of)
-    since = _day(date_from, until - timedelta(days=DEFAULT_DAYS))
-    if since > until:
-        raise ToolError(f"시작일이 끝일보다 늦습니다(기준일 {as_of.isoformat()} 뒤는 조회할 수 없음)")
-    return since, until
-
-
-def _dump(x) -> str:
-    return json.dumps(x, ensure_ascii=False)
 
 
 @dataclass(frozen=True)
@@ -82,7 +59,7 @@ class KoreaToolset:
             """
             if not ctx.company.corp_code:  # 비우면 OpenDART 가 모든 기업의 공시를 돌려준다
                 raise ToolError("이 기업의 DART 고유번호를 몰라 공시를 조회할 수 없습니다.")
-            since, until = _period(date_from, date_to, ctx.as_of)
+            since, until = period(date_from, date_to, ctx.as_of)
             try:
                 listed = self.dart.list_filings(ctx.company.corp_code, since.strftime("%Y%m%d"),
                                                 until.strftime("%Y%m%d"), None)
@@ -100,7 +77,7 @@ class KoreaToolset:
                                       source_id=x["rcept_no"])
                 out.append({"evidence_id": ev.id, "rcept_no": x["rcept_no"], "date": ev.date, "report": name,
                             "filer": filer})
-            return _dump({"total": len(rows), "shown": len(out), "filings": out})
+            return dump({"total": len(rows), "shown": len(out), "filings": out})
 
         @beta_tool
         def read_disclosure(rcept_no: str, part: int = 1, keyword: str = "") -> str:
@@ -123,19 +100,11 @@ class KoreaToolset:
             parts = split_parts(text, PART_CHARS)
             if not parts:
                 raise ToolError("원문에 읽을 글이 없습니다.")
-            if not 1 <= part <= len(parts):
-                raise ToolError(f"part 는 1~{len(parts)} 입니다.")
-            extra = {}
-            if keyword:
-                hits = [i for i, x in enumerate(parts, 1) if keyword in x]
-                after = [h for h in hits if h >= part]
-                if not after:
-                    raise ToolError(f"'{keyword}' 가 {part}번째 부분부터 없습니다. 나온 부분: {hits[:20] or '없음'}")
-                part, extra = after[0], {"keyword_parts": hits[:20]}
+            part, extra = pick_part(parts, part, keyword)
             ev = ctx.evidence.add(kind=DOCUMENT, title=f"{listed.title} ({part}/{len(parts)})", date=listed.date,
                                   url=listed.url, content=parts[part - 1], source_id=rcept_no)
-            return _dump({"evidence_id": ev.id, "report": listed.title, "date": listed.date, "part": part,
-                          "total_parts": len(parts), **extra, "text": ev.content})
+            return dump({"evidence_id": ev.id, "report": listed.title, "date": listed.date, "part": part,
+                         "total_parts": len(parts), **extra, "text": ev.content})
 
         @beta_tool
         def search_news(query: str, date_from: str = "", date_to: str = "", sort: Literal["sim", "date"] = "sim",
@@ -149,7 +118,7 @@ class KoreaToolset:
                 sort: sim 은 관련도순, date 는 최신순.
                 limit: 최대 건수(기본 10, 최대 20).
             """
-            since, until = _period(date_from, date_to, ctx.as_of)
+            since, until = period(date_from, date_to, ctx.as_of)
             limit = max(1, min(limit, MAX_NEWS))
             found: dict[str, NewsItem] = {}
             try:
@@ -168,7 +137,7 @@ class KoreaToolset:
                                       url=n.url, content=n.description)
                 out.append({"evidence_id": ev.id, "date": ev.date, "title": n.title, "summary": n.description})
             note = {} if out else {"note": "이 기간에서 찾은 기사가 없습니다. 검색 상위 300건만 보므로 기사가 없다는 뜻은 아닙니다."}
-            return _dump({"shown": len(out), "articles": out, **note})
+            return dump({"shown": len(out), "articles": out, **note})
 
         return [list_disclosures, read_disclosure, search_news, *financials.build(self.dart, ctx),
                 *business_report.build(self.dart, ctx), *calculator.build(ctx)]

@@ -15,7 +15,7 @@ from anthropic import beta_tool
 from .sec_client import Filing, SecClient, SecError
 from .sec_tools import resolve_company
 from .types import ToolContext, ToolError, Value
-from .us_common import dump
+from .tool_common import dump
 
 FACTS = "SEC 재무 수치"
 MAX_CONCEPTS = 16

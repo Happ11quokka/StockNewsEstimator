@@ -12,9 +12,9 @@ from xcheck.timeutil import KST, now_kst
 from . import centralized
 from .agent import Run, investigate, model
 from .budget import Budget
-from .synthesis import ENDED, synthesize
-from .types import (CheckFailure, Company, Findings, Missing, ProgressEvent, Report, ResearchResult, Review, StageError,
-                    ToolContext, Toolset)
+from .synthesis import synthesize
+from .types import (ENDED, CheckFailure, Company, Findings, Missing, ProgressEvent, Report, ResearchResult, Review, StageError,
+                    Stop, ToolContext, Toolset)
 
 DEFAULT_QUESTION = "최근 상황과 사업 영향은?"
 MODES = ("single", "centralized")
@@ -64,7 +64,7 @@ def research(question: str, company: Company, as_of: date, mode: str = "single",
     failures: list[CheckFailure] = []
     error: StageError | None = None
     review: Review | None = None
-    stop = "failed"
+    stop = Stop.FAILED
     task = task_text(question, company, as_of)
     tools = deps.toolset.build(ctx)
     if mode == "centralized":
@@ -95,19 +95,19 @@ def _last(findings: list[Findings]) -> dict[str, Findings]:
     return {f.agent: f for f in findings}
 
 
-def _stop_reason(findings: list[Findings]) -> str:
+def _stop_reason(findings: list[Findings]) -> Stop:
     """보고서가 있을 때의 종료 이유. 여러 에이전트 가운데 하나라도 끝까지 조사하지 못했으면 그 이유, 여럿이면 앞의 것."""
     reasons = {f.stop_reason for f in _last(findings).values()}
-    if "failed" in reasons:
-        return "agent_failed"
-    return next((r for r in ("time", "budget", "max_tokens", "max_calls") if r in reasons), "completed")
+    if Stop.FAILED in reasons:
+        return Stop.AGENT_FAILED
+    return next((r for r in (Stop.TIME, Stop.BUDGET, Stop.MAX_TOKENS, Stop.MAX_CALLS) if r in reasons), Stop.COMPLETED)
 
 
 def _missing(findings: list[Findings], review: Review | None) -> list[Missing]:
     """빠지거나 덜 조사한 영역과 이유. 호출 횟수 상한(max_calls)은 모은 자료로 메모를 다 쓴 것이라 넣지 않는다."""
     reasons: dict[str, list[str]] = {}
     for f in _last(findings).values():
-        if f.stop_reason not in ("completed", "max_calls"):
+        if f.stop_reason not in (Stop.COMPLETED, Stop.MAX_CALLS):
             why = ("추가 조사: " if f.round > 1 else "") + ENDED[f.stop_reason] + (f" ({f.reason})" if f.reason else "")
             kept = any(x.text or x.evidence_ids for x in findings if x.agent == f.agent)
             reasons[WHOLE if f.agent == SINGLE else f.agent] = [why + ("" if kept else ". 남은 자료 없음")]

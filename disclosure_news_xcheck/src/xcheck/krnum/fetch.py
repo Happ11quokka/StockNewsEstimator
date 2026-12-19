@@ -55,7 +55,7 @@ class Api:
     def rows(self, endpoint: str, **params) -> list[dict]:
         for left in (2, 1, 0):
             try:
-                d = self.client._get(endpoint, **params).json()
+                d = self.client.get(endpoint, **params).json()
                 break
             except httpx.HTTPStatusError as e:
                 if e.response.is_redirect:  # 오류 화면(error1.html)으로 넘긴 것이라 다시 보내도 같다

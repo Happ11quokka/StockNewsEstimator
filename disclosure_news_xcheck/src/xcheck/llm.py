@@ -12,6 +12,7 @@
   XCHECK_LLM_LOG     로그 파일 (기본 runs/llm_calls.jsonl)
   XCHECK_LLM_OFFLINE 1 이면 재생 전용
   XCHECK_MODEL_EXTRACT / XCHECK_MODEL_BULK / XCHECK_MODEL_JUDGE  역할별 모델 덮어쓰기
+  (종합 분석의 모델은 XCHECK_MODEL_RESEARCH. xcheck.research.agent.model 이 읽는다)
 """
 from __future__ import annotations
 

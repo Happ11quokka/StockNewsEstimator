@@ -1,4 +1,5 @@
-"""OpenDART 자료를 다루는 도구들이 함께 쓰는 것: 공시 주소, 원문 → 글, 나눠 읽기, 정기보고서 목록."""
+"""공시 원문을 다루는 도구들이 함께 쓰는 것: 나눠 읽기(split_parts, PART_CHARS 는 미국 자료 도구도 쓴다), 그리고 OpenDART 의
+공시 주소, 원문 → 글, 정기보고서 목록."""
 from __future__ import annotations
 
 import html

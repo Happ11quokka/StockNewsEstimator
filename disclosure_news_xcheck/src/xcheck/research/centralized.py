@@ -18,8 +18,8 @@ from typing import Literal, Mapping
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .agent import COMMON_RULES, Run, investigate, text_of
-from .synthesis import ENDED, as_data
-from .types import (ROLES, BudgetExhausted, Evidence, Findings, FollowUp, ProgressEvent, Review, RoleTools, StageError)
+from .synthesis import as_data
+from .types import (ENDED, ROLES, BudgetExhausted, Evidence, Findings, FollowUp, ProgressEvent, Review, RoleTools, StageError, Stop)
 
 MAIN = "메인"  # 메인 에이전트의 이름(기록·진행 보고). 계획, 점검, 종합을 맡는다
 PLAN_STAGE = "계획"
@@ -179,7 +179,7 @@ def review(run: Run, *, task: str, assignments: Mapping[str, str], roles: Mappin
                                    "type": "json_schema", "schema": ReviewOut.model_json_schema()}})
                 break
             except BudgetExhausted as e:
-                if e.cause == "time" or chars == REVIEW_CHARS[-1]:
+                if e.cause == Stop.TIME or chars == REVIEW_CHARS[-1]:
                     raise
         if msg.stop_reason == "max_tokens":
             raise StageError(REVIEW_STAGE, "점검 결과가 출력 한도에서 잘렸습니다")
@@ -200,8 +200,8 @@ def review(run: Run, *, task: str, assignments: Mapping[str, str], roles: Mappin
     return Review("more" if chosen else "enough", conflicts=tuple(out.conflicts), follow_ups=tuple(chosen.values()))
 
 
-def _lack(cause: str) -> str:
-    return "조사 시간이 지났습니다" if cause == "time" else "남은 조사 금액이 부족합니다"
+def _lack(cause: Stop) -> str:
+    return "조사 시간이 지났습니다" if cause == Stop.TIME else "남은 조사 금액이 부족합니다"
 
 
 def _drop_unaffordable(run: Run, result: Review) -> Review:
@@ -209,7 +209,7 @@ def _drop_unaffordable(run: Run, result: Review) -> Review:
     left, expired = run.budget.research_left_usd, run.budget.expired
     rows = []
     for i, x in enumerate(result.follow_ups):
-        cause = "time" if expired else "budget" if left < FOLLOW_UP_USD + i * FOLLOW_UP_EXTRA_USD else ""
+        cause = Stop.TIME if expired else Stop.BUDGET if left < FOLLOW_UP_USD + i * FOLLOW_UP_EXTRA_USD else None
         rows.append(replace(x, skipped=_lack(cause)) if cause else x)
     return replace(result, follow_ups=tuple(rows))
 

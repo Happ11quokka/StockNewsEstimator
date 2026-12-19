@@ -11,6 +11,7 @@ import sys
 from datetime import date
 
 from xcheck import config
+from xcheck.paths import Paths
 from xcheck.timeutil import now_kst
 
 from . import centralized, us
@@ -19,10 +20,8 @@ from .budget import CAP_USD, SYNTHESIS_USD
 from .core import DEFAULT_QUESTION, MODES, Deps, research
 from .engine_tool import EngineToolset
 from .korea import KoreaToolset
-from .types import Company, ProgressEvent, ResearchResult
+from .types import RESULT_ENDED, Company, ProgressEvent, ResearchResult
 
-STOP = {"completed": "조사 완료", "max_calls": "호출 횟수 상한", "max_tokens": "출력 길이 상한", "budget": "조사 비용 상한",
-        "time": "조사 시간 상한", "agent_failed": "일부 조사 실패", "failed": "실패"}
 STATUS = {"started": "시작", "finished": "끝", "failed": "실패"}
 
 
@@ -56,14 +55,14 @@ def make_deps() -> Deps:
 
 def find_company(query: str, dart) -> Company | None:
     """상장사 목록(없으면 DART 에서 받음)에서 기업 하나. 못 정하면 후보를 표준오류에 쓰고 None."""
-    from xcheck.company_search import Candidates, CompanyFinder, Found, default_aliases
-    from xcheck.dart_api.corp_codes import load_corp_list, update_corp_list
+    from xcheck.company_search import Candidates, Found, load_finder
+    from xcheck.dart_api.corp_codes import CorpListError
 
-    path = config.DATA_DIR / "live" / "corp_list.json"
-    if load_corp_list(path) is None:
-        update_corp_list(dart, path)
-    entries, _ = load_corp_list(path)
-    hit = CompanyFinder(entries, default_aliases()[0]).find(query)
+    try:
+        hit = load_finder(Paths(config.DATA_DIR), dart).find(query)
+    except CorpListError as e:  # 문구의 주소에 API 키가 있을 수 있다
+        print(f"상장사 목록을 읽지 못했습니다({type(e.__cause__ or e).__name__})", file=sys.stderr)
+        return None
     if isinstance(hit, Found):
         c = hit.company
         return Company(c.corp_name, c.stock_code, c.corp_code)
@@ -97,7 +96,7 @@ def render(r: ResearchResult) -> str:
     out += [f"- {agent}: 호출 {u['calls']}회, 입력 {u['input_tokens']:,} · 출력 {u['output_tokens']:,} 토큰, "
             f"${u['cost_usd']:.4f}, {u['seconds']:.0f}초" for agent, u in r.usage_by_agent().items()]
     unsure = f" (청구 여부를 모르는 호출 최대 ${r.unconfirmed_usd:.4f} 별도)" if r.unconfirmed_usd else ""
-    out.append(f"- 전체 {r.seconds:.0f}초, ${r.cost_usd:.4f}{unsure}, 종료 이유: {STOP.get(r.stop_reason, r.stop_reason)}")
+    out.append(f"- 전체 {r.seconds:.0f}초, ${r.cost_usd:.4f}{unsure}, 종료 이유: {RESULT_ENDED[r.stop_reason]}")
     return "\n".join(out)
 
 

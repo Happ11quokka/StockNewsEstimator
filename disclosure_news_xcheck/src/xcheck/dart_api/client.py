@@ -35,7 +35,8 @@ class DartClient:
         self._next_at = 0.0
         self.calls = 0
 
-    def _get(self, endpoint: str, **params) -> httpx.Response:
+    def get(self, endpoint: str, **params) -> httpx.Response:
+        """엔드포인트 하나를 호출 간격을 지켜 부른 응답(HTTP 오류는 httpx 예외). 상태 코드 해석은 부르는 쪽이 한다."""
         with self._lock:  # 차례만 정하고 풀어, 기다리거나 응답을 받는 동안 다른 호출을 막지 않는다
             now = time.monotonic()
             start = max(now, self._next_at)
@@ -54,7 +55,7 @@ class DartClient:
         page = 1
         kind = {"pblntf_ty": pblntf_ty} if pblntf_ty else {}
         while True:
-            d = self._get("list.json", corp_code=corp_code, bgn_de=bgn_de, end_de=end_de,
+            d = self.get("list.json", corp_code=corp_code, bgn_de=bgn_de, end_de=end_de,
                           **kind, page_no=page,
                           page_count=self._page_count).json()
             status = d.get("status")
@@ -71,7 +72,7 @@ class DartClient:
         """한 보고서의 전체 재무제표 계정(2015 사업연도부터). 없으면 []. fs_div CFS = 연결, OFS = 별도.
 
         같은 보고서가 정정되면 마지막 정정본의 값만 온다. 어느 보고서의 값인지는 행마다 있는 rcept_no 로 안다."""
-        d = self._get("fnlttSinglAcntAll.json", corp_code=corp_code, bsns_year=str(year), reprt_code=reprt_code,
+        d = self.get("fnlttSinglAcntAll.json", corp_code=corp_code, bsns_year=str(year), reprt_code=reprt_code,
                       fs_div=fs_div).json()
         if d.get("status") == NO_DATA:
             return []
@@ -81,7 +82,7 @@ class DartClient:
 
     def document(self, rcept_no: str) -> bytes:
         """공시 원문(zip 안의 첫 파일) 바이트. 거래소공시는 확장자만 .xml 인 KRX HTML."""
-        content = self._get("document.xml", rcept_no=rcept_no).content
+        content = self.get("document.xml", rcept_no=rcept_no).content
         if not content.startswith(b"PK"):
             text = content.decode("utf-8", errors="replace")
             st = re.search(r"<status>(\w+)</status>", text)
@@ -93,7 +94,7 @@ class DartClient:
 
     def corp_code_xml(self) -> bytes:
         """기업 고유번호 목록(corpCode.xml: zip 안의 CORPCODE.xml) 바이트. 전 법인(비상장 포함)이 들어 있다."""
-        content = self._get("corpCode.xml").content
+        content = self.get("corpCode.xml").content
         if not content.startswith(b"PK"):
             text = content.decode("utf-8", errors="replace")
             st = re.search(r"<status>(\w+)</status>", text)

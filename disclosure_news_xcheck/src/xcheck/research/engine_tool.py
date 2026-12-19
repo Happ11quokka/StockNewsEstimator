@@ -31,12 +31,14 @@ from xcheck.dart_api.client import DartApiError, DartClient
 from xcheck.dart_api.sync import CompanyRef, fetch_company_filings
 from xcheck.fsutil import FILINGS_DB_LOCK
 from xcheck.llm import LLM, max_cost, model_for, usage_of
+from xcheck.paths import Paths
 from xcheck.timeutil import now_kst
 from xcheck.verify import engine, saved
 from xcheck.verify.disclosures import DartStore
 
 from .agent import reserved_call, text_of
 from .korea import NEWS
+from .tool_common import dump
 from .types import Evidence, RoleTools, StageError, ToolContext, ToolError, Toolset, Value
 
 VERDICT = "기사 대조 판정"  # 근거 종류
@@ -99,7 +101,7 @@ class EngineToolset:
 
     @property
     def dart_db(self) -> Path:
-        return Path(self.data_dir) / "live" / "dart_2026.sqlite"
+        return Paths(Path(self.data_dir)).dart_db
 
     def build(self, ctx: ToolContext) -> list:
         @beta_tool
@@ -108,11 +110,11 @@ class EngineToolset:
             rec = self._analysis(ctx)
             found = [(a, j) for a in _articles(rec) for j in a.get("judgments") or [] if _usable(j, ctx.as_of)]
             if not found:
-                return _dump({"total": 0, "checks": [], "note": "이 기준일에 쓸 수 있는 저장된 판정이 없습니다. "
-                              "기사를 검색해 check_contract_article 로 판정할 수 있습니다."})
+                return dump({"total": 0, "checks": [], "note": "이 기준일에 쓸 수 있는 저장된 판정이 없습니다. "
+                             "기사를 검색해 check_contract_article 로 판정할 수 있습니다."})
             found.sort(key=lambda x: x[1]["as_of"], reverse=True)
             rows = [self._add(ctx, j, title=a["title"], url=a["url"]) for a, j in found[:MAX_SAVED]]
-            return _dump({"analysis_as_of": rec["as_of"], "total": len(found), "shown": len(rows), "checks": rows})
+            return dump({"analysis_as_of": rec["as_of"], "total": len(found), "shown": len(rows), "checks": rows})
 
         @beta_tool
         def check_contract_article(evidence_id: str) -> str:
@@ -127,7 +129,7 @@ class EngineToolset:
             if not ctx.company.stock_code:
                 raise ToolError("이 기업의 종목코드를 몰라 판정할 수 없습니다.")
             judgments = self._saved(ctx, article.url) or [self._judge(ctx, article)]
-            return _dump({"checks": [self._add(ctx, j, title=article.title, url=article.url) for j in judgments]})
+            return dump({"checks": [self._add(ctx, j, title=article.title, url=article.url) for j in judgments]})
 
         return [*self.base.build(ctx), read_saved_contract_checks, check_contract_article]
 
@@ -160,7 +162,7 @@ class EngineToolset:
             max_cost(model_for("extract"), 0, 0)
         except ValueError as e:
             raise ToolError("판정 모델의 최대 비용을 알 수 없어 판정하지 않았습니다.") from e
-        work = Path(self.data_dir) / "live" / "refresh_work" / "research"
+        work = Paths(Path(self.data_dir)).work / "research"
         try:
             work.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=work) as folder:
@@ -221,10 +223,6 @@ class EngineToolset:
         except (FileNotFoundError, sqlite3.Error):
             return {}
         return {f.rcept_no: f.rcept_dt.isoformat() for f in filings if f.rcept_no in flagged}
-
-
-def _dump(x) -> str:
-    return json.dumps(x, ensure_ascii=False)
 
 
 def _articles(analysis: dict | None) -> list[dict]:
