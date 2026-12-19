@@ -45,6 +45,18 @@ class Budget:
         self._changed = threading.Condition()
         self._open: set[Hold] = set()
         self._spent = self._unconfirmed = 0.0
+        self._closed = False
+
+    def close(self) -> None:
+        """더 예약하지 못하게 한다(실행을 멈출 때). 기다리던 예약도 None 을 받는다. 열린 예약은 그대로 정산된다."""
+        with self._changed:
+            self._closed = True
+            self._changed.notify_all()
+
+    @property
+    def closed(self) -> bool:
+        with self._changed:
+            return self._closed
 
     @property
     def spent_usd(self) -> float:
@@ -64,12 +76,12 @@ class Budget:
             return self._spent + self._unconfirmed + sum(h.usd for h in self._open)
 
     def reserve(self, usd: float, *, synthesis: bool = False) -> Hold | None:
-        """usd 를 예약한다. 상한 안에서 할 수 없으면 None. synthesis=True 만 떼어 둔 금액을 쓸 수 있다."""
+        """usd 를 예약한다. 상한 안에서 할 수 없거나 close() 된 뒤면 None. synthesis=True 만 떼어 둔 금액을 쓸 수 있다."""
         limit = self.cap_usd - (0.0 if synthesis else self.synthesis_usd) + EPS
         with self._changed:
             while True:
                 used = self._spent + self._unconfirmed + usd
-                if used > limit:
+                if self._closed or used > limit:
                     return None
                 if used + sum(h.usd for h in self._open) <= limit:
                     hold = Hold(self, usd)

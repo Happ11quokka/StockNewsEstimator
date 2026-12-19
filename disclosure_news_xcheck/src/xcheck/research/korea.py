@@ -17,13 +17,22 @@ from xcheck.news_api import KST, NaverHubError, NaverHubNewsClient, NewsItem
 
 from . import business_report, calculator, financials
 from .dart_text import PART_CHARS, document_text, filing_url, split_parts
-from .types import ToolContext, ToolError
+from .types import RoleTools, ToolContext, ToolError
 
 LISTING, DOCUMENT, NEWS = "공시 목록", "공시 원문", "뉴스"
 MAX_FILINGS = 40
 MAX_NEWS = 20
 NEWS_PAGE, NEWS_PAGES = 100, 3
 DEFAULT_DAYS = 365
+DART_GUIDE = "- DART: 이 기업의 공시 목록과 공시 원문입니다."
+NEWS_GUIDE = "- NAVER 뉴스: 제목과 짧은 요약만 있고 기사 전문은 없습니다. 요약에 없는 내용을 기사에 있다고 쓰지 않습니다."
+ROLE_TOOLS = {
+    "news_regulation": RoleTools(("search_news", "calculate"), "\n".join([NEWS_GUIDE, calculator.GUIDE])),
+    "filings_finance": RoleTools(("list_disclosures", "read_disclosure", "get_financials", "calculate"),
+                                 "\n".join([DART_GUIDE, financials.GUIDE, calculator.GUIDE])),
+    "business_impact": RoleTools(("read_business_report", "list_disclosures", "read_disclosure", "search_news", "calculate"),
+                                 "\n".join([business_report.GUIDE, DART_GUIDE, NEWS_GUIDE, calculator.GUIDE])),
+}
 
 
 def _day(text: str, default: date) -> date:
@@ -51,9 +60,11 @@ def _dump(x) -> str:
 class KoreaToolset:
     dart: DartClient
     naver: NaverHubNewsClient
-    guide: str = ("- DART: 이 기업의 공시 목록과 공시 원문입니다.\n"
-                  "- NAVER 뉴스: 제목과 짧은 요약만 있고 기사 전문은 없습니다. 요약에 없는 내용을 기사에 있다고 쓰지 않습니다.\n"
-                  + financials.GUIDE + "\n" + business_report.GUIDE + "\n" + calculator.GUIDE)
+    guide: str = "\n".join([DART_GUIDE, NEWS_GUIDE, financials.GUIDE, business_report.GUIDE, calculator.GUIDE])
+
+    @property
+    def roles(self) -> dict[str, RoleTools]:
+        return dict(ROLE_TOOLS)
 
     def build(self, ctx: ToolContext) -> list:
         texts: dict[str, str] = {}  # 접수번호 → 원문 글

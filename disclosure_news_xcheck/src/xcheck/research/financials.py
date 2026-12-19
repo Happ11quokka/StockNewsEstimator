@@ -115,7 +115,8 @@ def _refuse(listed: list[PeriodicReport], year: int, report: str, as_of: str) ->
     names = "; ".join(f"{r.name} {r.date} 접수 {r.rcept_no}" for r in same[:6])
     return ToolError(f"확인할 수 없음: OpenDART 는 마지막 정정본의 값만 주는데, 그 접수를 기준일 {as_of} 까지의 공시 목록에서 "
                      f"확인하지 못해 값을 쓰지 않았습니다. 기준일까지 접수된 보고서: {names}. 사업보고서라면 원문의 값을 "
-                     "read_business_report(topic=\"요약재무\") 로 읽을 수 있습니다.")
+                     "read_business_report(topic=\"요약재무\") 로, 그 도구가 없으면 "
+                     "read_disclosure 의 keyword 로 읽을 수 있습니다.")
 
 
 def build(dart: DartClient, ctx: ToolContext) -> list:

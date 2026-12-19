@@ -33,7 +33,7 @@ from xcheck.verify.disclosures import DartStore
 
 from .agent import reserved_call, text_of
 from .korea import NEWS
-from .types import Evidence, StageError, ToolContext, ToolError, Toolset, Value
+from .types import Evidence, RoleTools, StageError, ToolContext, ToolError, Toolset, Value
 
 VERDICT = "기사 대조 판정"  # 근거 종류
 AGENT, STAGE = "대조 엔진", "기사 대조"  # 호출 기록의 이름. 도구를 부른 에이전트와 따로 센다
@@ -45,7 +45,7 @@ UNITS = {"계약금액(원)": "원", "매출액 대비(%)": "%"}  # 공시에서
 GUIDE = """- 대조 엔진: 공급계약 기사의 주장(계약금액, 기간, 상대방 등)을 DART 공급계약 공시와 대조한 판정입니다. 공급계약 기사를 근거로 쓸 때 씁니다.
   - 저장된 판정을 먼저 읽고, 없는 기사 가운데 질문에 중요한 것만 판정합니다. 새 판정에는 비용이 듭니다.
   - 판정은 일치, 불일치, 정정 후 일치, 판단불가입니다. 판단불가는 공시로 확인하지 못했다는 뜻이라 일치나 불일치로 바꿔 쓰지 않습니다.
-  - 판정은 기사 날짜까지의 공시로 했습니다. 그 뒤의 정정은 표시가 없어도 있을 수 있으니 필요하면 공시 목록에서 확인합니다.
+  - 판정은 기사 날짜까지의 공시로 했습니다. 그 뒤의 정정은 표시가 없어도 있을 수 있습니다. 공시 목록을 볼 수 있으면 확인하고, 아니면 확인하지 못했다고 적습니다.
   - 판정 글의 수치는 근거로 인정되지 않습니다. 공시 금액과 비율은 filing_values 에 있는 것을 쓰고, 기사에 적힌 수치는 그 기사의 evidence_id 를 함께 붙입니다."""
 
 
@@ -81,6 +81,13 @@ class EngineToolset:
     @property
     def guide(self) -> str:
         return f"{self.base.guide}\n{GUIDE}"
+
+    @property
+    def roles(self) -> dict[str, RoleTools]:
+        """대조 엔진은 뉴스·규제 담당만 쓴다(여러 담당이 같은 기사를 동시에 판정하면 비용이 두 번 든다)."""
+        news = self.base.roles["news_regulation"]
+        return {**self.base.roles,
+                "news_regulation": RoleTools((*news.tools, *TOOL_NAMES), f"{news.guide}\n{GUIDE}")}
 
     @property
     def dart_db(self) -> Path:

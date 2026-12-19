@@ -69,7 +69,7 @@ def synthesize(run: Run, *, agent: str, question: str, company: Company, as_of: 
                round: int = 1) -> tuple[Report, list[CheckFailure]]:
     """근거 검사를 거친 최종 보고서와 검사에 걸린 문장. 호출 실패·거절·형식 오류는 StageError("종합")."""
     def report(status):
-        run.progress(ProgressEvent(agent, STAGE, status, None, round))
+        run.report(ProgressEvent(agent, STAGE, status, None, round))
 
     evidence = run.evidence.all()
     cited = {i for f in findings for i in re.findall(r"(?<![A-Za-z0-9])E\d+", f.text)}

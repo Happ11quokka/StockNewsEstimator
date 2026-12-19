@@ -13,6 +13,7 @@ from datetime import date
 from xcheck import config
 from xcheck.timeutil import now_kst
 
+from . import centralized
 from .agent import MAX_CALLS, MAX_TOKENS, MAX_TOOL_CALLS, model
 from .budget import CAP_USD, SYNTHESIS_USD
 from .core import DEFAULT_QUESTION, MODES, Deps, research
@@ -30,7 +31,8 @@ def add_parser(sub) -> None:
     p.add_argument("--company", required=True, help="기업명, 약칭 또는 종목코드")
     p.add_argument("--question", default="", help=f"질문 (기본: {DEFAULT_QUESTION})")
     p.add_argument("--as-of", type=date.fromisoformat, help="기준일 YYYY-MM-DD (기본: 오늘, KST)")
-    p.add_argument("--mode", choices=MODES, default="single")
+    p.add_argument("--mode", choices=MODES, default="single",
+                   help="single: 에이전트 하나가 모두 조사, centralized: 메인이 세 전문 에이전트에게 나눠 맡김 (기본: %(default)s)")
     p.add_argument("--json", action="store_true", help="결과 전체를 JSON 으로 출력")
     p.add_argument("--send", action="store_true", help="실제로 API 를 부른다(비용 발생). 없으면 계획만 출력")
     p.set_defaults(func=cmd)
@@ -97,8 +99,10 @@ def _progress(e: ProgressEvent) -> None:
 def cmd(args: argparse.Namespace) -> int:
     as_of = args.as_of or now_kst().date()
     if not args.send:
+        team = args.mode == "centralized"
+        plan = f"계획 1회(출력 {centralized.PLAN_MAX_TOKENS:,} 토큰), 전문 에이전트 셋이 각각 " if team else ""
         print(f"dry-run: {args.company} · 질문 \"{args.question.strip() or DEFAULT_QUESTION}\" · 기준일 {as_of} · "
-              f"{args.mode} · {model()}\n조사 호출 최대 {MAX_CALLS}회(호출당 출력 {MAX_TOKENS:,} 토큰), "
+              f"{args.mode} · {model()}\n{plan}조사 호출 최대 {MAX_CALLS}회(호출당 출력 {MAX_TOKENS:,} 토큰), "
               f"도구 최대 {MAX_TOOL_CALLS}회, 종합 1회. "
               f"LLM 비용 상한 ${CAP_USD:.2f}(종합 몫 ${SYNTHESIS_USD:.2f} 포함). 보내려면 --send")
         return 0

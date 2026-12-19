@@ -5,7 +5,7 @@ import threading
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Callable, Literal, Protocol
+from typing import Callable, Literal, Mapping, Protocol
 
 from pydantic import BaseModel, ConfigDict
 
@@ -136,7 +136,7 @@ class CallRecord:
 class ProgressEvent:
     """진행 보고 하나. 모델의 생각이나 도구 결과는 담지 않는다."""
     agent: str
-    stage: str  # 조사 / 종합
+    stage: str  # 계획 / 조사 / 종합
     status: Literal["started", "tool", "finished", "failed"]
     tool: str | None = None
     round: int = 1
@@ -147,7 +147,7 @@ class Findings:
     """에이전트 하나의 조사 메모. 메모가 비어 있어도 모은 근거는 저장소에 남는다."""
     agent: str
     text: str
-    stop_reason: str  # completed / max_calls / max_tokens / budget
+    stop_reason: str  # completed / max_calls / max_tokens / budget / stopped(다른 에이전트가 실패해 멈춤)
 
 
 @dataclass(frozen=True)
@@ -222,9 +222,21 @@ class ToolContext:
     record: Callable[[CallRecord], None]
 
 
+# 멀티에이전트의 역할. 키는 Report 의 칸 이름과 같고, 값은 에이전트 이름(기록·진행 보고)이다
+ROLES = {"news_regulation": "뉴스·규제", "filings_finance": "공시·재무", "business_impact": "사업 영향"}
+
+
+@dataclass(frozen=True)
+class RoleTools:
+    """역할 하나가 쓰는 도구 이름과 그 도구들의 안내 글."""
+    tools: tuple[str, ...]
+    guide: str
+
+
 class Toolset(Protocol):
     """자료 도구 묶음. 한국판은 xcheck.research.korea.KoreaToolset."""
-    guide: str  # 자료의 범위와 한계. 조사 프롬프트에 붙는다
+    guide: str  # 자료의 범위와 한계. 단일 에이전트의 조사 프롬프트에 붙는다
+    roles: Mapping[str, RoleTools]  # ROLES 의 키마다 하나. build() 의 모든 도구가 적어도 한 역할에 들어간다
 
     def build(self, ctx: ToolContext) -> list:
-        """이번 실행에 쓸 도구(anthropic.beta_tool 로 만든 것)."""
+        """이번 실행에 쓸 도구(anthropic.beta_tool 로 만든 것). 여러 에이전트가 같은 도구를 동시에 부를 수 있다."""

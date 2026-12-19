@@ -23,7 +23,7 @@ from .types import BudgetExhausted, CallRecord, EvidenceStore, Findings, Progres
 
 MAX_CALLS = 12        # 에이전트 하나의 LLM 호출 수
 MAX_TOOL_CALLS = 30   # 에이전트 하나가 실행하는 도구 수
-MAX_TOKENS = 8000     # 호출 하나의 출력(thinking 포함)
+MAX_TOKENS = 6000     # 호출 하나의 출력(thinking 포함). 세 에이전트의 최대 비용 예약이 조사 금액에 함께 들어가게 잡았다
 RETRIES = 2           # 일시 오류 때 다시 부르는 횟수. SDK 재시도는 끄고 시도마다 따로 예약한다
 MAX_WAIT = 30.0       # 재시도 전에 기다리는 최대 초
 COUNT_MARGIN, COUNT_EXTRA = 1.05, 200  # 토큰 수 세기는 어림값이라 더해 두는 여유
@@ -62,6 +62,12 @@ class Run:
     evidence: EvidenceStore = field(default_factory=EvidenceStore)
     calls: list[CallRecord] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _progress_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def report(self, event: ProgressEvent) -> None:
+        """진행 보고. 여러 에이전트가 함께 부르지만 progress 는 한 번에 하나씩만 불린다."""
+        with self._progress_lock:
+            self.progress(event)
 
     def record(self, rec: CallRecord) -> None:
         with self._lock:
@@ -85,9 +91,10 @@ def reserved_call(llm: LLM, budget: Budget, record: Callable[[CallRecord], None]
         hold = budget.reserve(usd, synthesis=synthesis)
         if hold is None:
             raise BudgetExhausted(stage, "남은 금액으로 LLM 을 더 부를 수 없습니다")
-        t0 = clock()
-        try:
+        try:  # 여기서 나는 어떤 예외도 예약을 열어 둔 채 나가면 안 된다(다른 에이전트가 정산을 기다린다)
+            t0 = clock()
             msg = llm.create(purpose=purpose, log={"agent": agent, "stage": stage}, max_retries=0, **request)
+            cost = message_cost(msg) if has_known_prices(msg) else usd  # 단가를 모르는 모델이면 최대 비용으로 센다
         except anthropic.APIError as e:
             (hold.release if _not_billed(e) else hold.forfeit)()
             if attempt < RETRIES and _retryable(e):
@@ -100,7 +107,6 @@ def reserved_call(llm: LLM, budget: Budget, record: Callable[[CallRecord], None]
         except BaseException:
             hold.forfeit()
             raise
-        cost = message_cost(msg) if has_known_prices(msg) else usd  # 단가를 모르는 모델이면 최대 비용으로 센다
         hold.settle(cost)
         record(CallRecord(agent, stage, msg.model, usage_of(msg), cost,
                           round((clock() - t0).total_seconds(), 2), msg.stop_reason))
@@ -169,7 +175,7 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
     """task 를 조사해 메모를 돌려준다. LLM 호출이 실패하면 StageError("조사").
 
     조사 금액이 떨어지면 더 부르지 않고 stop_reason="budget" 으로 끝낸다. 메모에는 그때까지 쓴 글만 남고, 모은 자료는
-    근거 저장소에 있어 종합이 그대로 본다."""
+    근거 저장소에 있어 종합이 그대로 본다. 예산이 닫히면(Budget.close) 다음 호출이나 도구 앞에서 stop_reason="stopped" 로 끝낸다."""
     stage = "조사"
     by_name = {t.name: t for t in tools}
     request = {"system": f"{INVESTIGATE}\n\n자료\n{guide}" if guide else INVESTIGATE,
@@ -180,7 +186,7 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
     notes: list[str] = []  # 도구를 부르며 쓴 글
 
     def report(status, tool=None):
-        run.progress(ProgressEvent(agent, stage, status, tool, round))
+        run.report(ProgressEvent(agent, stage, status, tool, round))
 
     report("started")
     try:
@@ -193,6 +199,8 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
             notes.append(text_of(msg))
             results = []
             for b in blocks:
+                if run.budget.closed:
+                    raise BudgetExhausted(stage, "실행이 멈췄습니다")
                 used += 1
                 if used > MAX_TOOL_CALLS:
                     results.append({"type": "tool_result", "tool_use_id": b.id, "is_error": True,
@@ -204,8 +212,9 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
                 results.append({"type": "text", "text": LAST_CALL})
             messages += [{"role": "assistant", "content": msg.content}, {"role": "user", "content": results}]
     except BudgetExhausted:
-        report("finished")
-        return Findings(agent, "\n".join(n for n in notes if n), "budget")
+        stopped = run.budget.closed  # 다른 에이전트가 실패해 실행을 멈췄다
+        report("failed" if stopped else "finished")
+        return Findings(agent, "\n".join(n for n in notes if n), "stopped" if stopped else "budget")
     except StageError:
         report("failed")
         raise
