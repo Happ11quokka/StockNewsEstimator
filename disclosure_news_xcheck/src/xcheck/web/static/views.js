@@ -16,7 +16,9 @@ function won(v){
 const dartLink = r => `<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${esc(r)}" target="_blank" rel="noopener">${esc(r)}</a>`;
 async function api(path, opt){ const r = await fetch(path, opt); if(!r.ok){ let m; try{m=(await r.json()).detail}catch{m=r.statusText} throw Object.assign(new Error(m), {status:r.status}) } return r.json(); }
 
-const state = {stats:null, news:null, disc:null, newsFilter:{company:"",label:"",q:""}, discFilter:{company:"",status:"",q:""}};
+const state = {stats:null, news:null, disc:null, newsFilter:{company:"",label:"",q:"",part:""}, discFilter:{company:"",status:"",q:"",part:"",from:"",to:""}};
+/* part, from, to 는 대화의 "더 보기"에서 온 조건이다. 기업을 직접 고르면 지운다 */
+const partText = f => [f.part && `'${f.part}'`, f.from && `${f.from}부터`, f.to && `${f.to}까지`].filter(Boolean).join(" ");
 
 function stackBar(counts){
   const total = LABELS.reduce((a,k)=>a+(counts[k]||0),0) || 1;
@@ -65,7 +67,7 @@ async function renderNews(){
     <span class="count" id="nf-count"></span>
   </div>
   <div class="list" id="nlist"></div>`;
-  $("#nf-co").onchange = ev => { state.newsFilter.company = ev.target.value; drawNews(); };
+  $("#nf-co").onchange = ev => { Object.assign(state.newsFilter, {company:ev.target.value, part:""}); drawNews(); };
   $("#nf-q").oninput = ev => { state.newsFilter.q = ev.target.value.trim(); drawNews(); };
   document.querySelectorAll(".chip[data-l]").forEach(b => b.onclick = () => {
     state.newsFilter.label = b.dataset.l;
@@ -74,9 +76,9 @@ async function renderNews(){
 }
 function drawNews(){
   const f = state.newsFilter;
-  const rows = state.news.filter(a => (!f.company || a.company===f.company) && (!f.label || a.label===f.label)
+  const rows = state.news.filter(a => (!f.company || a.company===f.company) && (!f.part || (a.company||"").includes(f.part)) && (!f.label || a.label===f.label)
     && (!f.q || (a.title||"").includes(f.q) || (a.text||"").includes(f.q)));
-  $("#nf-count").textContent = `${num(rows.length)}건`;
+  $("#nf-count").textContent = `${partText(f)} ${num(rows.length)}건`;
   $("#nlist").innerHTML = rows.slice(0, 200).map(a => `
     <div class="item" data-id="${a.id}">
       <div class="top"><span class="co">${esc(a.company)}</span><span>${esc((a.published_at||a.as_of).slice(0,16).replace("T"," "))}</span>
@@ -156,7 +158,7 @@ async function renderDisc(){
     <span class="count" id="df-count"></span>
   </div>
   <div class="tablewrap"><table><thead><tr><th>접수일</th><th>기업</th><th>구분</th><th>계약명</th><th>상대방</th><th class="num">계약금액</th><th class="num">매출 대비</th><th>기간</th><th class="num">기사</th></tr></thead><tbody id="dbody"></tbody></table></div>`;
-  $("#df-co").onchange = ev => { state.discFilter.company = ev.target.value; drawDisc(); };
+  $("#df-co").onchange = ev => { Object.assign(state.discFilter, {company:ev.target.value, part:"", from:"", to:""}); drawDisc(); };
   $("#df-q").oninput = ev => { state.discFilter.q = ev.target.value.trim(); drawDisc(); };
   document.querySelectorAll(".chip[data-s]").forEach(b => b.onclick = () => {
     state.discFilter.status = b.dataset.s;
@@ -165,9 +167,9 @@ async function renderDisc(){
 }
 function drawDisc(){
   const f = state.discFilter;
-  const rows = state.disc.filter(r => (!f.company || r.company===f.company) && (!f.status || r.status===f.status)
+  const rows = state.disc.filter(r => (!f.company || r.company===f.company) && (!f.part || (r.company||"").includes(f.part)) && (!f.from || r.date >= f.from) && (!f.to || r.date <= f.to) && (!f.status || r.status===f.status)
     && (!f.q || (r.contract_name||"").includes(f.q) || (r.counterparty||"").includes(f.q)));
-  $("#df-count").textContent = `${num(rows.length)}건`;
+  $("#df-count").textContent = `${partText(f)} ${num(rows.length)}건`;
   $("#dbody").innerHTML = rows.map(r => `<tr data-r="${r.rcept_no}">
     <td style="white-space:nowrap">${r.date}<br>${dartLink(r.rcept_no)}</td><td style="white-space:nowrap"><b>${esc(r.company)}</b></td>
     <td>${badge(r.status)}${r.orig_rcept_no?`<div class="note" style="margin:4px 0 0">원공시 ${esc(r.orig_rcept_no)}</div>`:""}</td>
@@ -594,13 +596,22 @@ window.addEventListener("afterprint", () => document.querySelectorAll("#report d
 
 
 /* ---------------- 종합 분석 하나 ---------------- */
+function swap(el, html){
+  /* 진행 중에 다시 그려도 펼친 곳과 초점, 읽던 자리를 지킨다 */
+  const open = [...el.querySelectorAll("details[open]")].map(d => d.dataset.k), top = el.scrollTop, was = el.contains(document.activeElement) ? document.activeElement : null;
+  const key = was && (was.tagName === "SUMMARY" ? "s:" + was.parentElement.dataset.k : was.dataset.k);
+  el.innerHTML = html;
+  el.querySelectorAll("details").forEach(d => { if (d.dataset.k && open.includes(d.dataset.k)) d.open = true; if (key === "s:" + d.dataset.k) $("summary", d).focus({preventScroll:true}); });
+  if (key) [...el.querySelectorAll("a[data-k]")].find(a => a.dataset.k === key)?.focus({preventScroll:true});
+  el.scrollTop = top;
+}
 async function showResearchDoc(id, gen){
   for (let misses = 0, said = "";;){
     let j;
     try{ j = await api(`/api/research/${encodeURIComponent(id)}`); misses = 0; }
     catch(e){ if (e.status || ++misses > 5) throw e; await new Promise(r => setTimeout(r, 4000)); if (gen !== rstate.gen) return; continue; }
     if (gen !== rstate.gen) return;
-    const html = drawResearchDoc(j); if (html !== said){ said = html; $("#view").innerHTML = html; }
+    const html = drawResearchDoc(j); if (html !== said){ said = html; swap($("#view"), html); }
     if (j.status !== "running") return;
     await new Promise(r => setTimeout(r, 2500)); if (gen !== rstate.gen) return;
   }
@@ -633,7 +644,7 @@ async function renderLibrary(gen){
 }
 
 /* ---------------- 패널 주소 ---------------- */
-const PANEL_TITLE = {news:"뉴스", disclosures:"공시", library:"보관함", compare:"단일·멀티 비교", analysis:"공시·기사 대조", research:"종합 분석", report:"보고서"};
+const PANEL_TITLE = {news:"뉴스", disclosures:"공시", library:"보관함", compare:"단일·멀티 비교", analysis:"공시·기사 대조", check:"공시·기사 대조", research:"종합 분석", report:"보고서"};
 const OLD_HASH = {analyze:"", chat:"", report:"library"};  // 탭이 있던 때의 주소
 const where = () => { const [page, id = ""] = location.hash.slice(1).split("/"); return {page, id}; };
 async function route(){
@@ -651,6 +662,7 @@ async function route(){
     if (page === "report") await showReportDoc(id, gen);
     else if (page === "research") await showResearchDoc(id, gen);
     else if (page === "analysis"){ const a = await api(`/api/analyses/${encodeURIComponent(id)}`); if (gen === rstate.gen) view.innerHTML = `<h1>${esc(a.company.corp_name)} 공시·기사 대조</h1><p class="lead">최근 90일 공급계약 공시와 그 공시를 다룬 기사를 맞춰 봤습니다.</p>${drawAnalysis(a, false)}`; }
+    else if (page === "check"){ const j = await api(`/api/analyze/${encodeURIComponent(id)}`); if (gen === rstate.gen) view.innerHTML = `<h1>${esc(j.result?.company?.corp_name || "")} 공시·기사 대조</h1>${j.error ? rbox("bad", "중간에 멈췄습니다", `${j.error.message} 아래는 그때까지의 결과입니다.`) : ""}<div style="margin-top:14px">${j.result ? drawAnalysis(j.result, false) : ""}</div>`; }
     else if (page === "library") await renderLibrary(gen);
     else if (page === "compare") await renderCompare();
     else{ state.stats ??= await api("/api/stats"); if (gen !== rstate.gen) return; page === "news" ? await renderNews() : await renderDisc(); }

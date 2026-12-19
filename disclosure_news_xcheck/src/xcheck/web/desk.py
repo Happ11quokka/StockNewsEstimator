@@ -20,6 +20,8 @@ from xcheck.web.company_search import Candidates, Found
 from xcheck.web.report_jobs import Refused, ReportJobs
 
 KINDS = {"contract_check": "공급계약 공시·기사 대조", "research": "종합 분석", "valuation": "가치평가 보고서", "news_report": "뉴스 영향 보고서"}
+PROPOSED = ("승인 카드가 화면에 보입니다. 아직 시작하지 않았습니다. 이제 사용자의 질문에 답을 쓰세요. 앞에서 조회한 내용이 있으면 그중 눈여겨볼 것을 "
+            "날짜와 금액을 들어 두세 문장으로 먼저 말하고, 이 일이 왜 더 필요한지 한 문장을 덧붙입니다. 카드를 띄웠다거나 승인하라는 말은 쓰지 않습니다.")
 MAX_BRIEF = 14_000  # 저장된 결과 하나를 모델에게 줄 때의 글자 수
 ASSUMPTIONS = ("growth", "margin", "tax", "sales_to_capital", "rf", "mrp", "beta", "cost_of_debt", "terminal_growth", "price")
 
@@ -109,14 +111,14 @@ class Desk:
             base = {"kind": kind, "question": question[:500] if kind == "research" else "", "article_id": article_id if kind == "news_report" else ""}
             if kind == "news_report" and not company:
                 self.card(type="proposal", company=None, **base)
-                return _dump({"proposed": KINDS[kind], "note": "승인 카드를 띄웠습니다. 아직 시작하지 않았습니다."})
+                return _dump({"proposed": KINDS[kind], "note": PROPOSED})
             try:
                 found = analyze.load_finder(self.paths).find(company)
             except Exception:
                 return _dump({"error": "상장사 목록을 읽지 못했습니다."})
             if isinstance(found, Found):
                 self.card(type="proposal", company=_company(found.company), **base)
-                return _dump({"proposed": KINDS[kind], "company": found.company.corp_name, "note": "승인 카드를 띄웠습니다. 아직 시작하지 않았습니다."})
+                return _dump({"proposed": KINDS[kind], "company": found.company.corp_name, "note": PROPOSED})
             options = found.candidates if isinstance(found, Candidates) else found.similar
             if not options:
                 return _dump({"error": f"'{company}' 와 맞는 상장사가 없습니다."})
@@ -128,11 +130,19 @@ class Desk:
             """보관함: 만들어 둔 종합 분석, 가치평가, 뉴스 영향 보고서 목록. 최신순.
 
             Args:
-                company: 기업명 일부. 비우면 전체.
+                company: 기업명, 약칭 또는 종목코드. 비우면 전체.
             """
-            rows = [r for r in self.reports.list(self.paths) if company in r["company"]["corp_name"]]
+            codes: set[str] = set()
+            if company:
+                try:
+                    found = analyze.load_finder(self.paths).find(company)
+                    codes = {e.stock_code for e in ([found.company] if isinstance(found, Found) else found.candidates if isinstance(found, Candidates) else [])}
+                except Exception:  # 상장사 목록이 없으면 이름으로만 찾는다
+                    pass
+            rows = [r for r in self.reports.list(self.paths) if r["company"]["stock_code"] in codes or company in r["company"]["corp_name"]]
             return _dump({"total": len(rows), "rows": [{"id": r["id"], "kind": r["kind"], "company": r["company"]["corp_name"], "as_of": r["as_of"],
-                                                       "status": r["status"], "title": r["title"], "per_share": r["per_share"]} for r in rows[:20]]})
+                                                       "status": r["status"], "title": r["title"], "per_share": r["per_share"],
+                                                       "가정만 바꿔 다시 계산한 판": bool(r["parent"])} for r in rows[:20]]})
 
         @beta_tool
         def read_result(id: str) -> str:

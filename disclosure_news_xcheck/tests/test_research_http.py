@@ -271,6 +271,15 @@ def test_complete_result_is_reused_for_six_hours_even_after_a_restart(site, monk
     assert site.ask("")["kind"] == "job"
 
 
+def test_deleted_result_is_gone_everywhere_and_can_be_made_again(site):
+    j = site.run()
+    assert site.ask()["kind"] == "saved" and site.ask()["result"]["job_id"] == j["job_id"]
+    assert site.http.delete(f"/api/reports/{j['job_id']}").status_code == 200
+    assert site.http.get(f"/api/research/{j['job_id']}").status_code == 404
+    again = site.ask()
+    assert again["kind"] == "job" and site.wait(again)["status"] == "done"
+
+
 def test_fresh_ignores_the_saved_result_and_replaces_it(site):
     site.run()
     new = Team(filings=investigated(), report=say(json.dumps({**REPORT, "conclusion": sentence("새 결론", "해석")}, ensure_ascii=False)))

@@ -85,12 +85,33 @@ def test_pasted_news_proposal_needs_no_company(desk):
     assert desk.cards == [{"type": "proposal", "company": None, "kind": "news_report", "question": "", "article_id": ""}]
 
 
+def test_text_written_while_proposing_is_kept(talk):
+    class Wordy(Model):
+        def run(self, **kw):
+            for msg in super().run(**kw):
+                if msg.stop_reason == "tool_use":
+                    msg.content.insert(0, SimpleNamespace(type="text", text="최근 공시는 15건입니다."))
+                yield msg
+    assert talk(Wordy(("propose_task", {"kind": "research", "company": "삼성중공업"})))[-1]["done"]["text"] == "최근 공시는 15건입니다.\n\n답"
+    assert talk(Wordy(("search_disclosures", {})))[-1]["done"]["text"] == "답"  # 찾아보겠다는 말은 빼고
+
+
+def test_an_approved_news_report_never_becomes_a_valuation(site):  # noqa: F811
+    assert "40자" in site.post(status=422, kind="news", text="", stock_code="010140")["detail"]
+    assert "40자" in site.post(status=422, kind="news", text="삼성중공업")["detail"]
+    site.post(status=422, kind="valuation", text="가" * 50 + " 삼성중공업")
+    assert site.llm.requests == [] and site.http.get("/api/reports").json() == []
+
+
 # ---------- 조회 카드 ----------
 
 def test_search_results_come_back_as_cards(talk, live):  # noqa: F811
     out = talk(Model(("search_disclosures", {}), ("search_news", {})))[-1]["done"]
     filings, news = out["cards"]
     assert filings["type"] == "filings" and filings["total"] == len(live.filings) and len(filings["rows"]) <= chat.CARD_ROWS
+    m = Model(("search_disclosures", {"sort": "금액순"}))
+    top = talk(m)[-1]["done"]["cards"][0]["rows"]
+    assert top[0]["amount_krw"] == max(f["amount_krw"] or 0 for f in live.filings)
     assert news["type"] == "news" and set(news["rows"][0]) == {"id", "published_at", "company", "title", "label"}
 
 
@@ -99,6 +120,9 @@ def test_search_results_come_back_as_cards(talk, live):  # noqa: F811
 def test_library_result_can_be_read_opened_and_recalculated(site, desk):  # noqa: F811
     d = site.settled(site.choose(site.waiting()))
     assert call(desk, "list_library")["rows"][0]["id"] == d["id"]
+    for name in ("010140", "삼성 중공업", "삼성"):
+        assert call(desk, "list_library", company=name)["total"] == 1, name
+    assert call(desk, "list_library", company="삼성전자")["total"] == 0
     got = call(desk, "read_result", id=d["id"])
     assert got["주당 가치(원)"]["고른 시나리오"] == round(d["calc"]["value"]["per_share"]) and got["쟁점"][1]["고른 시나리오"] == "늘어난다"
     assert desk.cards == [{"type": "open", "target": f"report/{d['id']}", "title": "삼성중공업 가치평가 보고서", "note": "기준일 2026-12-19"}]
@@ -170,6 +194,13 @@ def test_home_suggests_from_data_without_the_llm(site, live, monkeypatch):  # no
 def test_find_company_is_free(site):  # noqa: F811
     assert site.http.get("/api/find-company", params={"q": "삼성중공업"}).json()["company"]["stock_code"] == "010140"
     assert site.http.get("/api/find-company", params={"q": "삼성"}).json()["kind"] == "candidates"
+
+
+def test_library_opens_even_when_live_data_is_broken(site, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(web_app, "data", lambda: (_ for _ in ()).throw(OSError("no file")))
+    az.save_analysis(site.paths, ANALYSIS)
+    h = site.http.get("/api/home").json()
+    assert h["suggestions"] == [] and h["analyses"][0]["company"]["stock_code"] == "010140"
 
 
 def test_page_files_are_served_behind_the_same_password(site, monkeypatch):  # noqa: F811

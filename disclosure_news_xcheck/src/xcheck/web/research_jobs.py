@@ -130,6 +130,12 @@ class ResultCache:
         return {**{k: result[k] for k in ("company", "question", "as_of")},
                 "saved_at": _iso(saved_at), "expires_at": _iso(expires), "result": result}
 
+    def forget(self, job_id: str) -> None:
+        with closing(self._con()) as con:
+            keys = [k for k, r in con.execute("select key, result from results").fetchall() if json.loads(r).get("job_id") == job_id]
+            con.executemany("delete from results where key=?", [(k,) for k in keys])
+            con.commit()
+
     def put(self, key: str, result: dict, now: datetime) -> dict | None:
         """저장하고 {saved_at, expires_at} 를 돌려준다. 이미 자정을 넘겨 다시 쓸 수 없으면 저장하지 않고 None.
         저장할 때 지난 것을 지운다."""
@@ -300,6 +306,13 @@ class ResearchJobs:
 
     def get(self, job_id: str) -> ResearchJob | None:
         return self._jobs.get(job_id)
+
+    def forget(self, job_id: str, paths: Paths) -> None:
+        """지운 결과를 메모리와 6시간 저장에서도 없앤다. 도는 작업은 그대로 둔다."""
+        with self._lock:
+            if (job := self._jobs.get(job_id)) and job.status != "running":
+                del self._jobs[job_id]
+            ResultCache(paths.research_cache).forget(job_id)
 
     def start(self, company: CorpEntry, question: str, *, fresh: bool, paths: Paths, ledger: CostLedger, llm, dart,
               naver, on_done: Callable[[], None] = lambda: None) -> dict:

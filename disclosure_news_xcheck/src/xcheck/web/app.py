@@ -15,7 +15,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 import threading
 from functools import lru_cache
-from typing import Callable
+from typing import Callable, Literal
 from pathlib import Path
 
 import anthropic
@@ -440,7 +440,12 @@ def saved_analysis(stock_code: str) -> dict:
 def home() -> dict:
     """첫 화면: 먼저 해 볼 일(LLM 없음)과 보관함의 공시·기사 대조 목록."""
     paths = Paths(config.DATA_DIR)
-    return {"suggestions": suggestions(paths, report_jobs, data()),
+    try:
+        tips = suggestions(paths, report_jobs, data())
+    except Exception as e:  # 뉴스·공시 데이터를 못 읽어도 보관함은 열려야 한다
+        log.error("첫 화면 제안 오류 %s", type(e).__name__)
+        tips = []
+    return {"suggestions": tips,
             "analyses": [{"company": a["company"], "as_of": a.get("as_of"), "cards": len(a.get("filings") or [])} for a in analyze.list_analyses(paths)]}
 
 
@@ -464,6 +469,7 @@ class ReportRequest(BaseModel):
     text: str = Field(default="", max_length=valuation_news.MAX_TEXT)  # 기업명·종목코드 또는 뉴스 본문
     article_id: str = ""                                   # 사이트에 있는 기사
     stock_code: str = Field(default="", pattern=r"^([0-9A-Z]{6})?$")  # 후보에서 고른 기업
+    kind: Literal["", "valuation", "news"] = ""            # 사용자가 승인한 일. 있으면 다른 일로 시작하지 않는다
     from_report: str = ""                                  # 이 뉴스 보고서에서 가치평가로 이어간다
     fresh: bool = False
 
@@ -529,6 +535,8 @@ def report_start(req: ReportRequest) -> dict:
         news = {"title": text.splitlines()[0][:120], "text": text, "url": "", "date": ""}
     elif not (code := req.stock_code) and not text:
         raise HTTPException(422, "기업명이나 뉴스를 입력하세요")
+    if req.kind and req.kind != kind:  # 상한이 다른 일을 승인 없이 시작하지 않게
+        raise HTTPException(422, "뉴스 본문을 40자 이상 붙여 넣어 주세요" if req.kind == "news" else "기업명이나 종목코드를 입력하세요")
     tools = _report_tools()
     try:
         if not code and kind == "news":
@@ -571,8 +579,10 @@ def report_get(report_id: str) -> dict:
 
 @app.delete("/api/reports/{report_id}")
 def report_delete(report_id: str) -> dict:
-    if not _report_call(lambda: report_jobs.delete(report_id, Paths(config.DATA_DIR))):
+    paths = Paths(config.DATA_DIR)
+    if not _report_call(lambda: report_jobs.delete(report_id, paths)):
         raise HTTPException(404, "보고서 없음")
+    research_jobs.forget(report_id, paths)  # 종합 분석이면 메모리와 6시간 저장에서도 지운다
     return {"deleted": True}
 
 

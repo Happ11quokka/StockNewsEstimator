@@ -16,16 +16,26 @@ const ico = n => `<svg class="ico" aria-hidden="true"><use href="#i-${n}"/></svg
 
 /* ---------- 저장 ---------- */
 const KEY = "xcheck.chats.v1", MAX_CHATS = 20;
-let chats = []; try{ chats = JSON.parse(localStorage.getItem(KEY)) || []; }catch{ /* 저장이 막힌 브라우저 */ }
+const stored = () => { try{ return JSON.parse(localStorage.getItem(KEY)) || []; }catch{ return null; } };  // null: 저장이 막힌 브라우저
+let chats = stored() || [];
+const gone = new Set();  // 이 탭에서 지운 대화. 늦게 온 답이 되살리지 않게 한다
 let conv = null, busy = null, home = null;  // busy: 답을 기다리는 대화 {conv, step}
+function merge(){
+  /* 다른 탭이 저장한 대화를 합친다. 같은 대화는 나중에 쓴 쪽, 지금 열린 대화는 이 탭의 것 */
+  const mine = new Map(chats.map(c => [c.id, c]));
+  for (const s of stored() || []){ const m = mine.get(s.id); if (!gone.has(s.id) && (!m || m !== conv && s.at > m.at)) mine.set(s.id, s); }
+  chats = [...mine.values()].sort((a, b) => b.at - a.at).slice(0, MAX_CHATS);
+}
 function save(){
-  for (let keep = MAX_CHATS; keep > 0; keep = Math.floor(keep/2)){  // 자리가 모자라면 오래된 대화부터 버린다
-    chats = chats.slice(0, keep);
-    try{ localStorage.setItem(KEY, JSON.stringify(chats)); return; }catch{ /* 줄여서 다시 */ }
+  merge();
+  for (let keep = MAX_CHATS; keep > 0; keep = Math.floor(keep/2)){  // 자리가 모자라면 오래된 대화는 저장하지 않는다(이 탭에는 남는다)
+    try{ localStorage.setItem(KEY, JSON.stringify(chats.slice(0, keep))); return; }catch{ /* 줄여서 다시 */ }
   }
 }
+addEventListener("storage", ev => { if (ev.key !== KEY) return; const ids = new Set((stored() || []).map(c => c.id)); chats = chats.filter(c => c === conv || ids.has(c.id)); merge(); drawRecent(); });
 function fresh(){ conv = {id:crypto.randomUUID?.() || String(Date.now()), title:"", messages:[]}; }
 function add(m, c = conv){
+  if (gone.has(c.id)) return m;
   c.messages.push(m);
   if (!c.title) c.title = (m.role === "user" ? m.content : TASKS[m.cards?.[0]?.kind]?.name || "새 대화").replace(/\s+/g," ").slice(0, 40);
   c.at = Date.now(); chats = [c, ...chats.filter(x => x !== c)]; save(); drawRecent(); draw(true);
@@ -77,7 +87,7 @@ function drawCard(c, at){
   if (c.type === "proposal"){
     if (c.state === "dropped") return `<div class="kard off"><h3>${esc(name + t.name)} 취소함</h3></div>`;
     if (c.state === "started") return "";
-    return `<div class="kard ask"><h3>${esc(name + t.name)}</h3><p>${t.what}</p>${c.question ? `<p class="utext" style="color:var(--ink)">질문: ${esc(c.question)}</p>` : ""}${c.error ? `<p class="err" role="alert">${esc(c.error)}</p>` : ""}
+    return `<div class="kard ask"><h3>${esc(name + t.name)}</h3><p>${t.what}</p>${c.question ? `<p class="utext" style="color:var(--ink)">질문: ${esc(c.question)}</p>` : ""}${c.text ? `<p class="utext">읽을 글 (${num(c.text.length)}자): ${esc(c.text.slice(0, 110))}${c.text.length > 110 ? "…" : ""}</p>` : ""}${c.error ? `<p class="err" role="alert">${esc(c.error)}</p>` : ""}
       <div class="go">${c.state === "starting" ? `<button class="btn" disabled>시작하는 중</button>` : `${btn("start", at, `시작 (최대 ${t.cap})`)}${btn("drop", at, "취소", true)}`}</div></div>`;
   }
   if (c.type === "job"){
@@ -112,7 +122,7 @@ async function begin(card){
       const title = `${a.company.corp_name} ${t.name}`;
       ok(a.kind === "saved" ? {kind:"research", id:a.result.job_id, title, state:"done", note:`오늘 만든 결과입니다. ${a.result.report.conclusion.text}`} : {kind:"research", id:a.job_id, title});
     } else {
-      const body = card.kind === "valuation" ? {stock_code:code} : {...(card.article_id ? {article_id:card.article_id} : {text:card.text}), ...(code ? {stock_code:code} : {})};
+      const body = card.kind === "valuation" ? {kind:"valuation", stock_code:code} : {kind:"news", ...(card.article_id ? {article_id:card.article_id} : {text:card.text}), ...(code ? {stock_code:code} : {})};
       const a = await jpost("/api/reports", body);
       if (!a.report){
         const list = a.candidates || a.similar || [];
@@ -127,7 +137,8 @@ const TARGET = {analyze: c => `analysis/${c.code}`, research: c => `research/${c
 function noteJob(job, c = conv){
   /* 대화에 작업 카드를 더하고 끝날 때까지 따라간다. 같은 작업은 카드 하나다 */
   const same = c.messages.flatMap(m => m.cards||[]).find(x => x.type === "job" && x.id === job.id);
-  if (same){ save(); draw(true); return same; }
+  if (same){  // 이미 이 대화에 있는 결과다. 다시 만들지 않았다고 알리고 여는 카드를 놓는다
+    add({role:"assistant", local:true, content:"", cards:[{type:"open", target:same.target || TARGET[same.kind](same), title:same.title, note:"이미 있는 결과라 새로 만들지 않았습니다."}]}, c); return same; }
   const card = {type:"job", state:"running", note:"시작했습니다. 창을 닫아도 계속됩니다.", ...job}; if (card.kind !== "analyze" || card.state === "done") card.target = TARGET[card.kind](card);
   add({role:"assistant", local:true, content:"", cards:[card]}, c); follow(card); return card;
 }
@@ -135,18 +146,19 @@ const following = new Set();
 async function follow(card){
   if (!["running","waiting"].includes(card.state) || following.has(card.id)) return;
   following.add(card.id);
+  const twins = () => [...new Set([conv, ...chats])].flatMap(c => c.messages).flatMap(m => m.cards||[]).filter(x => x.type === "job" && x.id === card.id);  // 다른 대화의 같은 작업
   const path = {analyze:"/api/analyze/", research:"/api/research/", report:"/api/reports/"}[card.kind] + encodeURIComponent(card.id);
   for (let miss = 0; ["running","waiting"].includes(card.state);){
-    try{ const was = card.state; Object.assign(card, jobView(card, await api(path))); miss = 0;
-      if (card.state !== was){ save(); refreshCost(); if (["done","waiting"].includes(card.state) && !where().page && conv.messages.some(m => m.cards?.includes(card))) location.hash = card.target; }
-    }catch(e){ if (e.status === 404) Object.assign(card, {state:"error", note:"작업을 찾을 수 없습니다. 서버가 다시 시작됐을 수 있습니다."}); else if (++miss > 10){ card.note = "진행 상태를 확인하지 못하고 있습니다. 새로 고침해 주세요."; draw(); break; } }
+    try{ const was = card.state; const now = jobView(card, await api(path)); Object.assign(card, now); twins().forEach(x => Object.assign(x, now)); miss = 0;
+      if (card.state !== was){ save(); refreshCost(); if (["done","waiting"].includes(card.state) && !where().page && conv.messages.some(m => m.cards?.some(x => twins().includes(x)))) location.hash = card.target; }
+    }catch(e){ if (e.status === 404) [card, ...twins()].forEach(x => Object.assign(x, {state:"error", target:"", note:"작업을 찾을 수 없습니다. 지웠거나 서버가 다시 시작됐을 수 있습니다."})); else if (++miss > 10){ card.note = "진행 상태를 확인하지 못하고 있습니다. 새로 고침해 주세요."; draw(); break; } }
     draw(); if (!["running","waiting"].includes(card.state)) break;
     await new Promise(r => setTimeout(r, (card.state === "waiting" ? 6000 : 2500) * Math.min(1 + miss, 5)));
   }
   following.delete(card.id); save(); draw();
 }
 function jobView(card, j){
-  if (j.status === "error" || j.status === "expired") return {state:"error", target: card.kind === "analyze" ? "" : card.target, note: j.status === "expired" ? "시나리오를 고를 수 있는 7일이 지났습니다." : `멈췄습니다: ${j.error?.message || "알 수 없는 오류"}`};
+  if (j.status === "error" || j.status === "expired") return {state:"error", target: card.kind === "analyze" ? (j.result ? `check/${card.id}` : "") : card.target, note: j.status === "expired" ? "시나리오를 고를 수 있는 7일이 지났습니다." : `멈췄습니다: ${j.error?.message || "알 수 없는 오류"}`};
   if (card.kind === "analyze"){
     if (j.status === "running") return {note:(j.steps||[]).map(stepText).join(", ") || "공시를 받는 중"};
     const bad = j.result.filings.flatMap(f => f.articles||[]).filter(a => (a.judgments||[]).some(x => (x.verdicts||[]).some(v => v.label === "불일치"))).length;
@@ -189,7 +201,11 @@ async function send(text){
   let m;
   try{
     const r = await stream(body, names => { busy.step = STEP[names.at(-1)] || "자료를 보는 중"; draw(); });
-    for (const card of r.cards || []) if (card.kind === "news_report" && !card.article_id) card.text = text.length >= 40 ? text : c.messages.findLast(x => x.role === "user" && x.content.length >= 40)?.content || "";
+    for (const card of r.cards || []) if (card.kind === "news_report" && !card.article_id){
+      // 붙여 넣은 기사는 최근 말 가운데 가장 긴 글이다. 없으면 승인 카드 대신 본문을 받는 칸을 띄운다
+      card.text = c.messages.filter(x => x.role === "user").slice(-6).map(x => x.content).reduce((a, b) => b.length > a.length ? b : a, "");
+      if (card.text.length < 100) Object.assign(card, {type:"ask", text:""});
+    }
     if (r.tools.includes("start_refresh")) followRefresh();
     m = {role:"assistant", content:r.text, tools:[...new Set(r.tools)].slice(0, 20), cards:r.cards || []};
   }catch(e){ m = {role:"assistant", error:true, content: typeof e.message === "string" ? e.message : "답을 받지 못했습니다. 다시 보내 주세요."}; }
@@ -222,10 +238,10 @@ $("#wide").onclick = ev => { const on = document.body.classList.toggle("panel-wi
 addEventListener("keydown", ev => { if (ev.key === "Escape") closeNav(); });
 document.querySelector(".nav").addEventListener("click", ev => {
   const b = ev.target.closest("button,a"); if (!b) return;
-  if (b.dataset.page) closeNav();
+  if (b.dataset.page) closeNav(); else if (!b.dataset.forget){ document.body.classList.remove("panel-wide"); $("#wide").setAttribute("aria-pressed", "false"); }  // 넓게 보던 패널이 대화를 가리지 않게
   if (b.dataset.task){ closeNav(); leavePanel(); conv.messages.flatMap(m => m.cards||[]).forEach(c => { if (c.type === "ask") c.done = true; }); add({role:"assistant", local:true, content:"", cards:[{type:"ask", kind:b.dataset.task}]}); $("#list form.ask :is(input,textarea)")?.focus(); }
   if (b.dataset.chat) openChat(chats.find(c => c.id === b.dataset.chat));
-  if (b.dataset.forget){ const c = chats.find(x => x.id === b.dataset.forget); chats = chats.filter(x => x !== c); save(); if (c === conv) startFresh(); else drawRecent(); }
+  if (b.dataset.forget){ const c = chats.find(x => x.id === b.dataset.forget); gone.add(c.id); chats = chats.filter(x => x !== c); const open = c === conv; if (open) fresh(); save(); if (open) startFresh(); else drawRecent(); }
 });
 $("#list").addEventListener("click", ev => {
   const b = ev.target.closest("[data-act],[data-tip]"); if (!b) return;
@@ -235,7 +251,7 @@ $("#list").addEventListener("click", ev => {
   else if (b.dataset.act === "open") location.hash === "#" + c.target ? route() : location.hash = c.target;
   else if (b.dataset.act === "drop"){ c.type === "ask" ? c.done = true : c.state = "dropped"; save(); draw(); }
   else if (b.dataset.act === "pick"){ c.done = true; add({role:"assistant", local:true, content:"", cards:[{...c, type:"proposal", done:false, state:"", company:c.companies[b.dataset.i], companies:undefined}]}); }
-  else if (b.dataset.act === "list"){ const company = c.company ? c.rows[0].company : ""; if (c.type === "news") Object.assign(state.newsFilter, {company, label:c.label, q:c.keyword}); else Object.assign(state.discFilter, {company, status:c.status, q:""}); if (where().page === (c.type === "news" ? "news" : "disclosures")) route(); }
+  else if (b.dataset.act === "list"){ if (c.type === "news") Object.assign(state.newsFilter, {company:"", part:c.company, label:c.label, q:c.keyword}); else Object.assign(state.discFilter, {company:"", part:c.company, status:c.status, q:"", from:c.date_from, to:c.date_to}); if (where().page === (c.type === "news" ? "news" : "disclosures")) route(); }
 });
 $("#list").addEventListener("submit", async ev => {
   ev.preventDefault(); const f = ev.target, c = cardAt(f.dataset.at), val = n => f.elements[n]?.value.trim() || "", go = f.querySelector(".btn");
