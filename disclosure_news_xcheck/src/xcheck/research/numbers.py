@@ -16,7 +16,11 @@ ALIASES = {"$": "달러", "US$": "달러", "U$": "달러", "USD": "달러", "불
            "TON": "톤", "TONS": "톤", "퍼센트": "%", "PERCENT": "%", "%P": "%p", "%포인트": "%p", "퍼센트포인트": "%p", "포인트": "%p",
            "DOLLARS": "달러", "PERCENTAGEPOINT": "%p", "PERCENTAGEPOINTS": "%p", "SHARES": "주", "EUR": "유로", "JPY": "엔", "CNY": "위안"}
 MONEY = {"원", "달러", "유로", "엔", "위안"}
-DERIVED = {"%", "%p", "배"}  # 계산으로 나오기 쉬운 단위. 이름이 적힌 근거가 있어야 같은 수치로 본다
+DERIVED = {"%", "%p", "배", "회"}  # 계산으로 나오기 쉬운 단위. 이름이 적힌 근거가 있어야 같은 수치로 본다
+COUNTERS = {"개", "대", "명", "주", "시간"}  # 세는 단위. 작은 정수는 '1주당', '4대 은행' 처럼 크기가 아닌 때가 많다(척과 톤은 넣지 않는다)
+SMALL_COUNT = 10
+_LETTERS = {"mm": 10**6, "t": 10**12, "b": 10**9, "m": 10**6, "k": 10**3,  # $1.2B 처럼 통화가 앞에 있을 때만 읽는다
+            "bn": 10**9, "mn": 10**6, "tn": 10**12}
 
 UNIT_LINE = re.compile(r"(?:(?<=[(\[])단위\s*[:：]?|단위\s*[:：])\s*(.+)")  # '생산단위당' 은 단위 표시가 아니다
 TABLE_END = "[표 끝]"  # html_text 가 표 뒤에 넣는 줄
@@ -28,16 +32,17 @@ _OTHER_DOLLAR = re.compile(r"\b(?:canadian|australian|hong kong|singapore|taiwan
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?"
 _SCALE = r"조(?!선|직|합|사|건|치|항|정|업|성|기|달)|천억|백억|십억|억|천만|백만|십만|만(?!기|료|큼|족|에)|천(?!안|연|장|막)"
 _UNIT = (r"percentage\s?points?(?![a-z])|percent(?![a-z])|shares(?![a-z])|%\s?포인트|%\s?[pP]|퍼센트\s?포인트|퍼센트|%|원|달러|불(?![가-힣])|유로|엔(?![진지터])|위안|"
-         r"배(?!당|터|송|출|선|분|치|정|수|기|관|열|포|럴)|척|대(?!비|규|형|상|금|표|한|출|응|해|기)|주(?![요가식간])|명|톤|개(?!월|년|사업)|시간|"
+         r"bps?(?![a-z])|x(?![a-z0-9]|\s?(?:nm|나노))|회(?![사차])|배(?!당|터|송|출|선|분|치|정|수|기|관|열|포|럴)|척|대(?!비|규|형|상|금|표|한|출|응|해|기|\s?(?:그룹|기업|은행|재벌|건설사|증권사|주주))|주(?![요가식간])|명|톤|개(?!월|년|사|국|\s?분기)|시간|"
          r"(?:MWh|GWh|kWh|MW|GW|kW|CGT|TEU|DWT|TON|USD|KRW)(?![A-Za-z])")
 _TOKEN = re.compile(
-    rf"(?P<cur>US\$|U\$|\$|₩|(?<![A-Za-z])USD(?=\s?\d))?\s?(?P<first>{_NUM})(?P<s1>{_SCALE}|\s(?:{_SCALE})(?=\s?(?:원|달러)))?"
-    rf"(?P<rest>(?:\s?(?:{_NUM})(?:{_SCALE}))*(?:(?<=[조억만천]){_NUM})?)"
-    rf"(?:\s?(?P<en>trillion|billion|million|thousand)\b)?(?:\s?(?P<unit>{_UNIT}))?", re.I)
+    rf"(?P<cur>US\$|U\$|\$|₩|(?<![A-Za-z])(?:USD|KRW)(?=\s?\d))?\s?(?P<first>{_NUM})(?P<s1>{_SCALE}|\s(?:{_SCALE})(?=\s?(?:원|달러)))?"
+    rf"(?P<rest>(?(s1)(?:\s?(?:{_NUM})(?:{_SCALE}))*(?:(?<=[조억만천]){_NUM})?))"
+    rf"(?:\s?(?P<en>trillion|billion|million|thousand|[btm]n)(?![a-z])|(?P<letter>(?(cur)(?:mm|[tbmk])(?![a-z])|(?!))))?(?:\s?(?P<unit>{_UNIT}))?", re.I)
 _PIECE = re.compile(rf"({_NUM})\s?({_SCALE})?")
 # 기간, 순번, 건수: 크기를 재는 수치가 아니다
-_LABEL_AFTER = re.compile(r"\s?(?:[~\-–]\s?\d+\s?)?(?:년|월|일(?!본|반)|분기|반기|개월|개년|시(?!간|장|설)|차(?!입|이)|호(?!선|주)|회(?!사)|위(?!안|험)|건(?!설|조)|곳|가지|개사|Q|H\d?\b)")
+_LABEL_AFTER = re.compile(r"\s?(?:[~\-–]\s?\d+\s?)?(?:년|월|일(?!본|반)|분기|반기|개월|개년|시(?!간|장|설)|차(?!입|이)|호(?!선|주)|회(?!사)|위(?!안|험)|건(?!설|조)|곳|가지|개사|개국|개\s?분기|대\s?(?:그룹|기업|은행|재벌|건설사|증권사|주주)|Q|H\d?\b)")
 _DATE = re.compile(r"(?<!\d)(?:19|20)\d\d\s?[.\-/]\s?\d{1,2}(?:\s?[.\-/]\s?\d{1,2})?(?!\d)|(?<!\d)\d{1,2}:\d{2}(?!\d)")
+_ORDINAL = re.compile(r"(?:(?<![가-힣])|(?<=[법령칙]))제\s?$")  # '제57기', '상법제398조'. '실제', '과제' 는 아니다
 _KOREAN_TIMES = {"두": "2", "세": "3", "네": "4", "다섯": "5"}
 
 
@@ -62,6 +67,8 @@ def parse_unit(text: str) -> tuple[str, Decimal] | None:
         if t.lower().startswith(name) and len(t) > len(name):
             scale, t = Decimal(SCALES[name]), t[len(name):]
             break
+    if t.upper() in ("BP", "BPS"):
+        return "%p", Decimal("0.01")
     if not t or t in SCALES or re.fullmatch(r"[\d.,]+", t):
         return None
     return "/".join(ALIASES.get(x.upper(), x) for x in t.split("/")), scale
@@ -162,15 +169,23 @@ def find_numbers(text: str) -> list[Number]:
                 k = Decimal(SCALES.get(scale, 1))
                 value += Decimal(num.replace(",", "")) * k
                 step = k * Decimal(1).scaleb(-len(num.partition(".")[2]))
-            if m.group("en"):
-                k = Decimal(SCALES[m.group("en").lower()])
+            english = (m.group("en") or m.group("letter") or "").lower()
+            if english:
+                k = Decimal(SCALES.get(english) or _LETTERS[english])
                 value, step = value * k, step * k
             digits = line[m.start("first"):m.end()]
             unit = m.group("unit") or m.group("cur")
             if m.group("unit"):
                 digits = line[m.start("first"):m.start("unit")]
-            in_table = scaled.units(None, after) if scaled and is_row and not m.group("en") else table_units if is_row else ()
-            if scaled and is_row and unit and not m.group("unit") and not m.group("en"):
+                unit = "배" if unit.lower() == "x" else unit
+            turns = unit == "회" and value == value.to_integral_value() and "회전" not in before  # 횟수. 회전율만 크기로 본다
+            unit = None if turns else unit
+            # 통화 바로 뒤에 모르는 글자가 붙었다: 배수일 수 있어 단위를 확인하지 못한 것으로 둔다
+            unknown = unit == m.group("cur") and unit is not None and not english and re.match(r"[A-Za-z]", after) is not None
+            in_table = scaled.units(None, after) if scaled and is_row and not english else table_units if is_row else ()
+            if unknown or turns:
+                units = ()
+            elif scaled and is_row and unit and not m.group("unit") and not english:
                 units = scaled.units(parse_unit(unit)[0], after)
             elif unit:
                 units = (parse_unit(unit),)
@@ -181,8 +196,13 @@ def find_numbers(text: str) -> list[Number]:
                 units = in_table
             s, e = offset + start, offset + m.end()
             prev = before[-1:]
-            label = (any(a <= s < b for a, b in dates) or prev in "'’" and prev != "" or before.rstrip().endswith("제")
-                     or re.search(r"[A-Za-z]-?$", before) is not None
+            # 크기를 재는 단위나 배수가 붙어 있으면 앞뒤 글자가 무엇이든 수치다. 세는 단위는 'KF-21 대당' 처럼 우연히 올 수 있다
+            sized = bool(m.group("cur") or m.group("s1") or english) or (
+                bool(unit) and unit not in COUNTERS | {"척"} and not line[m.start("unit") - 1].isspace())
+            first = (offset + m.start("first"), offset + m.end("first"))
+            label = (any(a <= s < b and not (sized and (a, b) == first) for a, b in dates)  # '2012.5억원' 은 날짜가 아니다
+                     or _ORDINAL.search(before) is not None or turns
+                     or not sized and (prev in "'’" and prev != "" or re.search(r"[A-Za-z]-?$", before) is not None)
                      or not unit and (bool(_LABEL_AFTER.match(after)) or re.match(r"[A-Za-z]", after) is not None)
                      or not unit and re.fullmatch(r"(19|20)\d\d", m.group(0).strip()) is not None and not is_row)
             negative = (re.search(r"(?:^|[\s|(])[-−–]\s?$", before) is not None or re.search(r"△\s?$", before) is not None
@@ -194,12 +214,16 @@ def find_numbers(text: str) -> list[Number]:
     return out
 
 
-def _close(said: Number, value: Decimal) -> bool:
-    """보고서에 적은 수치가 근거의 값을 반올림하거나(세 자리 이상이면) 버린 것인지. 부호는 보지 않는다."""
-    a, b = abs(said.value), abs(value)
+ROUNDING_LIMIT = Decimal("0.1")
+
+
+def _close(said: Number, value: Decimal, k: Decimal = Decimal(1)) -> bool:
+    """보고서에 적은 수치가 근거의 값을 반올림하거나(세 자리 이상이면) 버린 것인지. 부호는 보지 않는다.
+    k 는 보고서 수치의 단위에 붙은 배수다. 한 자리로 반올림하면 값이 배까지 달라지므로('1조원' ← 5,000억원) 10% 를 넘으면 다른 값이다."""
+    a, b, step = abs(said.value * k), abs(value), said.step * k
     diff = abs(a - b)
     figures = re.sub(r"\D", "", said.digits).lstrip("0")
-    if diff <= said.step / 2 or len(figures) >= 3 and 0 <= b - a < said.step:
+    if diff <= step / 2 and diff <= b * ROUNDING_LIMIT or len(figures) >= 3 and 0 <= b - a < step:
         return True
     return len(figures) >= 3 and figures.endswith("0") and diff <= b * Decimal("0.005")  # 6,722억 → 약 6,700억
 
@@ -207,10 +231,9 @@ def _close(said: Number, value: Decimal) -> bool:
 def unsupported(sentence: str, sources: list[tuple[str, tuple]]) -> list[str]:
     """문장의 수치 중 근거에서 찾지 못한 것. sources 는 (원자료 글, 코드가 읽어 둔 Value 들).
 
-    기간·순번·건수와 단위 없는 두 자리 이하 정수는 보지 않는다."""
+    기간·순번·건수, 단위 없는 두 자리 이하 정수, 세는 단위가 붙은 작은 정수(SMALL_COUNT 까지)는 보지 않는다."""
     sentence = re.sub(r"(?<![가-힣])(두|세|네|다섯)\s?배(?!당|터|경|우|송)", lambda m: _KOREAN_TIMES[m.group(1)] + "배", sentence)
-    said = [n for n in find_numbers(sentence) if not n.label
-            and not (not n.units and n.value == n.value.to_integral_value() and n.value < 100)]
+    said = [n for n in find_numbers(sentence) if not n.label and not _trivial(n)]
     if not said:
         return []
     written = [n for text, _ in sources for n in find_numbers(text) if not n.label]
@@ -218,16 +241,25 @@ def unsupported(sentence: str, sources: list[tuple[str, tuple]]) -> list[str]:
     return [n.text for n in said if not _supported(n, written, values)]
 
 
-def _supported(n: Number, written: list[Number], values: list) -> bool:
+def _trivial(n: Number) -> bool:
+    if n.value != n.value.to_integral_value():
+        return False
     unit = n.units[0][0] if n.units else None
+    size = abs(n.value)
+    return size < 100 if unit is None else unit in COUNTERS and size <= SMALL_COUNT or (unit, size) == ("시간", 24)
 
-    def same_unit(other: str) -> bool:
-        return unit is None or other == unit or unit in MONEY and other.startswith(unit + "/")
 
-    if any(same_unit(v.unit) and _close(n, v.number) for v in values):
+def _supported(n: Number, written: list[Number], values: list) -> bool:
+    unit, scale = n.units[0] if n.units else (None, Decimal(1))
+
+    def same_unit(other: str) -> bool:  # 회전율은 계산 도구가 '배' 로 낸다. 거꾸로는 횟수(회)가 배수의 근거가 되므로 안 된다
+        return (unit is None or other == unit or unit in MONEY and other.startswith(unit + "/")
+                or (unit, other) == ("회", "배"))
+
+    if any(same_unit(v.unit) and _close(n, v.number, scale) for v in values):
         return True
     for w in written:
-        if any(same_unit(u) and _close(n, w.value * k) for u, k in w.units):
+        if any(same_unit(u) and _close(n, w.value * k, scale) for u, k in w.units):
             return True
         if w.units or unit in DERIVED:
             continue
@@ -235,6 +267,6 @@ def _supported(n: Number, written: list[Number], values: list) -> bool:
             same = re.sub(r"[^\d.]", "", n.digits)
             if len(same) >= 3 and same == re.sub(r"[^\d.]", "", w.digits):
                 return True
-        elif _close(n, w.value):
+        elif _close(n, w.value, scale):
             return True
     return False
