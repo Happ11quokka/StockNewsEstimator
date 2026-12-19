@@ -30,12 +30,19 @@ def realistic_tokens(request) -> int:
     return int(wide * 1.5 + (len(text) - wide) / 3) + 600
 
 
+def reviewed(*follow_ups, conflicts=()):
+    """메인의 점검 응답. follow_ups 는 (역할 키, 문제, 과제)."""
+    return say(json.dumps({"conflicts": list(conflicts), "follow_ups": [
+        dict(zip(("role", "problem", "task"), x)) for x in follow_ups]}, ensure_ascii=False))
+
+
 class Team:
     """역할마다 대본이 따로 있는 가짜 클라이언트. 대본의 항목은 응답, 예외, 또는 부르면 응답을 주는 함수다."""
 
-    def __init__(self, plan=None, report=None, **turns):
+    def __init__(self, plan=None, report=None, review=None, **turns):
         self.plan = plan or say(json.dumps(PLAN, ensure_ascii=False))
         self.report = report or say(json.dumps(REPORT, ensure_ascii=False))
+        self.review = review or reviewed()
         self.turns = {NEWS: turns.get("news"), FILINGS: turns.get("filings"), BUSINESS: turns.get("business")}
         self.requests, self.lock = [], threading.Lock()
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create, count_tokens=self.count_tokens))
@@ -49,7 +56,8 @@ class Team:
     @staticmethod
     def who(kw):
         if "tools" not in kw:
-            return "종합" if "conclusion" in kw["output_config"]["format"]["schema"]["properties"] else "계획"
+            fields = kw["output_config"]["format"]["schema"]["properties"]
+            return "종합" if "conclusion" in fields else "점검" if "follow_ups" in fields else "계획"
         names = {t["name"] for t in kw["tools"]}
         return next((r for n, r in ROLE_OF.items() if n in names), NEWS)
 
@@ -61,7 +69,7 @@ class Team:
         with self.lock:
             self.requests.append((who, copy.deepcopy(kw)))
             turns = self.turns.get(who)
-            turn = {"계획": self.plan, "종합": self.report}.get(who) or (turns.pop(0) if turns else say(f"{who} 메모"))
+            turn = {"계획": self.plan, "점검": self.review, "종합": self.report}.get(who) or (turns.pop(0) if turns else say(f"{who} 메모"))
         turn = turn() if callable(turn) else turn
         if isinstance(turn, BaseException):
             raise turn
@@ -93,8 +101,8 @@ def test_main_splits_three_roles_investigate_once_and_main_writes(run):
     script = Team()
     r = run(script)
 
-    assert [w for w, _ in script.requests][0] == "계획" and [w for w, _ in script.requests][-1] == "종합"
-    assert sorted(w for w, _ in script.requests[1:-1]) == sorted(ROLES.values())
+    assert [w for w, _ in script.requests][0] == "계획" and [w for w, _ in script.requests][-2:] == ["점검", "종합"]
+    assert sorted(w for w, _ in script.requests[1:-2]) == sorted(ROLES.values())
     assert [(f.agent, f.text) for f in r.findings] == [(x, f"{x} 메모") for x in ROLES.values()]
     assert (r.mode, r.stop_reason, r.error) == ("centralized", "completed", None)
     for who, task in zip(ROLES.values(), PLAN.values()):
@@ -102,7 +110,7 @@ def test_main_splits_three_roles_investigate_once_and_main_writes(run):
         assert task in first and "수주는?" in first
         assert not any(other in first for other in PLAN.values() if other != task)
     assert set(r.usage_by_agent()) == {"메인", *ROLES.values()}
-    assert r.usage_by_agent()["메인"]["calls"] == 2
+    assert r.usage_by_agent()["메인"]["calls"] == 3
 
 
 def test_specialists_overlap_with_realistic_request_sizes(run):
@@ -272,41 +280,6 @@ def test_plan_failure_stops_before_any_investigation(run, plan):
     assert [(e.agent, e.status) for e in events] == [("메인", "started"), ("메인", "failed")]
 
 
-def test_one_failure_stops_the_others_and_settles_everything(run):
-    """공시 담당이 실패할 때 나머지 둘은 호출 중이다. 둘은 그 호출만 정산하고 더 부르지 않는다."""
-    budget, gate, closed = Budget(), threading.Barrier(3), threading.Event()
-    close = budget.close
-    budget.close = lambda: (close(), closed.set())
-
-    def fail():
-        gate.wait(10)
-        return status_error(400)
-
-    def slow():
-        gate.wait(10)
-        assert closed.wait(10)
-        return use(tool("search_news", query="가"))
-
-    script = Team(filings=[fail], news=[slow, say("더 부르면 안 됨")], business=[slow, say("더 부르면 안 됨")])
-    r = run(script, budget=budget)
-    assert r.report is None and r.stop_reason == "failed" and r.error.stage == "조사"
-    assert len(script.requests) == 4 and r.evidence == []  # 계획 1 + 첫 호출 3, 도구도 돌지 않는다
-    assert [(f.agent, f.stop_reason) for f in r.findings] == [(NEWS, "stopped"), (BUSINESS, "stopped")]
-    assert no_threads_left() and budget.committed_usd == pytest.approx(r.cost_usd) == pytest.approx(0.009)
-
-
-def test_findings_made_before_a_failure_are_kept(run):
-    finished = threading.Event()
-
-    def fail():
-        assert finished.wait(10)
-        return api_error()
-
-    r = run(Team(filings=[fail], news=[say("뉴스 메모")]),
-            progress=lambda e: finished.set() if (e.agent, e.status) == (NEWS, "finished") else None)
-    assert "뉴스 메모" in [f.text for f in r.findings] and r.unconfirmed_usd > 0.1
-
-
 def test_crash_in_one_thread_leaves_no_thread_or_hold(run):
     budget, gate = Budget(), threading.Barrier(3)
 
@@ -376,4 +349,4 @@ def test_cli_runs_the_chosen_mode(monkeypatch, tmp_path, capsys):
     assert main(args) == 0 and script.requests == [] and "셋" in capsys.readouterr().out
     assert main([*args, "--as-of", "2026-10-10", "--send"]) == 0
     out = capsys.readouterr().out
-    assert all(f"- {who}: 호출 1회" in out for who in ROLES.values()) and "- 메인: 호출 2회" in out
+    assert all(f"- {who}: 호출 1회" in out for who in ROLES.values()) and "- 메인: 호출 3회" in out

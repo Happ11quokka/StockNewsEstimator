@@ -90,6 +90,8 @@ def reserved_call(llm: LLM, budget: Budget, record: Callable[[CallRecord], None]
     for attempt in range(RETRIES + 1):
         hold = budget.reserve(usd, synthesis=synthesis)
         if hold is None:
+            if budget.expired and not synthesis:
+                raise BudgetExhausted(stage, "조사 시간이 지났습니다", "time")
             raise BudgetExhausted(stage, "남은 금액으로 LLM 을 더 부를 수 없습니다")
         try:  # 여기서 나는 어떤 예외도 예약을 열어 둔 채 나가면 안 된다(다른 에이전트가 정산을 기다린다)
             t0 = clock()
@@ -172,10 +174,11 @@ def _run_tool(tools: dict, block) -> dict:
 
 
 def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = "", round: int = 1) -> Findings:
-    """task 를 조사해 메모를 돌려준다. LLM 호출이 실패하면 StageError("조사").
+    """task 를 조사해 메모를 돌려준다. 끝까지 못 해도 예외 대신 stop_reason 으로 알린다(코드 오류만 예외).
 
-    조사 금액이 떨어지면 더 부르지 않고 stop_reason="budget" 으로 끝낸다. 메모에는 그때까지 쓴 글만 남고, 모은 자료는
-    근거 저장소에 있어 종합이 그대로 본다. 예산이 닫히면(Budget.close) 다음 호출이나 도구 앞에서 stop_reason="stopped" 로 끝낸다."""
+    조사 금액이 떨어지면 "budget", 시간이 지나면 "time", LLM 호출이 실패하거나 거절되면 "failed"(사유는 reason). 이때 메모에는
+    그때까지 쓴 글만 남고, 모은 자료는 근거 저장소에 있어 종합이 그대로 본다. 시간과 Budget.close 는 다음 호출이나 도구
+    앞에서 멈추게 할 뿐, 보낸 호출은 끊지 않는다."""
     stage = "조사"
     by_name = {t.name: t for t in tools}
     request = {"system": f"{INVESTIGATE}\n\n자료\n{guide}" if guide else INVESTIGATE,
@@ -188,36 +191,36 @@ def investigate(run: Run, *, agent: str, task: str, tools: list, guide: str = ""
     def report(status, tool=None):
         run.report(ProgressEvent(agent, stage, status, tool, round))
 
+    def ended(stop: str, text: str, reason: str = "") -> Findings:
+        report("failed" if stop == "failed" else "finished")
+        return Findings(agent, text, stop, round, tuple(seen), reason)
+
     report("started")
-    try:
-        for left in range(MAX_CALLS - 1, -1, -1):
-            msg = run.call(agent, stage, messages=messages, **request,
-                           **({} if left else {"tool_choice": {"type": "none"}}))
-            blocks = [b for b in msg.content if b.type == "tool_use"]
-            if msg.stop_reason != "tool_use" or not left:
-                break
-            notes.append(text_of(msg))
-            results = []
-            for b in blocks:
-                if run.budget.closed:
-                    raise BudgetExhausted(stage, "실행이 멈췄습니다")
-                used += 1
-                if used > MAX_TOOL_CALLS:
-                    results.append({"type": "tool_result", "tool_use_id": b.id, "is_error": True,
-                                    "content": "도구 호출 한도에 닿았습니다. 모은 자료로 조사 메모를 쓰세요."})
-                    continue
-                report("tool", b.name)
-                results.append(_run_tool(by_name, b))
-            if left == 1:
-                results.append({"type": "text", "text": LAST_CALL})
-            messages += [{"role": "assistant", "content": msg.content}, {"role": "user", "content": results}]
-    except BudgetExhausted:
-        stopped = run.budget.closed  # 다른 에이전트가 실패해 실행을 멈췄다
-        report("failed" if stopped else "finished")
-        return Findings(agent, "\n".join(n for n in notes if n), "stopped" if stopped else "budget")
-    except StageError:
-        report("failed")
-        raise
-    report("finished")
+    with run.evidence.collecting() as seen:
+        try:
+            for left in range(MAX_CALLS - 1, -1, -1):
+                msg = run.call(agent, stage, messages=messages, **request,
+                               **({} if left else {"tool_choice": {"type": "none"}}))
+                blocks = [b for b in msg.content if b.type == "tool_use"]
+                if msg.stop_reason != "tool_use" or not left:
+                    break
+                notes.append(text_of(msg))
+                results = []
+                for b in blocks:
+                    if run.budget.closed or run.budget.expired:
+                        raise BudgetExhausted(stage, "실행이 멈췄습니다", "time")
+                    used += 1
+                    if used > MAX_TOOL_CALLS:
+                        results.append({"type": "tool_result", "tool_use_id": b.id, "is_error": True,
+                                        "content": "도구 호출 한도에 닿았습니다. 모은 자료로 조사 메모를 쓰세요."})
+                        continue
+                    report("tool", b.name)
+                    results.append(_run_tool(by_name, b))
+                if left == 1:
+                    results.append({"type": "text", "text": LAST_CALL})
+                messages += [{"role": "assistant", "content": msg.content}, {"role": "user", "content": results}]
+        except StageError as e:
+            stop = e.cause if isinstance(e, BudgetExhausted) else "failed"
+            return ended(stop, "\n".join(n for n in notes if n), e.message if stop == "failed" else "")
     stop = "max_tokens" if msg.stop_reason == "max_tokens" else "completed" if left else "max_calls"
-    return Findings(agent, text_of(msg), stop)
+    return ended(stop, text_of(msg))

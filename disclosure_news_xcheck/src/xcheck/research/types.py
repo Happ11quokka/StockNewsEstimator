@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -25,7 +26,11 @@ class StageError(Exception):
 
 
 class BudgetExhausted(StageError):
-    """남은 금액으로는 최대 비용을 예약할 수 없어 부르지 않았다."""
+    """예약을 받지 못해 부르지 않았다. cause 는 budget(금액) 또는 time(조사 시간)."""
+
+    def __init__(self, stage: str, message: str, cause: str = "budget"):
+        super().__init__(stage, message)
+        self.cause = cause
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,17 @@ class EvidenceStore:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._by_key: dict[tuple, Evidence] = {}
+        self._local = threading.local()
+
+    @contextmanager
+    def collecting(self):
+        """이 스레드가 안에서 적은 근거 ID 를 순서대로 모은다(이미 있던 자료도). 어느 에이전트가 무엇을 봤는지 알기 위한 것."""
+        before = getattr(self._local, "ids", None)
+        self._local.ids = ids = {}
+        try:
+            yield ids
+        finally:
+            self._local.ids = before
 
     def add(self, *, kind: str, title: str, date: str, url: str, content: str = "", source_id: str = "",
             values: tuple[Value, ...] = (), inputs: tuple[str, ...] = (), quotable: bool = True) -> Evidence:
@@ -79,7 +95,10 @@ class EvidenceStore:
         with self._lock:
             if key not in self._by_key:
                 self._by_key[key] = Evidence(f"E{len(self._by_key) + 1}", *key)
-            return self._by_key[key]
+            evidence = self._by_key[key]
+        if (ids := getattr(self._local, "ids", None)) is not None:
+            ids[evidence.id] = None
+        return evidence
 
     def all(self) -> list[Evidence]:
         with self._lock:
@@ -136,7 +155,7 @@ class CallRecord:
 class ProgressEvent:
     """진행 보고 하나. 모델의 생각이나 도구 결과는 담지 않는다."""
     agent: str
-    stage: str  # 계획 / 조사 / 종합
+    stage: str  # 계획 / 조사 / 점검 / 종합
     status: Literal["started", "tool", "finished", "failed"]
     tool: str | None = None
     round: int = 1
@@ -147,14 +166,40 @@ class Findings:
     """에이전트 하나의 조사 메모. 메모가 비어 있어도 모은 근거는 저장소에 남는다."""
     agent: str
     text: str
-    stop_reason: str  # completed / max_calls / max_tokens / budget / stopped(다른 에이전트가 실패해 멈춤)
+    stop_reason: str  # completed / max_calls / max_tokens / budget / time / failed
+    round: int = 1
+    evidence_ids: tuple[str, ...] = ()  # 이 조사에서 본 근거
+    reason: str = ""  # failed 일 때의 사유
+
+    @property
+    def lost(self) -> bool:
+        """실패했고 남긴 자료도 없는지. 자료를 모은 뒤 실패한 조사는 결과로 친다."""
+        return self.stop_reason == "failed" and not self.evidence_ids
 
 
 @dataclass(frozen=True)
 class Missing:
-    """보고서에서 빠진 영역과 이유."""
-    area: str
+    """보고서에서 빠졌거나 덜 조사한 영역과 이유. 코드가 정한다(모델이 쓰지 않는다)."""
+    area: str  # ROLES 의 이름. 단일 방식은 "전체", 메인의 점검을 못 했으면 "점검"
     reason: str
+
+
+@dataclass(frozen=True)
+class FollowUp:
+    """메인이 점검에서 고른 추가 과제 하나."""
+    area: str     # ROLES 의 이름
+    problem: str  # 빈 곳이나 어긋나는 내용(메인이 씀)
+    task: str
+    skipped: str = ""  # 하지 않았으면 그 이유(코드가 씀)
+
+
+@dataclass(frozen=True)
+class Review:
+    """첫 조사 뒤 메인의 점검."""
+    status: Literal["enough", "more", "skipped", "failed"]  # 충분함 / 추가 과제 있음 / 점검하지 않음 / 점검 호출 실패
+    reason: str = ""  # skipped, failed 의 이유
+    conflicts: tuple[str, ...] = ()  # 메모끼리 어긋나는 점
+    follow_ups: tuple[FollowUp, ...] = ()  # 급한 순서
 
 
 @dataclass(frozen=True)
@@ -173,7 +218,9 @@ class ResearchResult:
     mode: str
     started_at: datetime
     seconds: float
-    stop_reason: str  # completed / max_calls / max_tokens / budget(조사 금액이 떨어짐) / failed
+    # completed / max_calls / max_tokens / budget(조사 금액이 떨어짐) / time(조사 시간이 지남) / agent_failed(일부 조사가
+    # 실패했지만 보고서는 있음) / failed(보고서 없음)
+    stop_reason: str
     report: Report | None = None
     findings: list[Findings] = field(default_factory=list)
     evidence: list[Evidence] = field(default_factory=list)
@@ -183,6 +230,12 @@ class ResearchResult:
     check_failures: list[CheckFailure] = field(default_factory=list)
     cost_usd: float = 0.0  # 실제 비용(도구가 부른 LLM 포함)
     unconfirmed_usd: float = 0.0  # 응답을 못 받아 청구됐는지 모르는 호출의 최대 비용
+    review: Review | None = None  # centralized 만. 점검까지 가지 못했으면 None
+
+    @property
+    def partial(self) -> bool:
+        """보고서는 있지만 빠지거나 덜 조사한 영역이 있는지."""
+        return self.report is not None and bool(self.missing)
 
     def usage_by_agent(self) -> dict[str, dict]:
         """에이전트 → 호출 수, 토큰, 비용, LLM 을 기다린 시간."""
@@ -204,7 +257,8 @@ class ResearchResult:
             "unconfirmed_usd": self.unconfirmed_usd,
             "report": self.report.model_dump() if self.report else None,
             "findings": [asdict(f) for f in self.findings], "evidence": [asdict(e) for e in self.evidence],
-            "missing": [asdict(m) for m in self.missing], "calls": [asdict(c) for c in self.calls],
+            "partial": self.partial, "missing": [asdict(m) for m in self.missing],
+            "review": asdict(self.review) if self.review else None, "calls": [asdict(c) for c in self.calls],
             "check_failures": [asdict(c) for c in self.check_failures],
             "usage_by_agent": self.usage_by_agent(),
             "error": {"stage": self.error.stage, "message": self.error.message} if self.error else None,
