@@ -6,6 +6,7 @@ sqlite, 시계는 손으로 옮긴다. 하나만 예외로 source_hash 는 임�
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +20,9 @@ from test_cost_ledger import Clock
 from test_research import CONTRACT, DART_KEY, REPORT, World, api_error, article, say, sentence, status_error, tool, use
 from test_research_team import BUSINESS, FILINGS, NEWS, Team, reviewed
 from xcheck.llm import LLM
-from xcheck.research import DEFAULT_QUESTION, EngineToolset
+from xcheck.research import DEFAULT_QUESTION, ROLES, Budget, EngineToolset
+from xcheck.research.synthesis import ENDED
+from xcheck.research.types import Report
 from xcheck.timeutil import KST
 from xcheck.web import app as web_app
 from xcheck.web import chat, research_jobs
@@ -433,3 +436,25 @@ def test_chatbot_cannot_start_a_research_run(site):
     tools = chat.make_tools(None, site.paths.data_dir, web_app.chat_refresh_hook())
     assert {t.name for t in tools} == {"list_companies", "search_disclosures", "search_news", "get_article", "live_stats",
                                        "start_refresh", "refresh_status", "list_analyzed_companies", "get_company_analysis"}
+
+
+# ---------- 화면 (티켓 08) ----------
+
+def test_page_uses_the_same_cap_names_and_end_reasons_as_the_server(site):
+    """화면은 스크립트라 동작은 브라우저에서 본다. 여기서는 서버와 어긋나면 안 되는 값만 맞춰 본다."""
+    page = site.http.get("/").text
+    assert f'RESEARCH_CAP = "${Budget().cap_usd:g}"' in page and f'RESEARCH_DEFAULT = "{DEFAULT_QUESTION}"' in page
+    assert f'maxlength="{research_jobs.MAX_QUESTION}"' in page
+    fields = [f for f in Report.model_fields if f != "conclusion"]
+    sections = json.loads(re.search(r"const SECTIONS = (\[\[.*?\]\]);", page).group(1))
+    assert [k for k, _ in sections] == fields and [n for _, n in sections[:3]] == list(ROLES.values())
+    ended = re.search(r"const ENDED_NAME = \{(.*?)\};", page, re.S).group(1)
+    assert set(re.findall(r"(\w+):\"", ended)) == set(ENDED)
+    assert "검증됨" not in page
+
+
+def test_page_starts_a_run_only_from_the_start_function(site):
+    page = site.http.get("/").text
+    assert page.count('"/api/research"') == 1  # 돈이 드는 요청은 startResearch 한 곳
+    callers = [line.strip() for line in page.splitlines() if "startResearch(" in line and "function startResearch" not in line]
+    assert len(callers) == 4 and all("onsubmit" in c or "act ===" in c for c in callers)
