@@ -8,7 +8,7 @@ from datetime import date
 
 from xcheck.dart_api.client import DartClient
 
-from .numbers import UNIT_LINE
+from .numbers import TABLE_END, is_unit_line
 
 PART_CHARS = 6000  # 원문을 나눠 읽는 크기
 _CELL = re.compile(r"(<T[DHUE]\b[^>]*>)(.*?)(</T[DHUE]\s*>)", re.I | re.S)
@@ -51,8 +51,10 @@ def split_parts(text: str, size: int) -> list[str]:
             cur, used = ([unit] if unit and "|" in line and line != unit else []), 0
         cur.append(line)
         used += len(line) + 1
-        if UNIT_LINE.search(line):
+        if is_unit_line(line):
             unit = line if len(line) <= 200 else None
+        elif line == TABLE_END:
+            unit = None
     if cur:
         parts.append("\n".join(cur))
     return parts

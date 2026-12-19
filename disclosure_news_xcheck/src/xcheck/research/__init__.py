@@ -9,8 +9,9 @@ from .engine_tool import EngineToolset
 from .korea import KoreaToolset
 from .types import (CallRecord, CheckFailure, Company, Evidence, EvidenceStore, Findings, Missing, ProgressEvent, Report,
                     ResearchResult, Sentence, StageError, ToolContext, ToolError, Toolset, Value)
+from .us import USToolset
 
 __all__ = ["CAP_USD", "DEFAULT_QUESTION", "MODES", "SYNTHESIS_USD", "Budget", "CallRecord", "CheckFailure",
            "Company", "Deps", "EngineToolset", "Evidence", "EvidenceStore", "Findings", "KoreaToolset", "Missing",
            "ProgressEvent", "Report", "ResearchResult", "Sentence", "StageError", "ToolContext", "ToolError", "Toolset",
-           "Value", "research"]
+           "USToolset", "Value", "research"]
