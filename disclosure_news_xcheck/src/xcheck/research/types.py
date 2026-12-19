@@ -4,6 +4,7 @@ from __future__ import annotations
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Callable, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
@@ -35,6 +36,23 @@ class Company:
 
 
 @dataclass(frozen=True)
+class Value:
+    """근거에 든 수치 하나. 코드가 원자료에서 읽은 값만 담는다(모델이 준 값은 넣지 않는다). 계산 도구가 key 로 고른다."""
+    key: str     # 근거 안에서의 이름(당기, 전기, 값 …)
+    amount: str  # 십진수. 단위의 배수(백만 등)를 푼 값
+    unit: str    # 원, 달러, %, %p, 배, 원/주 …
+    label: str = ""              # 읽을 이름(계정, 기간)
+    year: int | None = None      # 사업연도
+    quarter: int | None = None   # 기간이 끝나는 분기. 연간과 연말은 4
+    span: str = ""               # 3개월 / 6개월 / 9개월 / 12개월 / 시점
+    scope: str = ""              # 연결 / 별도
+
+    @property
+    def number(self) -> Decimal:
+        return Decimal(self.amount)
+
+
+@dataclass(frozen=True)
 class Evidence:
     id: str
     kind: str  # 공시 목록 / 공시 원문 / 뉴스 …
@@ -43,6 +61,9 @@ class Evidence:
     url: str
     content: str = ""  # 인용할 내용
     source_id: str = ""  # 원자료 번호(DART 접수번호 등)
+    values: tuple[Value, ...] = ()  # 코드가 읽어 둔 수치
+    inputs: tuple[str, ...] = ()    # 계산 근거일 때 입력으로 쓴 근거 ID
+    quotable: bool = True           # 본문이 원자료 그대로인지. 코드나 모델이 쓴 글이면 False: 본문의 수치를 근거로 쓰지 않는다
 
 
 class EvidenceStore:
@@ -52,8 +73,9 @@ class EvidenceStore:
         self._lock = threading.Lock()
         self._by_key: dict[tuple, Evidence] = {}
 
-    def add(self, *, kind: str, title: str, date: str, url: str, content: str = "", source_id: str = "") -> Evidence:
-        key = (kind, title, date, url, content, source_id)
+    def add(self, *, kind: str, title: str, date: str, url: str, content: str = "", source_id: str = "",
+            values: tuple[Value, ...] = (), inputs: tuple[str, ...] = (), quotable: bool = True) -> Evidence:
+        key = (kind, title, date, url, content, source_id, values, inputs, quotable)
         with self._lock:
             if key not in self._by_key:
                 self._by_key[key] = Evidence(f"E{len(self._by_key) + 1}", *key)
@@ -62,6 +84,9 @@ class EvidenceStore:
     def all(self) -> list[Evidence]:
         with self._lock:
             return list(self._by_key.values())
+
+    def get(self, id: str) -> Evidence | None:
+        return next((e for e in self.all() if e.id == id), None)
 
     def find(self, *, kind: str, source_id: str) -> Evidence | None:
         return next((e for e in self.all() if e.kind == kind and e.source_id == source_id), None)

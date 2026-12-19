@@ -36,7 +36,9 @@ SYSTEM = """당신은 조사 메모와 근거 자료로 기업 보고서를 쓰�
 - unknowns: 확인하지 못한 점
 - 한 항목은 짧은 한국어 한 문장입니다. 쓸 내용이 없는 칸은 비웁니다.
 - kind 는 자료에 그대로 적힌 내용이면 "사실", 당신이 추론한 내용이면 "해석" 입니다.
-- evidence_ids 에는 그 문장의 근거가 된 자료의 id 만 넣습니다. "사실" 에는 반드시 하나 이상 있어야 합니다."""
+- evidence_ids 에는 그 문장의 근거가 된 자료의 id 만 넣습니다. "사실" 에는 반드시 하나 이상 있어야 합니다.
+- 수치는 evidence_ids 에 넣은 자료에 적힌 값만 씁니다. 직접 계산하거나 어림하지 않습니다.
+- 증감률·비율·합계처럼 계산한 값은 kind 가 "계산" 인 자료에 있는 것만 쓰고, 그 id 를 evidence_ids 에 넣습니다."""
 
 
 def _data(value) -> str:
@@ -104,4 +106,4 @@ def synthesize(run: Run, *, agent: str, question: str, company: Company, as_of: 
         report("failed")
         raise
     report("finished")
-    return check_report(out, {e.id for e in evidence})
+    return check_report(out, evidence)

@@ -1,10 +1,9 @@
-"""한국 기업 자료 도구: OpenDART 공시 목록·원문, NAVER 뉴스 검색.
+"""한국 기업 자료 도구: OpenDART 공시 목록·원문, NAVER 뉴스 검색. 재무제표, 사업보고서, 계산은 각자의 모듈에 있다.
 
 기준일 뒤의 자료는 여기서 걸러 낸다. 공시 목록의 비고(rm)는 '나중에 정정됨' 같은 기준일 뒤 정보가 섞여 돌려주지 않는다.
 """
 from __future__ import annotations
 
-import html
 import json
 import re
 from dataclasses import dataclass
@@ -16,36 +15,15 @@ from anthropic import beta_tool
 from xcheck.dart_api.client import DartApiError, DartClient
 from xcheck.news_api import KST, NaverHubError, NaverHubNewsClient, NewsItem
 
+from . import business_report, calculator, financials
+from .dart_text import PART_CHARS, document_text, filing_url, split_parts
 from .types import ToolContext, ToolError
 
 LISTING, DOCUMENT, NEWS = "공시 목록", "공시 원문", "뉴스"
-PART_CHARS = 6000      # 공시 원문을 나눠 읽는 크기
 MAX_FILINGS = 40
 MAX_NEWS = 20
 NEWS_PAGE, NEWS_PAGES = 100, 3
 DEFAULT_DAYS = 365
-
-_CELL = re.compile(r"(<T[DHUE]\b[^>]*>)(.*?)(</T[DHUE]\s*>)", re.I | re.S)
-_TAG = re.compile(r"</?[A-Za-z!?][^>]*>")
-
-
-def filing_url(rcept_no: str) -> str:
-    return f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={rcept_no}"
-
-
-def document_text(raw: bytes) -> str:
-    """공시 원문(DART XML, KRX HTML) → 읽을 글. 표는 한 행을 한 줄로, 칸은 ' | ' 로 나눈다."""
-    try:
-        s = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        s = raw.decode("cp949", errors="replace")
-    s = re.sub(r"<(style|script)\b.*?</\1\s*>|<!--.*?-->", " ", s, flags=re.I | re.S)
-    s = re.sub(r"\s+", " ", s)
-    s = _CELL.sub(lambda m: _TAG.sub(" ", m.group(2)) + " | ", s)
-    s = re.sub(r"</(tr|p|div|title|h\d|li)\s*>|<br\b[^>]*>", "\n", s, flags=re.I)
-    s = html.unescape(_TAG.sub("", s))
-    lines = (re.sub(r"[ \t\xa0\u3000]+", " ", x).strip(" |") for x in s.splitlines())
-    return "\n".join(x for x in lines if x)
 
 
 def _day(text: str, default: date) -> date:
@@ -74,7 +52,8 @@ class KoreaToolset:
     dart: DartClient
     naver: NaverHubNewsClient
     guide: str = ("- DART: 이 기업의 공시 목록과 공시 원문입니다.\n"
-                  "- NAVER 뉴스: 제목과 짧은 요약만 있고 기사 전문은 없습니다. 요약에 없는 내용을 기사에 있다고 쓰지 않습니다.")
+                  "- NAVER 뉴스: 제목과 짧은 요약만 있고 기사 전문은 없습니다. 요약에 없는 내용을 기사에 있다고 쓰지 않습니다.\n"
+                  + financials.GUIDE + "\n" + business_report.GUIDE + "\n" + calculator.GUIDE)
 
     def build(self, ctx: ToolContext) -> list:
         texts: dict[str, str] = {}  # 접수번호 → 원문 글
@@ -129,15 +108,14 @@ class KoreaToolset:
                 except DartApiError as e:
                     raise ToolError(str(e)) from e
             text = texts[rcept_no]
-            parts = [text[i:i + PART_CHARS] for i in range(0, len(text), PART_CHARS)]
+            parts = split_parts(text, PART_CHARS)
             if not parts:
                 raise ToolError("원문에 읽을 글이 없습니다.")
             if not 1 <= part <= len(parts):
                 raise ToolError(f"part 는 1~{len(parts)} 입니다.")
             extra = {}
             if keyword:
-                hits = sorted({i // PART_CHARS + 1 for i in
-                               (m.start() for m in re.finditer(re.escape(keyword), text))})
+                hits = [i for i, x in enumerate(parts, 1) if keyword in x]
                 after = [h for h in hits if h >= part]
                 if not after:
                     raise ToolError(f"'{keyword}' 가 {part}번째 부분부터 없습니다. 나온 부분: {hits[:20] or '없음'}")
@@ -180,4 +158,5 @@ class KoreaToolset:
             note = {} if out else {"note": "이 기간에서 찾은 기사가 없습니다. 검색 상위 300건만 보므로 기사가 없다는 뜻은 아닙니다."}
             return _dump({"shown": len(out), "articles": out, **note})
 
-        return [list_disclosures, read_disclosure, search_news]
+        return [list_disclosures, read_disclosure, search_news, *financials.build(self.dart, ctx),
+                *business_report.build(self.dart, ctx), *calculator.build(ctx)]
