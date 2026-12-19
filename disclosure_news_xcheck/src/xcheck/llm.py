@@ -150,14 +150,20 @@ class LLM:
     def store(self, key: str, *, purpose: str, request: dict, served_by: str, usage: dict, output: dict,
               latency_s: float = 0.0, batch_id: str | None = None, run: int | None = None) -> None:
         """새 응답을 캐시에 쓰고 비용 로그를 남긴다. batch_id 가 있으면 Batch 단가(BATCH_DISCOUNT)로 센다."""
+        self.write_cache(key, purpose=purpose, request=request, served_by=served_by, usage=usage, output=output,
+                         batch_id=batch_id)
+        extra = {"batch": True, "batch_id": batch_id, "run": run} if batch_id else {}
+        self._log(purpose, served_by, key, usage, cached=False, latency_s=latency_s, **extra)
+
+    def write_cache(self, key: str, *, purpose: str, request: dict, served_by: str, usage: dict, output: dict,
+                    batch_id: str | None = None) -> None:
+        """응답을 캐시에만 쓴다. 비용 로그를 create() 가 이미 남긴 호출(종합 분석의 대조 엔진)도 쓴다."""
         rec = {"purpose": purpose, "request": request, "served_by": served_by, "usage": usage, "output": output}
         if batch_id:
             rec["batch_id"] = batch_id
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         (self.cache_dir / f"{key}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=1),
                                                     encoding="utf-8")
-        extra = {"batch": True, "batch_id": batch_id, "run": run} if batch_id else {}
-        self._log(purpose, served_by, key, usage, cached=False, latency_s=latency_s, **extra)
 
     def json(self, *, role: str, system: str, user: str, schema: dict, purpose: str,
              max_tokens: int = 4096, effort: str = "low", cache_system: bool = False) -> dict:

@@ -6,13 +6,11 @@ KST 시계는 xcheck.timeutil, 원자적 파일 쓰기는 xcheck.fsutil 에 있�
 from __future__ import annotations
 
 import os
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-# 공시 DB(dart_2026.sqlite)에 쓰는 쪽(자동 갱신 update_dart, 기업 분석 sync_filings)이 같은 프로세스 안에서 함께 잡는다.
-FILINGS_DB_LOCK = threading.Lock()
+from xcheck.fsutil import FILINGS_DB_LOCK  # noqa: F401  (기존 import 유지)
 
 
 @dataclass

@@ -54,6 +54,7 @@ from typing import Callable
 from xcheck.dart_api.corp_codes import CorpEntry, load_corp_list, update_corp_list
 from xcheck.fsutil import atomic_write_text
 from xcheck.timeutil import now_kst
+from xcheck.verify import saved
 from xcheck.web.cost_ledger import DAILY_CAP_NOTICE, CostLedger
 from xcheck.web.company_search import Candidates, CompanyFinder, Found, NotFound, default_aliases
 from xcheck.web.live_data import dart_url
@@ -452,24 +453,16 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
 
 # ---------- 끝난 분석 저장(챗봇 조회용) ----------
 
-def _analysis_file(paths: Paths, stock_code: str) -> Path:
-    return paths.analyses / f"{str(stock_code).zfill(6)}.json"
-
-
 def save_analysis(paths: Paths, result: dict) -> Path:
     """기업의 마지막 분석 결과(Analysis JSON)를 덮어쓴다(saved_at 을 더함). 원자적으로 바꾼다."""
-    path = _analysis_file(paths, result["company"]["stock_code"])
+    path = saved.analysis_path(paths.data_dir, result["company"]["stock_code"])
     rec = {**result, "saved_at": now_kst().isoformat(timespec="seconds")}
     atomic_write_text(path, json.dumps(rec, ensure_ascii=False, default=str))
     return path
 
 
 def load_analysis(paths: Paths, stock_code: str) -> dict | None:
-    path = _analysis_file(paths, stock_code)
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, ValueError):
-        return None
+    return saved.load_analysis(paths.data_dir, stock_code)
 
 
 def list_analyses(paths: Paths) -> list[dict]:

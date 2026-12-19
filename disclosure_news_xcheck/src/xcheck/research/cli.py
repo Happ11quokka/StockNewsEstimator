@@ -16,6 +16,7 @@ from xcheck.timeutil import now_kst
 from .agent import MAX_CALLS, MAX_TOKENS, MAX_TOOL_CALLS, model
 from .budget import CAP_USD, SYNTHESIS_USD
 from .core import DEFAULT_QUESTION, MODES, Deps, research
+from .engine_tool import EngineToolset
 from .korea import KoreaToolset
 from .types import Company, ProgressEvent, ResearchResult
 
@@ -44,7 +45,9 @@ def make_deps() -> Deps:
                if not os.environ.get(k)]
     if missing:
         raise SystemExit(f"{', '.join(missing)} 가 없습니다 (.env 확인)")
-    return Deps(llm=LLM.from_env(), toolset=KoreaToolset(make_client(), NaverHubNewsClient.from_env()))
+    llm, dart = LLM.from_env(), make_client()
+    return Deps(llm=llm, toolset=EngineToolset(KoreaToolset(dart, NaverHubNewsClient.from_env()), llm, dart,
+                                               config.DATA_DIR))
 
 
 def find_company(query: str, dart) -> Company | None:
