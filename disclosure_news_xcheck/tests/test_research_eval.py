@@ -222,12 +222,12 @@ def stored(stop="completed", missing=(), report=True):
     return {"stop_reason": stop, "missing": [{"area": a, "reason": "이유"} for a in missing], "report": {} if report else None}
 
 
-@pytest.mark.parametrize("result,primary,report_only", [
-    (stored(), True, True), (stored("budget", ["전체"]), False, True), (stored("max_calls"), False, True),
-    (stored(missing=["점검"]), False, True), (stored("agent_failed"), False, True), (stored("failed", report=False), False, False)])
-def test_both_scoring_rules(result, primary, report_only):
-    assert grading.scores(result, {"correct": True}) == {"primary": primary, "report_only": report_only}
-    assert grading.scores(result, {"correct": False}) == {"primary": False, "report_only": False}
+@pytest.mark.parametrize("result,primary,strict", [
+    (stored(), True, True), (stored("budget", ["전체"]), True, False), (stored("max_calls"), True, False),
+    (stored(missing=["점검"]), True, False), (stored("agent_failed"), True, False), (stored("failed", report=False), False, False)])
+def test_both_scoring_rules(result, primary, strict):
+    assert grading.scores(result, {"correct": True}) == {"primary": primary, "strict": strict}
+    assert grading.scores(result, {"correct": False}) == {"primary": False, "strict": False}
 
 
 def test_interrupted_run_is_still_graded_and_failed_run_is_wrong_without_a_call(lab):
@@ -239,7 +239,20 @@ def test_interrupted_run_is_still_graded_and_failed_run_is_wrong_without_a_call(
     assert out.graded == 10 and not client.graded
     x = lab.tables()["main"]["sets"]
     assert x["us"]["reasons"]["single"] == {"no_report": 3} and x["kr"]["reasons"]["centralized"] == {"no_answer": 2}
-    assert x["us"]["rules"]["report_only"]["correct"] == {"single": 0, "centralized": 0}
+    assert x["us"]["rules"]["primary"]["correct"] == {"single": 0, "centralized": 0}
+
+
+def test_flagged_answers_count_as_correct_and_are_counted():
+    def row(mode, flagged, right=True):
+        checks = [{"section": "한 줄 결론", "text": "", "reason": ""}] if flagged else []
+        saved = {"result": {**stored(), "check_failures": checks, "cost_usd": 0.1, "seconds": 1}}
+        return results.Row(SimpleNamespace(set="kr", id="q", mode=mode), saved, {"correct": right})
+
+    x = results.compare([row("single", True), row("centralized", False)], 1)
+    assert x["rules"]["primary"]["correct"] == {"single": 1, "centralized": 1}
+    assert x["flagged_correct"] == {"single": 1, "centralized": 0}
+    wrong = results.compare([row("single", True, right=False), row("centralized", False)], 1)
+    assert wrong["flagged_correct"] == {"single": 0, "centralized": 0}
 
 
 def test_partial_rubric_is_wrong_and_ratio_is_kept():

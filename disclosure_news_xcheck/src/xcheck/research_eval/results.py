@@ -11,15 +11,14 @@ from typing import Iterable, Sequence
 
 from xcheck.evaluate.layers import bootstrap_ci
 from xcheck.research import CAP_USD, MODES
-from xcheck.research.types import CONCLUSION
 
 from . import grading
 from .frozen import Experiment
 from .schedule import Task
 from .sets import SETS
 
-RULES = ("primary", "report_only")
-RULE_NAMES = {"primary": "스펙 규칙(실패·상한 도달은 오답)", "report_only": "대안(보고서가 없을 때만 오답)"}
+RULES = ("primary", "strict")
+RULE_NAMES = {"primary": "대표(보고서가 없을 때만 오답)", "strict": "참고(실패·상한 도달도 오답)"}
 SET_NAMES = {"us": "미국(Finance Agent 공개 문항, Claude 채점)", "kr": "한국(공식 수치 문항, 규칙 채점)"}
 # 실제로 재기 전의 예상. 조사는 티켓 06 의 흉내($0.56~0.65), 채점은 입력 4천·출력 2천 토큰 어림
 EXPECTED_RUN_USD, EXPECTED_GRADE_USD = 0.60, 0.06
@@ -56,7 +55,7 @@ def spending(found: Sequence[Row]) -> dict:
             "unconfirmed_usd": round(sum(r["unconfirmed_usd"] for r in rs), 4), "seconds": _spread([r["seconds"] for r in rs]),
             "stop_reasons": dict(Counter(r["stop_reason"] for r in rs)), "no_report": sum(r["report"] is None for r in rs),
             "interrupted": sum(bool(grading.interruptions(r)) for r in rs),
-            "answer_flagged": sum(any(c["section"] == CONCLUSION for c in r["check_failures"]) for r in rs),
+            "answer_flagged": sum(grading.flagged(r) for r in rs),
             "ran_first": sum(x.task.first for x in found), "tavily_credits": sum(x.saved["tavily_credits"] for x in found),
             "blocked": sum(x.saved["blocked"] for x in found)}
 
@@ -112,11 +111,13 @@ def compare(found: Sequence[Row], expected: int) -> dict:
             "diff_pp": round(100 * mean(d[0] for d in diffs.values()), 1) if diffs else None,
             "ci95_pp": [round(100 * x, 1) for x in bootstrap_ci(diffs, mean)] if diffs else None,
         }
+    # 대표 점수에서 정답으로 센 것 가운데 결론이 근거 검사에 걸린 것
+    out["flagged_correct"] = {m: sum(_scored(p[m], "primary") and grading.flagged(p[m].result) for p in pairs.values()) for m in MODES}
     if pairs and all("met_ratio" in x.grade for p in pairs.values() for x in p.values()):
         out["met_ratio"] = {m: round(100 * mean(p[m].grade["met_ratio"] for p in pairs.values()), 1) for m in MODES}
     out["reasons"] = {m: dict(Counter(p[m].grade["reason"] for p in pairs.values() if "reason" in p[m].grade)) for m in MODES}
     out["per_question"] = [{"id": i, **{m: {
-        "correct_content": p[m].grade["correct"], **grading.scores(p[m].result, p[m].grade), "stop_reason": p[m].result["stop_reason"],
+        **grading.scores(p[m].result, p[m].grade), "stop_reason": p[m].result["stop_reason"],
         "cost_usd": p[m].result["cost_usd"], "seconds": p[m].result["seconds"]} for m in MODES}} for i, p in sorted(pairs.items())]
     return out
 
@@ -158,7 +159,7 @@ def spending_lines(by_mode: dict[str, dict]) -> list[str]:
 
 
 def cost_text(exp: Experiment, tasks: Sequence[Task], frozen: dict) -> str:
-    """방식별 비용과 남은 예상 비용. 채점 결과는 읽지 않는다(오답 규칙을 정하기 전에도 봐도 된다)."""
+    """방식별 비용과 남은 예상 비용. 채점 결과는 읽지 않는다."""
     found = rows(exp, tasks, frozen["run_id"], frozen["grade_id"])
     out = [f"설정 {frozen['run_id']}/{frozen['grade_id']}"]
     for s in SETS:
@@ -189,18 +190,19 @@ def _block_lines(block: dict) -> list[str]:
             out.append(f"| {RULE_NAMES[rule]} | {r['accuracy'][single]}% ({r['correct'][single]}/{x['questions']}) | "
                        f"{r['accuracy'][team]}% ({r['correct'][team]}/{x['questions']}) | {r['diff_pp']:+.1f}%p | "
                        f"{r['ci95_pp'][0]:+.1f} ~ {r['ci95_pp'][1]:+.1f}%p | {len(r['only'][single])} / {len(r['only'][team])} |")
+        out += ["", "대표 점수의 정답 가운데 결론이 근거 검사에 걸린 것: " + ", ".join(f"{m} {x['flagged_correct'][m]}개" for m in MODES)]
         if "met_ratio" in x:
             out += ["", f"기준별로 맞은 비율의 평균(참고): {single} {x['met_ratio'][single]}%, {team} {x['met_ratio'][team]}%"]
         if any(x["reasons"].values()):
             out += ["", "채점 사유: " + "; ".join(f"{m} " + ", ".join(f"{k} {v}" for k, v in sorted(c.items())) for m, c in x["reasons"].items())]
-        out += ["", *spending_lines(x["spending"]), "", "문항별(주 규칙)", "", *_question_lines(x["per_question"])]
+        out += ["", *spending_lines(x["spending"]), "", "문항별(대표 점수)", "", *_question_lines(x["per_question"])]
     return out
 
 
 def _question_lines(rows: list[dict]) -> list[str]:
     """문항마다 방식별 정답 여부, 종료 이유, 비용. 공개해도 되게 정답과 채점 기준의 글은 넣지 않는다."""
     def mark(r: dict) -> str:
-        return "정답" if r["primary"] else "오답(내용은 맞음)" if r["correct_content"] else "오답"
+        return "오답" if not r["primary"] else "정답" if r["strict"] else "정답(중단됨)"
 
     return ["| 문항 | " + " | ".join(f"{m} 정답 여부 | {m} 종료 이유 | {m} 비용" for m in MODES) + " |", "|---|" + "---|---|---|" * len(MODES),
             *(f"| {q['id']} | " + " | ".join(f"{mark(q[m])} | {q[m]['stop_reason']} | ${q[m]['cost_usd']:.3f}" for m in MODES) + " |"

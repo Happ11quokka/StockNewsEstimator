@@ -21,7 +21,7 @@ from xcheck.research import Budget, Report, StageError
 from xcheck.research.agent import reserved_call, text_of
 from xcheck.research.check import UNKNOWN_PREFIX
 from xcheck.research.synthesis import as_data
-from xcheck.research.types import INLINE_IDS, Stop
+from xcheck.research.types import CONCLUSION, INLINE_IDS, Stop
 
 MODEL = "claude-opus-5-5"  # 조사 모델(Sonnet 5.5)과 다르지만 같은 Claude 계열이다. 보고서에 한계로 밝힌다
 EFFORT = "medium"
@@ -32,8 +32,8 @@ STAGE = "채점"
 RULES = {
     "us": "correctness 기준을 모두 만족하고 contradiction 기준에 걸리지 않아야 정답이다. 일부만 맞으면 오답이고, 만족한 비율은 참고로 따로 낸다.",
     "kr": "krnum 의 규칙 채점기: 물은 칸이 모두 맞아야 정답이다.",
-    "primary": "스펙의 규칙: 내용이 맞아도 실패하거나 상한에 닿은 실행(종료 이유가 completed 가 아니거나 빠진 영역이 있음)은 오답이다.",
-    "report_only": "대안(티켓 06): 보고서가 없는 실행만 오답이고, 나머지는 내용으로 센다.",
+    "primary": "대표 점수(사용자 결정 2026-12-19): 보고서가 없는 실행만 오답이고 나머지는 내용으로 센다. 결론이 근거 검사에 걸렸어도 내용이 맞으면 정답이고, 그 수를 함께 낸다.",
+    "strict": "참고: 내용이 맞아도 실패하거나 상한에 닿은 실행(종료 이유가 completed 가 아니거나 빠진 영역이 있음)은 오답이다.",
 }
 
 SYSTEM = f"""당신은 금융 질문에 대한 보고서를 채점합니다. 공개된 정답과 채점 기준만으로 판단합니다.
@@ -129,6 +129,11 @@ def interruptions(result: dict) -> list[str]:
 
 
 def scores(result: dict, grade: dict) -> dict[str, bool]:
-    """두 규칙의 정답 여부(RULES 의 primary, report_only)."""
+    """두 규칙의 정답 여부(RULES 의 primary, strict)."""
     right = bool(grade["correct"]) and result["report"] is not None
-    return {"primary": right and not interruptions(result), "report_only": right}
+    return {"primary": right, "strict": right and not interruptions(result)}
+
+
+def flagged(result: dict) -> bool:
+    """한 줄 결론이 근거 검사에 걸려 '확인 못 한 점'으로 옮겨졌는지."""
+    return any(c["section"] == CONCLUSION for c in result["check_failures"])
