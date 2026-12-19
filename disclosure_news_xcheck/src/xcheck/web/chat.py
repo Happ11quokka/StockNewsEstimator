@@ -21,6 +21,7 @@ import anthropic
 from anthropic import beta_tool
 
 from xcheck import llm as llm_log
+from xcheck.dart_api.redact import redact
 from xcheck.web.live_data import LiveData
 
 MODEL = os.environ.get("XCHECK_MODEL_CHAT", "claude-sonnet-5-5")
@@ -81,7 +82,7 @@ def analysis_brief(a: dict) -> dict:
             "saved_at": a.get("saved_at"), "no_contract_filings": a.get("no_contract_filings", not cards),
             "recent_filings": a.get("recent_filings") or [], "articles": a.get("articles") or {},
             "skipped_articles": a.get("skipped_articles", 0), "notice": a.get("notice"),
-            "skipped": a.get("skipped") or [], "cards": cards}
+            "skipped": [redact(str(x)) for x in a.get("skipped") or []], "cards": cards}
 
 
 def find_analysis(data_dir: Path, query: str) -> dict:

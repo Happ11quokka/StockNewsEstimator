@@ -54,6 +54,7 @@ from typing import Callable
 from xcheck import company_search
 from xcheck.dart_api.corp_codes import CorpEntry, CorpListError
 from xcheck.fsutil import atomic_write_text
+from xcheck.dart_api.redact import redact
 from xcheck.timeutil import now_kst
 from xcheck.verify import saved
 from xcheck.web.cost_ledger import DAILY_CAP_NOTICE, CostLedger
@@ -73,6 +74,7 @@ Partial = Callable[[dict], None]
 
 class AnalysisError(RuntimeError):
     def __init__(self, stage: str, message: str, partial: "Analysis | None" = None):
+        message = redact(message)  # 화면에 그대로 나간다
         super().__init__(f"{stage}: {message}")
         self.stage = stage
         self.message = message
@@ -416,7 +418,7 @@ def analyze_company(query: str | CorpEntry, as_of: date, progress: Progress | No
         try:
             fetch_original_day(paths, company, day, dart)
         except Exception as e:
-            original_errors.append(f"원공시 {day.isoformat()} 받기: {type(e).__name__}: {e}"[:200])
+            original_errors.append(redact(f"원공시 {day.isoformat()} 받기: {type(e).__name__}: {e}")[:200])
 
     try:
         sync = sync_filings(paths, company, since, as_of, dart)
@@ -478,7 +480,7 @@ def add_prior_labels(result: Analysis, paths: Paths) -> None:
                                                  stock_code=result.company.stock_code,
                                                  as_of=result.as_of.isoformat())
     except Exception as e:  # 라벨 파일이 깨져도 분석 결과는 낸다
-        result.skipped.append(f"이전 판정(Opus): {type(e).__name__}: {e}"[:200])
+        result.skipped.append(redact(f"이전 판정(Opus): {type(e).__name__}: {e}")[:200])
 
 
 # ---------- 4~5. 기사 · 판정 ----------
@@ -667,8 +669,8 @@ class Jobs:
                     job.result = e.partial.to_json()
                 job.error, job.status = {"stage": e.stage, "message": e.message}, "error"
             except Exception as e:
-                job.error = {"stage": job.stage or "unknown", "message": f"{type(e).__name__}: {e}",
-                             "trace": traceback.format_exc()[-2000:]}
+                job.error = {"stage": job.stage or "unknown", "message": redact(f"{type(e).__name__}: {e}"),
+                             "trace": redact(traceback.format_exc())[-2000:]}
                 job.status = "error"
             finally:
                 job.finished_at = now_kst().isoformat(timespec="seconds")

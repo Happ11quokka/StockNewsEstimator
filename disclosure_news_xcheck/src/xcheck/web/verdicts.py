@@ -24,6 +24,7 @@ from xcheck.verify import engine
 from xcheck.verify.saved import SOURCE, SOURCE_LABEL, VerdictCache, cache_path  # noqa: F401  (기존 import 유지)
 from xcheck.web.article_search import FoundArticle
 from xcheck.web.live_data import dart_url
+from xcheck.dart_api.redact import redact
 from xcheck.web.cost_ledger import ENGINE_PURPOSES
 from xcheck.timeutil import now_kst
 
@@ -120,7 +121,7 @@ def judge_articles(items: list[FoundArticle], *, stock_code: str, llm, store, ca
             cost += c
             if on_cost is not None:
                 on_cost(c)
-            done(item, _judgment("failed", version, item, cost_usd=c, error=f"{type(e).__name__}: {e}"[:300]))
+            done(item, _judgment("failed", version, item, cost_usd=c, error=redact(f"{type(e).__name__}: {e}")[:300]))
             continue
         c = _log_cost(llm, start)
         cost += c
