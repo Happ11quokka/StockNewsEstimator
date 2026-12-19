@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import page_text
 from test_analyze import AS_OF, SHI_CORP, FakeDart, paths  # noqa: F401 (픽스처)
 from test_live import FakeNaver, naver_item
 from xcheck.verify import engine
@@ -389,5 +390,5 @@ def test_job_error_keeps_the_partial_result(world):
 
 
 def test_page_shows_engine_verdicts_on_cards():
-    html = (Path(az.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+    html = page_text()
     assert "엔진" in html and "judgments" in html and "source_label" in html

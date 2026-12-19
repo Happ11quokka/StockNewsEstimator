@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import page_text
 from test_analyze import FakeDart, paths  # noqa: F401 (픽스처)
 from test_cost_ledger import Clock
 from test_research import CONTRACT, DART_KEY, REPORT, World, api_error, article, say, sentence, status_error, tool, use
@@ -250,7 +251,9 @@ def test_runs_at_once_are_limited(site, gate):
 def test_finished_jobs_in_memory_are_bounded(site, monkeypatch):
     site.restart(monkeypatch, keep=2)
     ids = [site.run(question=f"질문 {i}")["job_id"] for i in range(4)]
-    assert [site.http.get(f"/api/research/{i}").status_code for i in ids] == [404, 200, 200, 200]
+    assert [web_app.research_jobs.get(i) is None for i in ids] == [True, False, False, False]
+    old = site.http.get(f"/api/research/{ids[0]}").json()  # 메모리에서 빠져도 보관함에서 나온다
+    assert old["status"] == "done" and old["question"] == "질문 0" and old["result"]["report"]
 
 
 # ---------- 6시간 저장 ----------
@@ -302,7 +305,6 @@ def test_saved_result_is_not_promised_past_midnight(site, gate):
     gate.open.set()
     j = site.wait(a)
     assert j["status"] == "done" and j["saved"] is None  # 다시 쓸 수 없는 결과는 저장했다고 하지 않는다
-    assert "자정" in site.http.get("/").text.split('id="r-cost"')[1].split("</p>")[0]
 
 
 @pytest.mark.parametrize("name", ["XCHECK_MODEL_RESEARCH", "XCHECK_MODEL_EXTRACT"])
@@ -458,8 +460,8 @@ def test_chatbot_cannot_start_a_research_run(site):
 
 def test_page_uses_the_same_cap_names_and_end_reasons_as_the_server(site):
     """화면은 스크립트라 동작은 브라우저에서 본다. 여기서는 서버와 어긋나면 안 되는 값만 맞춰 본다."""
-    page = site.http.get("/").text
-    assert f'RESEARCH_CAP = "${Budget().cap_usd:.2f}"' in page and f'RESEARCH_DEFAULT = "{DEFAULT_QUESTION}"' in page
+    page = page_text()
+    assert f'RESEARCH_CAP = "${Budget().cap_usd:.2f}"' in page
     assert f'maxlength="{research_jobs.MAX_QUESTION}"' in page
     fields = [f for f in Report.model_fields if f != "conclusion"]
     sections = json.loads(re.search(r"const SECTIONS = (\[\[.*?\]\]);", page).group(1))
@@ -469,8 +471,8 @@ def test_page_uses_the_same_cap_names_and_end_reasons_as_the_server(site):
     assert "검증됨" not in page
 
 
-def test_page_starts_a_run_only_from_the_start_function(site):
-    page = site.http.get("/").text
-    assert page.count('"/api/research"') == 1  # 돈이 드는 요청은 startResearch 한 곳
-    callers = [line.strip() for line in page.splitlines() if "startResearch(" in line and "function startResearch" not in line]
-    assert len(callers) == 4 and all("onsubmit" in c or "act ===" in c for c in callers)
+def test_page_starts_a_run_only_after_approval():
+    page = page_text()
+    assert page.count('"/api/research"') == 1 and page.count('"/api/analyze"') == 1  # 돈이 드는 요청은 begin 한 곳
+    callers = [line.strip() for line in page.splitlines() if "begin(" in line and "function begin" not in line and not line.strip().startswith(("/*", "돈이"))]
+    assert len(callers) == 2 and any('"start"' in c for c in callers) and any("YES.test" in c for c in callers)

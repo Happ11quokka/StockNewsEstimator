@@ -12,6 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import page_text
 from conftest import FAKE_DART_KEY, build_dart_db
 from test_verify import CORRECTION, ORIGINAL
 from xcheck import config
@@ -536,5 +537,5 @@ def test_http_analyze_with_env_clients_is_503_without_dart_key(paths, monkeypatc
 
 
 def test_page_has_the_company_search(http):
-    html = http.get("/").text
-    assert 'id="analyze-q"' in html and "/api/analyze" in html
+    assert "/static/chat.js" in http.get("/").text
+    assert 'name="company"' in page_text() and "/api/analyze" in page_text()

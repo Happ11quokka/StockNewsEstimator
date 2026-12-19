@@ -111,7 +111,7 @@ class ReportJobs:
     def get(self, id: str, paths: Paths) -> dict | None:
         with self._lock:
             doc = self._doc(id, paths)
-            return self.public(doc) if doc else None
+            return self.public(doc) if doc and doc["kind"] != "research" else None
 
     def list(self, paths: Paths) -> list[dict]:
         """지난 보고서 목록(본문 없이)."""
@@ -122,7 +122,7 @@ class ReportJobs:
                 calc = (doc.get("calc") or {}).get("value")
                 rows.append({k: doc.get(k) for k in ("id", "kind", "company", "as_of", "created_at", "parent", "text_stale")}
                             | {"status": "expired" if expired(doc, self.clock()) else doc["status"],
-                               "title": (doc.get("news") or {}).get("title"), "per_share": calc["per_share"] if calc else None})
+                               "title": doc.get("question") or (doc.get("news") or {}).get("title"), "per_share": calc["per_share"] if calc else None})
             return rows
 
     def public(self, doc: dict) -> dict:
@@ -333,7 +333,7 @@ class ReportJobs:
 
     def _open(self, id: str, paths: Paths, *statuses: str) -> dict:
         doc = self._doc(id, paths)
-        if doc is None:
+        if doc is None or doc["kind"] == "research":
             raise Refused("보고서가 없습니다", 404)
         if expired(doc, self.clock()):
             raise Refused("시나리오를 고를 수 있는 7일이 지났습니다. 새로 시작하세요.")

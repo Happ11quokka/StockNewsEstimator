@@ -143,3 +143,11 @@ def contract_db(tmp_path) -> Path:
 @pytest.fixture
 def news_xlsx(tmp_path) -> Path:
     return write_news_xlsx(news_rows(), tmp_path / "news.xlsx")
+
+
+def page_text() -> str:
+    """화면을 이루는 파일(index.html, views.js, chat.js)을 이어 붙인 글."""
+    import xcheck.web
+
+    static = Path(xcheck.web.__file__).parent / "static"
+    return "\n".join((static / n).read_text(encoding="utf-8") for n in ("index.html", "views.js", "chat.js"))
