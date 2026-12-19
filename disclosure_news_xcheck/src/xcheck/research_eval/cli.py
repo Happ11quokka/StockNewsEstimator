@@ -37,7 +37,7 @@ def add_parser(sub) -> None:
         c.add_argument("--dir", type=Path, help="실험 폴더 (기본: 데이터 폴더의 research_eval, FinanceBench 는 research_eval_fb)")
         if name != "fetch-us":
             c.add_argument("--study", choices=tuple(STUDIES), default="main", help="main: 미국·한국 문항, fb: FinanceBench")
-        c.set_defaults(func=func)
+        c.set_defaults(func=func, **({"study": "main"} if name == "fetch-us" else {}))
         return c
 
     f = command("fetch-us", cmd_fetch, "미국 문항을 고정한 커밋에서 받아 해시 확인")
@@ -122,6 +122,7 @@ def cmd_fetch_fb(args) -> int:
             r.raise_for_status()
             return r.content
         try:
+            financebench.need_pdftotext()
             financebench.fetch(exp.folder, get)
         except (SetError, httpx.HTTPError) as e:
             return _fail(e)
@@ -210,7 +211,11 @@ def cmd_cost(args) -> int:
     exp = _exp(args)
     if (frozen := exp.frozen()) is None:
         return _fail(FrozenError("고정한 설정이 없습니다"))
-    print(results.cost_text(exp, _tasks(args, exp), frozen))
+    try:
+        tasks = _tasks(args, exp)
+    except SetError as e:
+        return _fail(e)
+    print(results.cost_text(exp, tasks, frozen))
     return 0
 
 
@@ -218,6 +223,10 @@ def cmd_report(args) -> int:
     exp = _exp(args)
     if (frozen := exp.frozen()) is None:
         return _fail(FrozenError("고정한 설정이 없습니다"))
-    t = results.tables(exp, _tasks(args, exp), frozen)
+    try:
+        tasks = _tasks(args, exp)
+    except SetError as e:
+        return _fail(e)
+    t = results.tables(exp, tasks, frozen)
     print(json.dumps(t, ensure_ascii=False, indent=1) if args.json else results.report_text(t))
     return 0

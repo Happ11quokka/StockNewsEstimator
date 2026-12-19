@@ -38,7 +38,9 @@ def clean_page(text: str) -> str:
     out = []
     for line in text.splitlines():
         line = re.sub(r"([$€£])\s+(?=[\d(—–-])", r"\1", line.strip())
-        line = re.sub(r"(?<=\d)\s+(?=[)%])", "", line)
+        line = re.sub(r"([$€£])\((?=\d)", r"(\1", line)  # $(4,869) → ($4,869). 괄호가 칸의 맨 앞에 있어야 음수로 읽는다
+        line = re.sub(r"(?<=\d)\s+(?=\))", "", line)
+        line = re.sub(r"(?<=\d)(?<!\b(?:19|20)\d\d)\s+(?=%(?:\s{2}|\)|$))", "", line)  # 연도 뒤의 % 와 '% Change' 는 다음 칸의 제목이다
         line = re.sub(r"\((\d[\d,.]*)\)\s?%", r"(\1%)", line)  # (14.1)% → (14.1%)
         line = re.sub(r"[ \t\u00a0]{3,}", " | ", line)
         if line or (out and out[-1]):

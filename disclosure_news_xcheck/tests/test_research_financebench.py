@@ -8,9 +8,11 @@ import pytest
 from test_research import tool
 from test_research_eval import NOW, Client
 from xcheck.research import Budget, Company, EvidenceStore, ToolContext
+from xcheck.research.calculator import CalcInput, resolve
 from xcheck.research.filing_corpus import CorpusToolset, Filing, clean_page, load_company
+from xcheck.research.types import Evidence
 from xcheck.research_eval import financebench as fb, results
-from xcheck.research_eval.frozen import Experiment
+from xcheck.research_eval.frozen import Experiment, compute
 from xcheck.research_eval.kits import CorpusKit
 from xcheck.research_eval.runner import run
 from xcheck.research_eval.schedule import schedule
@@ -29,7 +31,15 @@ def call(name, **kw):
 
 def test_tables_keep_their_columns():
     page = "   (Millions)            2018        2017\n\n\n  Net income      $     5,363     $  (4,869 )\n Margin     12.5 %\n Growth     (14.1)%\n"
-    assert clean_page(page) == "(Millions) | 2018 | 2017\n\nNet income | $5,363 | $(4,869)\nMargin | 12.5%\nGrowth | (14.1%)"
+    assert clean_page(page) == "(Millions) | 2018 | 2017\n\nNet income | $5,363 | ($4,869)\nMargin | 12.5%\nGrowth | (14.1%)"
+
+
+def test_losses_are_negative_and_a_percent_heading_stays_its_own_column():
+    page = clean_page("(Millions)    2018    2017    % Change\nNet income    $ 5,363    $ (4,869)    12.5 %    3 % b")
+    assert page == "(Millions) | 2018 | 2017 | % Change\nNet income | $5,363 | ($4,869) | 12.5% | 3 % b"
+    assert clean_page("Sales    2018    %    2017    %") == "Sales | 2018 | % | 2017 | %"
+    e = Evidence("E1", "공시 원문", "10-K", "", "", clean_page("(Millions)    2018    2017\nNet income    $ 5,363    $ (4,869)"))
+    assert resolve(CalcInput(evidence_id="E1", quote="Net income | $5,363 | ($4,869)", number="(4,869)"), e).number == -4_869_000_000
 
 
 def test_search_points_to_the_page_and_only_reading_makes_evidence():
@@ -123,3 +133,37 @@ def test_only_a_question_about_this_report_names_the_document():
     row = {"doc_name": "ACME_2021_10K", "question": "Which companies are mentioned in this 10K report?"}
     assert "ACME_2021_10K" in fb.question(row)
     assert fb.question({**row, "question": "Is this a capital-intensive business in FY2021?"}) == "Is this a capital-intensive business in FY2021?"
+
+
+def test_changing_the_rubric_asks_for_grading_again_but_not_for_research(tmp_path, source, monkeypatch):
+    exp = fetched(tmp_path, source)
+    before = compute(fb.load(exp.folder), None)
+    monkeypatch.setattr(fb, "rubric", lambda row: [{"operator": "correctness", "criteria": row["answer"]}])
+    after = compute(fb.load(exp.folder), None)
+    assert before["run_id"] == after["run_id"] and before["grade_id"] != after["grade_id"]
+
+
+def test_commands_explain_problems_in_one_line(tmp_path, source, capsys, monkeypatch):
+    from xcheck import cli as main
+    exp = fetched(tmp_path, source)
+    exp.freeze(fb.load(exp.folder), source_db=tmp_path / "none.sqlite", at=NOW)
+    for command in ("cost", "report"):
+        assert main.main(["research-eval", command, "--study", "fb", "--dir", str(exp.folder), "--questions", "0"]) == 2
+    assert "--questions" in capsys.readouterr().err
+    monkeypatch.setattr(fb.shutil, "which", lambda _: None)
+    assert main.main(["research-eval", "fetch-fb", "--dir", str(tmp_path / "x")]) == 2
+    assert "poppler" in capsys.readouterr().err
+
+    def broken(pdf):
+        raise fb.subprocess.TimeoutExpired("pdftotext", 180)
+    monkeypatch.setattr(fb, "extract", broken)
+    with pytest.raises(SetError, match="ACME_20"):
+        fb.fetch(tmp_path / "y", source.__getitem__, lambda _: None)
+
+
+def test_fetch_us_works_without_a_folder(tmp_path, capsys, monkeypatch):
+    from xcheck import cli as main, config
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    bad = tmp_path / "bad.csv"
+    bad.write_text("x")
+    assert main.main(["research-eval", "fetch-us", "--from", str(bad)]) == 2  # 파일이 원본과 다르다는 안내까지 간다

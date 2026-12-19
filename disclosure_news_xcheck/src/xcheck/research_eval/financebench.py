@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +22,7 @@ from xcheck.fsutil import atomic_write_text
 from xcheck.research import Company
 from xcheck.research.filing_corpus import clean_page, company_file
 
+from .fb_rubric import rubric
 from .sets import Bench, Item, SetError, pick_pilot, sha256
 
 COMMIT = "cc39aeb4afdf33909ee1412188bf89035950c2eb"
@@ -62,14 +64,6 @@ def question(row: dict) -> str:
     return f"{text}\n(The report in question: {row['doc_name']})" if _THIS.search(text) else text
 
 
-def rubric(row: dict) -> list[dict]:
-    """정답 하나를 채점 기준 둘로. 어느 방식의 보고서든 같은 글이다."""
-    return [{"operator": "correctness", "criteria": "The report answers the question with the same conclusion and the same key "
-             f"figures as this reference answer (rounding differences, caveats and a different level of detail are fine as long as the "
-             f"stated facts support that conclusion; not giving a figure the question asks for is not fine): {row['answer']}"},
-            {"operator": "contradiction", "criteria": f"Reference answer: {row['answer']}"}]
-
-
 def load(folder: Path) -> Bench:
     rows = questions(folder)
     items = [Item("fb", item_id(r), r["question_type"], question(r), Company(r["company"]), AS_OF) for r in rows]
@@ -77,7 +71,8 @@ def load(folder: Path) -> Bench:
     def gold(name: str) -> dict[str, dict]:
         return {item_id(r): {"id": item_id(r), "answer": str(r["answer"]), "rubric": rubric(r)} for r in rows}
 
-    return Bench({"fb": items}, gold, {"fb": pick_pilot(items)}, {"fb": SHA256[QUESTIONS], "fb_corpus": corpus_hash(folder)})
+    return Bench({"fb": items}, gold, {"fb": pick_pilot(items)}, {
+        "fb": SHA256[QUESTIONS], "fb_corpus": corpus_hash(folder), "fb_gold": sha256(json.dumps(gold("fb"), ensure_ascii=False, sort_keys=True))})
 
 
 def corpus_hash(folder: Path) -> str:
@@ -102,6 +97,11 @@ def extract(pdf: bytes) -> list[str]:
     return [clean_page(p) for p in out.decode("utf-8", errors="replace").removesuffix("\f").split("\f")]
 
 
+def need_pdftotext() -> None:
+    if shutil.which("pdftotext") is None:
+        raise SetError("pdftotext 가 없습니다. poppler 를 먼저 설치하세요(맥: brew install poppler)")
+
+
 def fetch(folder: Path, get: Callable[[str], bytes], log: Callable[[str], None] = print) -> dict:
     """문항과 공시를 받아 확인하고 글을 추출한다. 받은 PDF 는 남겨 두고, 다시 부르면 모자란 것만 받는다."""
     (folder / "pdfs").mkdir(parents=True, exist_ok=True)
@@ -121,7 +121,10 @@ def fetch(folder: Path, get: Callable[[str], bytes], log: Callable[[str], None] 
             if _git_sha(data) != want:
                 raise SetError(f"받은 공시가 원본과 다릅니다: {name}")
             path.write_bytes(data)
-        return extract(path.read_bytes())
+        try:
+            return extract(path.read_bytes())
+        except (subprocess.SubprocessError, OSError) as e:
+            raise SetError(f"공시의 글을 추출하지 못했습니다: {name} ({type(e).__name__})") from e
 
     names = sorted(docs)
     with ThreadPoolExecutor(8) as pool:

@@ -79,9 +79,9 @@ def resolve(x: CalcInput, evidence: Evidence | None) -> Value:
         if x.unit:
             units = _pick_unit(x.unit, units)
             if not units:
-                raise ToolError(f"단위가 근거와 다릅니다: {x.unit}. 근거의 단위: {_units(n.units)}")
+                raise ToolError(f"단위가 근거와 다릅니다: {x.unit}. 근거의 단위(그대로 적으세요): {_units(n.units)}")
         if len(units) > 1:
-            raise ToolError(f"단위가 여럿입니다. unit 으로 고르세요: {_units(units)}")
+            raise ToolError(f"단위가 여럿입니다. 다음 중 하나를 unit 에 그대로 적으세요: {_units(units)}")
         found.add((n.value * units[0][1], units[0][0]))
     if len(found) > 1:
         raise ToolError("같은 글이 여러 곳에 있고 값이 다릅니다. quote 를 더 길게 옮기세요.")
@@ -90,12 +90,9 @@ def resolve(x: CalcInput, evidence: Evidence | None) -> Value:
 
 
 def _pick_unit(text: str, units: tuple) -> tuple:
-    """고른 단위. 오류 문구가 보여 준 표기(1,000,000×달러)도 받고, 배수 없이 '달러' 라고만 해도 후보가 하나면 받는다."""
+    """고른 단위. 오류 문구가 보여 준 표기(1,000,000×달러)도 받는다. 배수 없는 '달러' 는 주당 값일 수 있어 받지 않는다."""
     shown, want = re.sub(r"\s", "", text), parse_unit(text)
-    if hit := tuple(u for u in units if u == want or _units((u,)) == shown):
-        return hit
-    same = tuple(u for u in units if want and want[1] == 1 and u[0] == want[0])
-    return same if len(same) == 1 else ()
+    return tuple(u for u in units if u == want or _units((u,)) == shown)
 
 
 def _units(units: tuple) -> str:

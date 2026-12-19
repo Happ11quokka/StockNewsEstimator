@@ -247,6 +247,7 @@ TABLE = "(Dollars in millions) | Net Sales | % of Total | Income\nHealth Care | 
 
 @pytest.mark.parametrize("sentence,source,ok", [
     ("헬스케어는 전체의 24.6%다", TABLE, True), ("헬스케어는 전체의 24.7%다", TABLE, False), ("헬스케어는 전체의 1,815%다", TABLE, False),
+    ("영업이익률은 5.02%다", "(In millions, except per share data) | 2022\nNet sales | $9,100\nDiluted EPS | 5.02", False),
     ("영업현금흐름은 $7,454M이다", "(Millions) | 2022 | 2021\nNet cash | $5,591 | $7,454", True),
     ("영업현금흐름은 $7,454B이다", "(Millions) | 2022 | 2021\nNet cash | $5,591 | $7,454", False),
     ("영업현금흐름은 $7,454M이다", "Sales (millions) | $18,400 | $9,901\nNet cash | $5,591 | $7,454", False)])

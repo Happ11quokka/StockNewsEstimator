@@ -35,7 +35,7 @@ SRC = config.ROOT / "src" / "xcheck"
 # 실행이 닿는 모듈이 빠지면 tests/test_research_eval.py 의 시험이 깨진다
 RUN_SOURCES = ("research/*.py", "verify/*.py", "dart_api/*.py", "llm.py", "news_api.py", "timeutil.py", "fsutil.py", "config.py", "paths.py",
                "krnum/data.py", "research_eval/kits.py", "research_eval/runner.py", "research_eval/schedule.py", "research_eval/sets.py", "research_eval/financebench.py")
-GRADE_SOURCES = ("research_eval/grading.py", "krnum/grade.py")
+GRADE_SOURCES = ("research_eval/grading.py", "research_eval/fb_rubric.py", "krnum/grade.py")
 NOT_USED = ("cli.py",)  # 명령줄은 실행에 쓰이지 않는다
 
 
@@ -56,7 +56,7 @@ def compute(bench: Bench, db_sha256: str | None) -> dict:
     """지금 코드와 환경의 설정. run_id 와 grade_id 는 각 부분의 해시다."""
     model = agent.model()
     run = {
-        "questions": {**{k: v for k, v in bench.hashes.items() if k != "kr_gold" and k != "fb_corpus"},
+        "questions": {**{k: v for k, v in bench.hashes.items() if not k.endswith("_gold") and k != "fb_corpus"},
                       "pilot": digest(bench.pilot), "order": digest([vars(t) for t in schedule(bench.ids, bench.pilot)]),
                       "order_seed": ORDER_SEED,
                       "tasks": digest({f"{s}/{i.id}": core.task_text(i.question, i.company, i.as_of)

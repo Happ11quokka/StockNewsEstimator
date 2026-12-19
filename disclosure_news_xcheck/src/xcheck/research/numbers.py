@@ -35,6 +35,7 @@ _EN_SCALE = re.compile(
     r"\bin\s+(?:(?:u\.s\.\s+dollars|us\$|\$|€)\s+)?(?P<b>thousands|millions|billions)\b(?P<b2>[^|]*)", re.I)
 # 'in' 없이 적은 표 제목: '(Millions) | 2022 | 2021'. 뒤 칸이 모두 연도일 때만 제목으로 본다(_english_scale)
 _BARE_SCALE = re.compile(r"\((?:(?:u\.s\. )?dollars\s+)?(?P<a>thousands|millions|billions)\b(?P<a2>[^()]*)\)(?P<b>(?!))?(?P<b2>(?!))?", re.I)
+_PER_SHARE = re.compile(r"\bper[\s-]+(?:[a-z]+[\s-]+){0,2}?shares?\b|\bEPS\b", re.I)
 _OTHER_DOLLAR = re.compile(r"\b(?:canadian|australian|hong kong|singapore|taiwan)\b|\b(?:C|CA|A|AU|HK|S|NT)\$|\bCAD\b", re.I)
 _NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?"
 _SCALE = r"조(?!선|직|합|사|건|치|항|정|업|성|기|달)|천억|백억|십억|억|천만|백만|십만|만(?!기|료|큼|족|에)|천(?!안|연|장|막)"
@@ -78,6 +79,7 @@ class Number:
     label: bool = False  # 날짜, 기간, 순번, 모델명처럼 크기가 아닌 수
     unclear_sign: bool = False  # ▲ 는 증가로도 감소로도 쓰인다
     more: bool = False  # '200여 명'. 정확한 값이 아니다
+    per_share: bool = False  # 주당 값의 줄에 있다
 
 
 def parse_unit(text: str) -> tuple[str, Decimal] | None:
@@ -186,6 +188,8 @@ def find_numbers(text: str) -> list[Number]:
             table_units, scaled, rows_seen = (), _read_scale(english, line, lines[i + 1:]), is_row
         elif scaled and rows_seen and _scope_ends(line):
             scaled = None
+        elif scaled and not scaled.mixed and _PER_SHARE.search(line):
+            scaled = replace(scaled, mixed=True)  # 제목에 예외를 적지 않았어도 여기부터는 주당 값일 수 있다
         rows_seen = rows_seen or is_row
         bare: list[tuple[int, int, int, bool]] = []  # (out 의 자리, 시작, 끝, 배수가 없는 통화 금액인지)
         for m in _TOKEN.finditer(line):
@@ -240,7 +244,7 @@ def find_numbers(text: str) -> list[Number]:
                         and re.match(r"\s?\)\s*(?:\||$)", after) is not None)
             bare.append((len(out), m.start(), m.end(), bool(m.group("cur")) and not (english or s1 or m.group("unit") or in_table)))
             out.append(Number(s, e, text[s:e].strip(), digits.strip(), -value if negative else value, step, units,
-                              bool(label), prev == "▲", "여" in s1 or m.group("more") is not None))
+                              bool(label), prev == "▲", "여" in s1 or m.group("more") is not None, is_row and _PER_SHARE.search(line) is not None))
         # 범위의 앞 금액에는 배수를 적지 않는다('$1.2-$1.5 billion'). 뒤에 배수가 있으면 앞의 단위는 확인하지 못한 것이다
         shared = False
         for (low, _, end, plain), (high, start, _, _) in reversed(list(zip(bare, bare[1:]))):
@@ -339,6 +343,6 @@ def _supported(n: Number, written: list[Number], values: list, about: bool, boun
             return True
         elif not (w.units and unit) and (figures(n) == figures(w) or unit not in MONEY | RATES and _close(n, w.value, scale, about)):
             return True  # 한쪽의 단위를 읽지 못했다
-        elif unit in ("%", "%p") and "." in w.digits and w.text == w.digits and figures(n) == figures(w):
+        elif unit in ("%", "%p") and not w.per_share and "." in w.digits and w.text == w.digits and figures(n) == figures(w):
             return True  # 금액 표 안의 비율 칸('% of Total | 24.6'). 단위는 표 제목에서 온 것이라 믿을 수 없다
     return False
