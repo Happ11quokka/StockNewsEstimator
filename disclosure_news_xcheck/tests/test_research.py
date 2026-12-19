@@ -293,10 +293,40 @@ def api_error():
 
 
 @pytest.mark.parametrize("failure", [api_error(), ("refusal", [])])
-def test_investigation_failure_returns_the_stage_and_what_was_spent(run, failure):
+def test_failure_after_gathering_material_still_gives_a_partial_report(run, failure):
     r = run(Script(use(tool("list_disclosures")), failure))
-    assert r.report is None and r.stop_reason == "failed" and r.error.stage == "조사"
-    assert r.cost_usd > 0 and len(r.evidence) == 1
+    assert r.report is not None and r.error is None and r.stop_reason == "agent_failed" and r.partial
+    assert [m.area for m in r.missing] == ["전체"] and "실패" in r.missing[0].reason
+    assert r.cost_usd > 0 and len(r.evidence) == 1 and r.findings[0].evidence_ids == ("E1",)
+
+
+@pytest.mark.parametrize("failure", [api_error(), ("refusal", [])])
+def test_failure_without_any_material_returns_the_stage(run, failure):
+    r = run(Script(failure))
+    assert r.report is None and r.stop_reason == "failed" and r.error.stage == "조사" and not r.partial
+    assert r.error.message and [m.area for m in r.missing] == ["전체"]
+
+
+def test_time_limit_stops_new_work_and_still_reports(run):
+    script = Script(*[use(tool("search_news", query=str(i))) for i in range(40)])
+    budget = Budget()
+    r = run(script, time_limit_s=15, budget=budget)  # 시계는 볼 때마다 1초 간다
+    assert r.stop_reason == "time" and r.report is not None and 1 < len(r.calls) < 8
+    assert [m.area for m in r.missing] == ["전체"] and "시간" in r.missing[0].reason
+    assert budget.committed_usd == pytest.approx(r.cost_usd)
+
+
+def test_single_may_use_all_the_research_money():
+    budget = Budget()
+    assert budget.reserve(budget.research_usd) is not None
+
+
+@pytest.mark.parametrize("ids, kept", [(("E1", "E2"), True), (("E1",), False), (("E1", "E1"), False), ((), False)])
+def test_conflicts_need_evidence_from_both_sides(run, ids, kept):
+    report = {**REPORT, "conflicts": [sentence("기사와 공시가 다르다", "해석", ids)]}
+    r = run(Script(use(tool("list_disclosures"), tool("search_news", query="가")), say("메모"), report=report))
+    assert (len(r.report.conflicts) == 1) is kept
+    assert any("기사와 공시가 다르다" in s.text for s in r.report.unknowns) is not kept
 
 
 @pytest.mark.parametrize("failure", [api_error(), ("refusal", []), say('{"conclusion":', "max_tokens"), say("{}")])
@@ -394,6 +424,7 @@ def test_worst_case_billing_stays_under_the_cap_and_still_reports(run, cap):
 
     assert r.stop_reason == "budget" and r.report is not None and r.error is None
     assert 0.3 < r.cost_usd <= cap and r.cost_usd == pytest.approx(sum(c.cost_usd for c in r.calls))
+    assert [m.area for m in r.missing] == ["전체"] and r.partial
     assert sum(c.cost_usd for c in r.calls if c.stage == "조사") <= cap - 0.40
     assert r.to_json()["stop_reason"] == "budget"
     prompt = script.requests[-1]["messages"][0]["content"]

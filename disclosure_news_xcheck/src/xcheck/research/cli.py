@@ -22,7 +22,7 @@ from .korea import KoreaToolset
 from .types import Company, ProgressEvent, ResearchResult
 
 STOP = {"completed": "조사 완료", "max_calls": "호출 횟수 상한", "max_tokens": "출력 길이 상한", "budget": "조사 비용 상한",
-        "failed": "실패"}
+        "time": "조사 시간 상한", "agent_failed": "일부 조사 실패", "failed": "실패"}
 STATUS = {"started": "시작", "finished": "끝", "failed": "실패"}
 
 
@@ -75,6 +75,8 @@ def find_company(query: str, dart) -> Company | None:
 def render(r: ResearchResult) -> str:
     out = [f"# {r.company.name} 종합 분석", f"질문: {r.question}", f"기준일: {r.as_of.isoformat()}"]
     if r.report:
+        if r.partial:
+            out += ["", "부분 보고서: 아래 '빠진 영역'을 확인하세요."]
         for head, rows in r.report.sections():
             out += ["", f"## {head}"]
             out += [f"- [{s.kind}] {s.text}" + (f" ({', '.join(s.evidence_ids)})" if s.evidence_ids else "")
@@ -82,6 +84,11 @@ def render(r: ResearchResult) -> str:
     else:
         out += ["", f"보고서를 만들지 못했습니다. {r.error.stage} 단계: {r.error.message}"]
         out += [f"\n## 조사 메모 ({f.agent})\n{f.text}" for f in r.findings]
+    if r.missing:
+        out += ["", "## 빠진 영역"] + [f"- {m.area}: {m.reason}" for m in r.missing]
+    if r.review and r.review.follow_ups:
+        out += ["", "## 추가 조사"] + [f"- {x.area}: {x.problem}" + (f" (하지 않음: {x.skipped})" if x.skipped else "")
+                                    for x in r.review.follow_ups]
     out += ["", "## 근거"]
     out += [f"- {e.id} {e.kind} · {e.title} · {e.date} · {e.url or '입력 ' + ', '.join(e.inputs)}" for e in r.evidence] or ["- 없음"]
     out += ["", "## 사용량"]
@@ -93,7 +100,7 @@ def render(r: ResearchResult) -> str:
 
 
 def _progress(e: ProgressEvent) -> None:
-    print(f"  [{e.agent}] {e.stage} {STATUS.get(e.status) or e.tool}", file=sys.stderr)
+    print(f"  [{e.agent}] {e.stage}{' (추가)' if e.round > 1 else ''} {STATUS.get(e.status) or e.tool}", file=sys.stderr)
 
 
 def cmd(args: argparse.Namespace) -> int:
@@ -101,9 +108,10 @@ def cmd(args: argparse.Namespace) -> int:
     if not args.send:
         team = args.mode == "centralized"
         plan = f"계획 1회(출력 {centralized.PLAN_MAX_TOKENS:,} 토큰), 전문 에이전트 셋이 각각 " if team else ""
+        again = "점검 1회와 추가 조사 한 번까지, " if team else ""
         print(f"dry-run: {args.company} · 질문 \"{args.question.strip() or DEFAULT_QUESTION}\" · 기준일 {as_of} · "
               f"{args.mode} · {model()}\n{plan}조사 호출 최대 {MAX_CALLS}회(호출당 출력 {MAX_TOKENS:,} 토큰), "
-              f"도구 최대 {MAX_TOOL_CALLS}회, 종합 1회. "
+              f"도구 최대 {MAX_TOOL_CALLS}회, {again}종합 1회. "
               f"LLM 비용 상한 ${CAP_USD:.2f}(종합 몫 ${SYNTHESIS_USD:.2f} 포함). 보내려면 --send")
         return 0
     deps = make_deps()

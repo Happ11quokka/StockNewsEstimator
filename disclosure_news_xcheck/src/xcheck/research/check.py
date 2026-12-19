@@ -1,5 +1,5 @@
 """근거 검사: 보고서의 근거 ID 가 이번 실행에서 실제로 조회한 자료인지, 사실에 근거가 붙어 있는지, 문장의 수치가
-붙인 근거(원자료에 적힌 값, 계산 도구의 결과)에 있는지 코드로 본다.
+붙인 근거(원자료에 적힌 값, 계산 도구의 결과)에 있는지 코드로 본다. "어긋나는 점"은 서로 다른 근거가 둘 이상이어야 한다.
 
 모델이 직접 계산한 값은 어느 근거에도 없으므로 여기서 걸린다. 다만 그 값이 붙인 근거의 다른 수치와 우연히 같으면 못 거른다.
 문장의 뜻(대상, 기간, 증가와 감소)이 근거와 맞는지는 보지 않는다. 통과한 문장도 내용이 맞다고 확인된 것은 아니다.
@@ -12,6 +12,7 @@ from .numbers import unsupported
 from .types import CheckFailure, Evidence, Report, Sentence
 
 UNKNOWN_PREFIX = "확인 못 함: "
+CONFLICTS = "어긋나는 점"
 NO_CONCLUSION = "근거를 갖춘 결론을 내지 못했습니다."
 _INLINE = re.compile(r"[\[(]\s*(E\d+(?:\s*[,·]\s*E\d+)*)\s*[\])]")  # 본문에 쓴 [E1], (E1, E2)
 
@@ -40,7 +41,10 @@ def check_report(report: Report, evidence: list[Evidence]) -> tuple[Report, list
     def keep(head: str, rows: list[Sentence]) -> list[Sentence]:
         kept = []
         for s in rows:
-            if reason := _failure(s, known):
+            reason = _failure(s, known)
+            if not reason and head == CONFLICTS and len(set(s.evidence_ids)) < 2:
+                reason = "어긋나는 양쪽의 근거가 붙어 있지 않음"
+            if reason:
                 failures.append(CheckFailure(head, s.text, reason))
                 text = _INLINE.sub("", s.text).strip()
                 moved.append(Sentence(text=UNKNOWN_PREFIX + text, kind="해석", evidence_ids=[]))
