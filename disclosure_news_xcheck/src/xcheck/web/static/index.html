@@ -109,10 +109,10 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 /* 종합 분석 */
 #research:empty{display:none}
 #research{margin-bottom:14px}
-#research h2{font-size:17px;margin:0;letter-spacing:-.3px} #research h2:focus{outline:none}
-#research h3{font-size:14px;margin:0}
-#research .small{font-size:12.5px;color:var(--sub);margin:0}
-#research :is(a,button,summary,textarea):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+:is(#research,#compare) h2{font-size:17px;margin:0;letter-spacing:-.3px} #research h2:focus{outline:none}
+:is(#research,#compare) h3{font-size:14px;margin:0}
+:is(#research,#compare) .small{font-size:12.5px;color:var(--sub);margin:0}
+:is(#research,#compare) :is(a,button,summary,textarea):focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .rform{margin-top:10px}
 .rform label{display:block;font-weight:600;font-size:12.5px;color:var(--sub);margin-bottom:4px}
@@ -140,12 +140,15 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .kind.view{background:#fff;color:var(--sub);border:1px dashed var(--sub)}
 .cites{display:flex;flex-wrap:wrap;gap:4px 6px;margin-top:3px;font-size:12px;color:var(--sub)}
 .cite{border:1px solid var(--line);border-radius:6px;padding:1px 7px;background:#fff;max-width:100%;overflow-wrap:anywhere}
-#research details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
-#research summary{cursor:pointer;font-weight:600;color:var(--sub);font-size:13px}
+:is(#research,#compare) details{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+:is(#research,#compare) summary{cursor:pointer;font-weight:600;color:var(--sub);font-size:13px}
 .srcs{list-style:none;margin:8px 0 0;padding:0} .srcs li{padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
 .srcs q{display:block;color:var(--sub);font-size:12.5px;margin-top:2px;quotes:none}
 .memo{white-space:pre-wrap;margin:6px 0 0;font-size:13px}
-.xscroll{overflow-x:auto;margin-top:10px} #research th.num{text-align:right}
+.xscroll{overflow-x:auto;margin-top:10px} :is(#research,#compare) th.num{text-align:right}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start;margin-top:14px}
+#compare th.num,#compare td.num{width:30%}
+@media (max-width:980px){.pair{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:560px){.agents li{grid-template-columns:92px minmax(0,1fr);gap:2px 8px}.agents .act{grid-column:1/-1}}
 @media (prefers-reduced-motion:reduce){.dots::after,.st-running.live i{animation:none}}
 @media (max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}.two{grid-template-columns:1fr}}
@@ -156,7 +159,7 @@ td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 <body>
 <header><div class="bar">
   <div class="logo">x<span>check</span> · 공시·뉴스 교차검증</div>
-  <nav><a href="#analyze" data-p="analyze">기업 분석</a><a href="#news" data-p="news">실시간 뉴스</a><a href="#disclosures" data-p="disclosures">실시간 공시</a></nav>
+  <nav><a href="#analyze" data-p="analyze">기업 분석</a><a href="#news" data-p="news">실시간 뉴스</a><a href="#disclosures" data-p="disclosures">실시간 공시</a><a href="#compare" data-p="compare">단일·멀티 비교</a></nav>
   <div class="snap" id="snap"></div>
 </div></header>
 <main id="view"><div class="empty dots">불러오는 중</div></main>
@@ -580,11 +583,11 @@ function drawReport(res, key="r"){
     <p class="rbox small">사실 문장에 조회한 출처가 붙어 있는지, 문장 속 수치가 그 출처에 있는지는 코드로 맞춰 봤습니다. 문장의 뜻이 출처와 맞는지는 확인하지 않았으니 링크를 열어 확인하세요. 뉴스는 제목과 요약만 읽었습니다.</p>
     ${book.list(key)}`;
 }
+const tok = u => Object.entries(u).reduce((n, [k, v]) => n + (k.endsWith("_tokens") ? v : 0), 0);  // 캐시로 읽고 쓴 토큰 포함
 function drawUsage(res){
   const rows = Object.entries(res.usage_by_agent || {}); if (!rows.length) return "";
-  const tok = u => Object.entries(u).reduce((n, [k, v]) => n + (k.endsWith("_tokens") ? v : 0), 0);
   return `<div class="xscroll"><table><thead><tr><th>에이전트</th><th class="num">호출</th><th class="num">토큰</th><th class="num">비용</th><th class="num">응답 대기</th></tr></thead><tbody>
-    ${rows.map(([n, u]) => `<tr><td>${esc(n)}</td><td class="num">${num(u.calls)}</td><td class="num">${num(tok(u))}</td><td class="num">$${Number(u.cost_usd).toFixed(3)}</td><td class="num">${dur(u.seconds)}</td></tr>`).join("")}</tbody></table></div>`;
+    ${rows.map(([n, u]) => `<tr><td>${esc(n === "single" ? "단일 에이전트" : n)}</td><td class="num">${num(u.calls)}</td><td class="num">${num(tok(u))}</td><td class="num">$${Number(u.cost_usd).toFixed(3)}</td><td class="num">${dur(u.seconds)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 function drawMemos(res, open){
   /* 보고서가 없을 때의 조사 메모(근거 검사 전) */
@@ -720,6 +723,27 @@ function drawEnded(r, v, again){
     ${usage || board ? `<details data-k="how"><summary>조사 과정과 비용</summary>${board}${usage}${res.unconfirmed_usd > 0 ? `<p class="small" style="margin-top:6px">응답을 받지 못해 청구 여부를 모르는 비용이 최대 ${usd(res.unconfirmed_usd)} 더 있습니다.</p>` : ""}${res.model ? `<p class="small" style="margin-top:6px">모델 ${esc(res.model)}</p>` : ""}</details>` : ""}`;
 }
 
+/* ---------------- 단일·멀티 비교 (저장된 예시) ---------------- */
+/* 저장본(GET /api/research-example)만 읽는다. LLM 을 부르지 않고, 키나 다른 데이터가 없어도 열린다 */
+async function renderCompare(){
+  const x = await api("/api/research-example"), s = x.runs.single, c = x.runs.centralized;
+  const sum = (run, f) => Object.values(run.usage_by_agent).reduce((n, u) => n + f(u), 0);
+  const rows = [["비용", r => usd(r.cost_usd)], ["걸린 시간", r => dur(r.seconds)], ["토큰 (캐시 포함)", r => num(sum(r, tok))],
+    ["LLM 호출", r => `${num(sum(r, u => u.calls))}회`], ["모은 자료", r => `${num(r.evidence_total)}건`]];
+  const times = f => (f(c) / f(s)).toFixed(1);
+  const card = (run, key, name, how) => `<section class="card" aria-labelledby="cmp-${key}"><h2 id="cmp-${key}">${name}</h2><p class="rmeta">${how}</p>
+    <div style="margin-top:16px">${drawReport(run, key)}</div><details><summary>에이전트별 비용</summary>${drawUsage(run)}</details></section>`;
+  $("#view").innerHTML = `<div id="compare"><h1>단일·멀티 비교</h1>
+    <p class="lead utext">${esc(x.company.name)} · “${esc(x.question)}” 같은 질문을 두 방식으로 한 번씩 조사한 결과입니다.</p>
+    <div class="card"><div class="rbox info" style="margin-top:0"><b>저장된 예시입니다</b><p>${esc(s.started_at.slice(0,16).replace("T"," "))}에 실제로 실행한 결과이고, 지금 새로 조사한 것이 아닙니다.</p></div>
+      <p class="rmeta">기준일 ${esc(x.as_of)} · 모델 ${esc([...new Set([...s.models, ...c.models])].join(", "))} · 실행당 비용 상한 ${usd(x.cap_usd)}${usd(x.cap_usd) === RESEARCH_CAP ? "" : ` (지금은 ${RESEARCH_CAP})`} · 코드 ${esc(x.commit)}</p>
+      <div class="xscroll"><table><thead><tr><th></th><th class="num">단일</th><th class="num">멀티</th></tr></thead><tbody>${rows.map(([n, f]) => `<tr><td>${n}</td><td class="num">${f(s)}</td><td class="num">${f(c)}</td></tr>`).join("")}</tbody></table></div>
+      <p style="margin:12px 0 0">이 예시에서 멀티는 비용이 단일의 ${times(r => r.cost_usd)}배, 시간이 ${times(r => r.seconds)}배 들었습니다.</p>
+      ${x.notes.length ? `<h3 style="margin-top:16px">보고서에서 다른 점</h3><ul style="margin:4px 0 0;padding-left:18px">${x.notes.map(n => `<li class="utext">${esc(n)}</li>`).join("")}</ul><p class="small" style="margin-top:4px">Claude가 두 보고서를 읽고 적었습니다. 독립된 평가가 아닙니다.</p>` : ""}
+      <div class="rbox warn"><b>예시 하나로 어느 방식이 더 정확한지 알 수 없습니다</b><p>기업 하나를 한 번씩만 실행했고 정답과 맞춰 채점하지 않았습니다.</p></div></div>
+    <div class="pair">${card(s, "s", "단일", "에이전트 하나가 모든 자료를 조사하고 보고서를 씁니다.")}${card(c, "c", "멀티", "메인이 과제를 나누고, 전문 에이전트 셋이 동시에 조사합니다. 메인이 점검한 뒤 보고서를 씁니다.")}</div></div>`;
+}
+
 /* ---------------- 챗봇 (기업 분석 화면 오른쪽) ---------------- */
 /* 챗 요청에 지금 화면의 기업(company: stock_code·corp_code)을 실어 보내면 서버가 그 기업의 저장된 분석 요약을 맥락으로 넣는다.
    기업을 바꾸면 대화를 비운다. 챗봇은 분석을 시작하지 않는다(분석은 왼쪽 검색창). */
@@ -843,6 +867,7 @@ async function route(){
   if (p === "chat"){ history.replaceState(null, "", "#analyze"); p = "analyze"; }  // 예전 질문하기 탭 주소
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.p===p));
   try{
+    if (p === "compare"){ await renderCompare(); window.scrollTo(0,0); return; }  // 저장본만 쓰므로 다른 데이터를 기다리지 않는다
     state.stats ??= await api("/api/stats");
     $("#snap").textContent = snapText(state.stats);
     if (p==="analyze") renderAnalyze(); else if (p==="disclosures") await renderDisc(); else await renderNews();

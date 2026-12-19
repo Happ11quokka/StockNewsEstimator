@@ -32,6 +32,7 @@ from xcheck.web import chat
 from xcheck.web.cost_ledger import CostLedger
 from xcheck.web.live_data import LiveData
 from xcheck.web.refresh import Refresher, seed_state
+from xcheck.web import research_example
 from xcheck.web.research_jobs import MAX_QUESTION, ResearchJobs
 from xcheck.web.runtime import Clients, Paths
 
@@ -343,6 +344,12 @@ def research_start(req: ResearchRequest) -> dict:
         raise HTTPException(404, "상장사 목록에 없는 종목코드입니다")
     return research_jobs.start(found.company, req.question, fresh=req.fresh, paths=Paths(config.DATA_DIR),
                                ledger=cost_ledger(), llm=llm, dart=dart, naver=naver, on_done=data.cache_clear)
+
+
+@app.get("/api/research-example")
+def research_compare_example() -> dict:
+    """저장된 단일·멀티 비교 예시. LLM 도 외부 자료도 부르지 않는다. 모양은 xcheck.web.research_example."""
+    return research_example.load()
 
 
 @app.get("/api/research/{job_id}")
