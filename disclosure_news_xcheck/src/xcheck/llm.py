@@ -40,6 +40,9 @@ PRICES = {
     "claude-opus-5-5": (4.00, 20.00, 0.20),
 }
 
+# 거절 때 서버 쪽 fallback("default")이 이어서 부를 수 있는 모델. 최대 비용(max_cost)을 셀 수 있는 모델만 적는다
+FALLBACK_MODELS = {"claude-sonnet-5-5": ("claude-sonnet-5",)}
+
 CACHE_WRITE_MULT = 1.25
 BATCH_DISCOUNT = 0.5  # Message Batches: 모든 토큰 사용량 50% (캐시 읽기·쓰기 포함)
 
@@ -87,6 +90,21 @@ def message_cost(message) -> float:
         return round(sum(cost_usd(getattr(a, "model", None) or message.model,
                                   {k: getattr(a, k, 0) or 0 for k in USAGE_KEYS}) for a in attempts), 6)
     return cost_usd(message.model, usage_of(message))
+
+
+def max_cost(model: str, input_tokens: int, max_tokens: int) -> float:
+    """호출 하나가 낼 수 있는 최대 비용: 입력이 모두 캐시 쓰기(5분 TTL)이고, 거절된 시도와 fallback 이 각각 출력을
+    끝까지(thinking 포함) 쓴 경우. SDK 자동 재시도는 넣지 않으므로 max_retries=0 으로 부를 때만 맞다."""
+    if model not in FALLBACK_MODELS:
+        raise ValueError(f"최대 비용을 계산할 수 없는 모델: {model}")
+    return sum(input_tokens * PRICES[m][0] * CACHE_WRITE_MULT + max_tokens * PRICES[m][1]
+               for m in (model, *FALLBACK_MODELS[model])) / 1e6
+
+
+def has_known_prices(message) -> bool:
+    """답에 쓰인 모든 모델의 단가를 아는지. 모르면 message_cost 가 그 시도를 $0 으로 센다."""
+    attempts = getattr(message.usage, "iterations", None) or []
+    return all(m in PRICES for m in {message.model, *(getattr(a, "model", None) or message.model for a in attempts)})
 
 
 def response_text(message) -> str:
@@ -164,16 +182,25 @@ class LLM:
                    output=output, latency_s=latency)
         return output
 
-    def create(self, *, purpose: str, log: dict | None = None, **request):
+    def create(self, *, purpose: str, log: dict | None = None, max_retries: int | None = None, **request):
         """도구 루프처럼 대화를 직접 이어 가는 호출 한 번. 응답을 그대로 돌려준다(거절 확인은 부르는 쪽).
-        캐시하지 않는다. 비용 로그에는 log 의 칸(에이전트, 단계 등)을 덧붙인다."""
+        캐시하지 않는다. 비용 로그에는 log 의 칸(에이전트, 단계 등)을 덧붙인다. max_retries 는 SDK 자동 재시도 횟수
+        (None 이면 SDK 기본값)."""
         if self.offline:
             raise LLMCacheMiss(f"오프라인 모드에서는 대화 호출을 할 수 없습니다({purpose}).")
+        client = self.client if max_retries is None else self.client.with_options(max_retries=max_retries)
         t0 = time.monotonic()
-        resp = self.client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **request)
+        resp = client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **request)
         self._log(purpose, resp.model, "", usage_of(resp), cached=False, latency_s=round(time.monotonic() - t0, 2),
                   cost=message_cost(resp), **(log or {}))
         return resp
+
+    def count_tokens(self, **request) -> int:
+        """입력 토큰 수(Anthropic 의 어림값, 무료). request 는 create 와 같되 max_tokens 는 뺀다."""
+        if self.offline:
+            raise LLMCacheMiss("오프라인 모드에서는 토큰을 셀 수 없습니다.")
+        client = self.client.with_options(timeout=20, max_retries=1)
+        return client.beta.messages.count_tokens(betas=[FALLBACK_BETA], **request).input_tokens
 
     @property
     def client(self):

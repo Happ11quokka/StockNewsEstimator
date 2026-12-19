@@ -3,11 +3,12 @@
     deps = Deps(llm=LLM.from_env(), toolset=KoreaToolset(dart, naver))
     result = research("수주 상황은?", Company("삼성중공업", "010140", "00126478"), date(2026, 10, 10), deps=deps)
 """
+from .budget import CAP_USD, SYNTHESIS_USD, Budget
 from .core import DEFAULT_QUESTION, MODES, Deps, research
 from .korea import KoreaToolset
-from .types import (CallRecord, Company, Evidence, EvidenceStore, Findings, Missing, ProgressEvent, Report,
+from .types import (CallRecord, CheckFailure, Company, Evidence, EvidenceStore, Findings, Missing, ProgressEvent, Report,
                     ResearchResult, Sentence, StageError, ToolContext, ToolError, Toolset)
 
-__all__ = ["DEFAULT_QUESTION", "MODES", "CallRecord", "Company", "Deps", "Evidence", "EvidenceStore", "Findings",
-           "KoreaToolset", "Missing", "ProgressEvent", "Report", "ResearchResult", "Sentence", "StageError",
-           "ToolContext", "ToolError", "Toolset", "research"]
+__all__ = ["CAP_USD", "DEFAULT_QUESTION", "MODES", "SYNTHESIS_USD", "Budget", "CallRecord", "CheckFailure",
+           "Company", "Deps", "Evidence", "EvidenceStore", "Findings", "KoreaToolset", "Missing", "ProgressEvent",
+           "Report", "ResearchResult", "Sentence", "StageError", "ToolContext", "ToolError", "Toolset", "research"]

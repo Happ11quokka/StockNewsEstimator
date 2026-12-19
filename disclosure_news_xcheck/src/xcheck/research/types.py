@@ -4,9 +4,11 @@ from __future__ import annotations
 import threading
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
-from typing import Literal, Protocol
+from typing import Callable, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict
+
+from .budget import Budget
 
 
 class ToolError(Exception):
@@ -19,6 +21,10 @@ class StageError(Exception):
     def __init__(self, stage: str, message: str):
         super().__init__(message)
         self.stage, self.message = stage, message
+
+
+class BudgetExhausted(StageError):
+    """남은 금액으로는 최대 비용을 예약할 수 없어 부르지 않았다."""
 
 
 @dataclass(frozen=True)
@@ -116,13 +122,21 @@ class Findings:
     """에이전트 하나의 조사 메모. 메모가 비어 있어도 모은 근거는 저장소에 남는다."""
     agent: str
     text: str
-    stop_reason: str  # completed / max_calls / max_tokens
+    stop_reason: str  # completed / max_calls / max_tokens / budget
 
 
 @dataclass(frozen=True)
 class Missing:
     """보고서에서 빠진 영역과 이유."""
     area: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class CheckFailure:
+    """근거 검사에 걸려 '확인 못 한 점'으로 옮긴 문장."""
+    section: str
+    text: str
     reason: str
 
 
@@ -134,17 +148,16 @@ class ResearchResult:
     mode: str
     started_at: datetime
     seconds: float
-    stop_reason: str  # completed / max_calls / max_tokens / failed
+    stop_reason: str  # completed / max_calls / max_tokens / budget(조사 금액이 떨어짐) / failed
     report: Report | None = None
     findings: list[Findings] = field(default_factory=list)
     evidence: list[Evidence] = field(default_factory=list)
     missing: list[Missing] = field(default_factory=list)
     calls: list[CallRecord] = field(default_factory=list)
     error: StageError | None = None
-
-    @property
-    def cost_usd(self) -> float:
-        return round(sum(c.cost_usd for c in self.calls), 6)
+    check_failures: list[CheckFailure] = field(default_factory=list)
+    cost_usd: float = 0.0  # 실제 비용(도구가 부른 LLM 포함)
+    unconfirmed_usd: float = 0.0  # 응답을 못 받아 청구됐는지 모르는 호출의 최대 비용
 
     def usage_by_agent(self) -> dict[str, dict]:
         """에이전트 → 호출 수, 토큰, 비용, LLM 을 기다린 시간."""
@@ -163,9 +176,11 @@ class ResearchResult:
             "question": self.question, "company": asdict(self.company), "as_of": self.as_of.isoformat(),
             "mode": self.mode, "started_at": self.started_at.isoformat(timespec="seconds"), "seconds": self.seconds,
             "stop_reason": self.stop_reason, "cost_usd": self.cost_usd,
+            "unconfirmed_usd": self.unconfirmed_usd,
             "report": self.report.model_dump() if self.report else None,
             "findings": [asdict(f) for f in self.findings], "evidence": [asdict(e) for e in self.evidence],
             "missing": [asdict(m) for m in self.missing], "calls": [asdict(c) for c in self.calls],
+            "check_failures": [asdict(c) for c in self.check_failures],
             "usage_by_agent": self.usage_by_agent(),
             "error": {"stage": self.error.stage, "message": self.error.message} if self.error else None,
         }
@@ -173,10 +188,13 @@ class ResearchResult:
 
 @dataclass(frozen=True)
 class ToolContext:
-    """도구가 실행마다 받는 것. 도구는 as_of 뒤의 자료를 돌려주지 않고, 돌려준 자료는 evidence 에 적는다."""
+    """도구가 실행마다 받는 것. 도구는 as_of 뒤의 자료를 돌려주지 않고, 돌려준 자료는 evidence 에 적는다.
+    LLM 을 부르는 도구는 부르기 전에 budget.reserve(최대 비용) 을 잡고, 끝나면 정산한 뒤 record 로 기록을 남긴다."""
     company: Company
     as_of: date
     evidence: EvidenceStore
+    budget: Budget
+    record: Callable[[CallRecord], None]
 
 
 class Toolset(Protocol):

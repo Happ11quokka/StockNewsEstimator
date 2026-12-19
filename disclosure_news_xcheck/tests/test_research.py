@@ -1,4 +1,4 @@
-"""종합 분석 주 경계 research() (multi-agent-analysis 티켓 01).
+"""종합 분석 주 경계 research() (multi-agent-analysis 티켓 01, 02).
 
 LLM 은 대본 있는 가짜 클라이언트(xcheck.llm.LLM 에 꽂음), DART·NAVER 는 실제 클라이언트 + 가짜 전송층이다.
 """
@@ -7,6 +7,7 @@ from __future__ import annotations
 import copy
 import io
 import json
+import threading
 import zipfile
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
@@ -18,7 +19,7 @@ import pytest
 from xcheck.dart_api import DartClient
 from xcheck.llm import LLM
 from xcheck.news_api import NaverHubNewsClient
-from xcheck.research import DEFAULT_QUESTION, Company, Deps, KoreaToolset, research
+from xcheck.research import DEFAULT_QUESTION, Budget, Company, Deps, KoreaToolset, research
 from xcheck.timeutil import KST
 
 SHI = Company(name="삼성중공업", stock_code="010140", corp_code="00126478")
@@ -96,7 +97,16 @@ class Script:
     def __init__(self, *turns, report=None):
         self.turns, self.requests = list(turns), []
         self.report = say(json.dumps(report or REPORT, ensure_ascii=False))
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create, count_tokens=self.count_tokens))
+        self.options = []
+
+    def with_options(self, **kw):
+        self.options.append(kw)
+        return self
+
+    def count_tokens(self, **kw):
+        assert "max_tokens" not in kw
+        return SimpleNamespace(input_tokens=1000)
 
     def create(self, **kw):
         self.requests.append(copy.deepcopy(kw))
@@ -130,7 +140,7 @@ class Clock:
 def run(tmp_path):
     def _run(script, world=None, question="수주는?", as_of=AS_OF, **kw):
         deps = Deps(llm=LLM(tmp_path / "cache", tmp_path / "calls.jsonl", _client=script),
-                    toolset=(world or World()).toolset(), clock=Clock())
+                    toolset=(world or World()).toolset(), clock=Clock(), sleep=lambda _: None)
         return research(question, SHI, as_of, deps=deps, **kw)
     return _run
 
@@ -309,6 +319,189 @@ def test_fallback_attempts_are_all_costed(tmp_path):
     assert message_cost(SimpleNamespace(model="claude-sonnet-5", usage=usage)) == pytest.approx(0.006)
 
 
+# --- 근거 검사 (티켓 02) ---
+
+def test_fabricated_or_missing_evidence_moves_to_unknowns(run):
+    report = {**REPORT, "filings_finance": [sentence("공시"), sentence("매출 3배", ids=("E99",)),
+                                            sentence("섞인 근거", ids=("E1", "E98")), sentence("근거 없음", ids=())],
+              "business_impact": [sentence("영향", "해석", ()), sentence("지어낸 해석", "해석", ("E97",)),
+                                  sentence("본문에만 쓴 근거 [E96]")]}
+    r = run(Script(use(tool("list_disclosures")), say("메모"), report=report))
+
+    assert [s.text for s in r.report.filings_finance] == ["공시"]
+    assert [s.text for s in r.report.business_impact] == ["영향"]
+    assert [s.text for s in r.report.unknowns] == [
+        "원가", "확인 못 함: 매출 3배", "확인 못 함: 섞인 근거", "확인 못 함: 근거 없음", "확인 못 함: 지어낸 해석",
+        "확인 못 함: 본문에만 쓴 근거"]
+    known = {e.id for e in r.evidence}
+    assert all(set(s.evidence_ids) <= known and (s.evidence_ids or s.kind == "해석") for s in r.report.sentences())
+    assert [(f.section, f.text) for f in r.check_failures][:2] == [("공시·재무", "매출 3배"), ("공시·재무", "섞인 근거")]
+    assert "E99" in r.to_json()["check_failures"][0]["reason"]
+
+
+@pytest.mark.parametrize("ids", [("E99",), ()])
+def test_headline_without_real_evidence_is_replaced(run, ids):
+    r = run(Script(use(tool("list_disclosures")), say("메모"),
+                   report={**REPORT, "conclusion": sentence("수주 1위", ids=ids)}))
+    assert "수주 1위" not in r.report.conclusion.text and r.report.conclusion.kind == "해석"
+    assert r.report.unknowns[-1].text == "확인 못 함: 수주 1위"
+
+
+def test_report_that_passes_is_unchanged(run):
+    r = run(Script(use(tool("list_disclosures")), say("메모")))
+    assert r.report.model_dump() == REPORT and r.check_failures == []
+
+
+# --- 금액 상한 (티켓 02) ---
+
+class Expensive(Script):
+    """조사를 끝없이 이어 가고, 호출마다 최대 비용이 청구된다: 입력은 모두 캐시 쓰기, 거절된 시도와 fallback 이 출력을 끝까지 씀."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.n = 0
+
+    @staticmethod
+    def tokens(request):
+        return len(json.dumps(request["messages"], ensure_ascii=False, default=vars)) + 3000
+
+    def count_tokens(self, **kw):
+        return SimpleNamespace(input_tokens=self.tokens(kw))
+
+    def create(self, **kw):
+        self.n += 1
+        self.turns = [use(tool("read_disclosure", f"r{self.n}", rcept_no=CONTRACT, part=self.n),
+                          tool("list_disclosures", f"l{self.n}"))]
+        msg = super().create(**kw)
+        spent = dict(input_tokens=0, output_tokens=kw["max_tokens"], cache_read_input_tokens=0,
+                     cache_creation_input_tokens=self.tokens(kw))
+        msg.usage = SimpleNamespace(**spent, iterations=[
+            SimpleNamespace(type="message", model="claude-sonnet-5-5", **spent),
+            SimpleNamespace(type="fallback_message", model="claude-sonnet-5", **spent)])
+        return msg
+
+
+def long_world():
+    world = World()
+    world.documents[CONTRACT] = "".join(f"<P>문단{i} {'가' * 90}</P>" for i in range(2000))
+    return world
+
+
+@pytest.mark.parametrize("cap", [1.0, 2.0])
+def test_worst_case_billing_stays_under_the_cap_and_still_reports(run, cap):
+    script = Expensive()
+    r = run(script, long_world(), budget=Budget(cap))
+
+    assert r.stop_reason == "budget" and r.report is not None and r.error is None
+    assert 0.3 < r.cost_usd <= cap and r.cost_usd == pytest.approx(sum(c.cost_usd for c in r.calls))
+    assert sum(c.cost_usd for c in r.calls if c.stage == "조사") <= cap - 0.40
+    assert r.to_json()["stop_reason"] == "budget"
+    prompt = script.requests[-1]["messages"][0]["content"]
+    assert "공시 원문" in prompt and "가가가" in prompt  # 메모 없이 끊겨도 모은 자료는 종합에 간다
+
+
+def test_default_cap_is_one_dollar(run):
+    assert Budget().cap_usd == 1.0
+    assert run(Expensive(), long_world()).cost_usd <= 1.0
+
+
+def test_no_call_is_made_when_the_budget_cannot_cover_it(run):
+    script = Script()
+    r = run(script, budget=Budget(0.45, synthesis_usd=0.40))  # 조사에 $0.05
+    assert r.stop_reason == "budget" and len(script.requests) == 1 and r.report is not None
+
+    script = Script()
+    r = run(script, budget=Budget(0.01, synthesis_usd=0.01))
+    assert script.requests == [] and r.report is None and r.error.stage == "종합" and r.cost_usd == 0
+
+
+def test_byte_count_is_used_when_tokens_cannot_be_counted(run):
+    script = Expensive()
+    script.beta.messages.count_tokens = lambda **kw: (_ for _ in ()).throw(api_error())
+    r = run(script, long_world())
+    assert r.cost_usd <= 1.0 and r.report is not None
+
+
+def status_error(code, cls=anthropic.APIStatusError):
+    resp = httpx.Response(code, request=httpx.Request("POST", "https://api.anthropic.com"))
+    return cls("err", response=resp, body=None)
+
+
+def test_rejected_calls_release_the_reservation_and_are_retried(run):
+    budget = Budget()
+    script = Script(status_error(529), status_error(429), use(tool("list_disclosures")), say("메모"))
+    r = run(script, budget=budget)
+    assert r.report is not None and r.unconfirmed_usd == 0
+    assert budget.committed_usd == pytest.approx(r.cost_usd) == pytest.approx(0.009)
+    assert {"max_retries": 0} in script.options  # SDK 가 예약 없이 다시 부르지 않는다
+
+
+def test_failed_call_releases_the_reservation(run):
+    budget = Budget()
+    r = run(Script(status_error(400)), budget=budget)
+    assert r.stop_reason == "failed" and budget.committed_usd == 0 == r.cost_usd
+
+
+def test_call_with_unknown_outcome_stays_counted(run):
+    budget = Budget()
+    r = run(Script(api_error()), budget=budget)  # 보낸 뒤 연결이 끊겼을 수 있다
+    assert r.cost_usd == 0 and r.unconfirmed_usd > 0.1 and budget.committed_usd == pytest.approx(r.unconfirmed_usd)
+
+
+def test_unpriced_serving_model_is_charged_at_the_maximum(run):
+    script = Script(say("메모"))
+    create = script.beta.messages.create
+    script.beta.messages.create = lambda **kw: SimpleNamespace(**{**vars(create(**kw)), "model": "claude-new"})
+    assert run(script).calls[0].cost_usd > 0.1
+
+
+def test_model_without_a_known_maximum_cost_is_rejected(run, monkeypatch):
+    monkeypatch.setenv("XCHECK_MODEL_RESEARCH", "claude-unknown")
+    script = Script(say("메모"))
+    with pytest.raises(ValueError):
+        run(script)
+    assert script.requests == []
+
+
+def test_spend_is_known_even_when_the_run_crashes(run):
+    budget = Budget()
+    with pytest.raises(KeyboardInterrupt):
+        run(Script(use(tool("list_disclosures")), say("메모")), budget=budget,
+            progress=lambda e: (_ for _ in ()).throw(KeyboardInterrupt()) if e.status == "finished" else None)
+    assert budget.committed_usd == pytest.approx(0.006)
+
+
+def test_concurrent_reservations_never_pass_the_cap():
+    budget = Budget(1.0, synthesis_usd=0.4)
+    peak, denied, lock = [], [], threading.Lock()
+
+    def worker():
+        while hold := budget.reserve(0.19):
+            with lock:
+                peak.append(budget.committed_usd)
+            hold.settle(0.05)
+        denied.append(1)
+
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(3)]
+    [t.start() for t in threads]
+    [t.join(10) for t in threads]
+    assert len(denied) == 3 and max(peak) <= 0.6 + 1e-9
+    assert budget.spent_usd == pytest.approx(0.45)  # 0.45 + 0.19 > 0.6 이라 멈춘다
+    assert budget.reserve(0.5, synthesis=True) is not None  # 종합 몫은 남아 있다
+
+
+def test_reservation_waits_for_money_held_by_another_call():
+    budget = Budget(1.0, synthesis_usd=0.4)
+    first, got = budget.reserve(0.5), []
+    t = threading.Thread(target=lambda: got.append(budget.reserve(0.3)), daemon=True)
+    t.start()
+    t.join(0.1)
+    assert t.is_alive() and got == []
+    first.settle(0.1)
+    t.join(5)
+    assert got[0] is not None
+
+
 # --- 명령줄 ---
 
 @pytest.fixture
@@ -338,7 +531,8 @@ def test_cli_prints_the_report_with_links(cli, capsys):
 
 def test_cli_does_not_call_anything_without_send(cli, capsys):
     code, script = cli("--company", "삼성중공업", "--question", "수주는?")
-    assert code == 0 and script.requests == [] and "--send" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert code == 0 and script.requests == [] and "--send" in out and "$1.00" in out
 
 
 def test_cli_lists_candidates_for_an_ambiguous_company(cli, capsys):

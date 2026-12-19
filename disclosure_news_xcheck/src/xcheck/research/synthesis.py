@@ -1,6 +1,6 @@
 """종합: 조사 메모와 근거로 최종 보고서(Report)를 쓴다. 단일 에이전트와 멀티에이전트가 같은 단계를 쓴다.
 
-조사 대화를 이어 쓰지 않고 새로 부른다. 입력 크기가 MATERIAL_CHARS 로 묶여 비용을 미리 어림할 수 있고,
+조사 대화를 이어 쓰지 않고 새로 부른다. 최대 비용이 남은 금액(적어도 종합에 떼어 둔 금액)을 넘으면 자료를 줄이고,
 조사가 메모 없이 끊겨도 모은 근거만으로 보고서를 쓸 수 있다.
 """
 from __future__ import annotations
@@ -12,11 +12,12 @@ from datetime import date
 from pydantic import ValidationError
 
 from .agent import COMMON_RULES, Run, text_of
-from .types import Company, Evidence, Findings, ProgressEvent, Report, StageError
+from .check import check_report
+from .types import BudgetExhausted, CheckFailure, Company, Evidence, Findings, ProgressEvent, Report, StageError
 
 STAGE = "종합"
 MAX_TOKENS = 12000
-MATERIAL_CHARS = 60_000  # 근거 자료에 쓰는 글자 수
+MATERIAL_CHARS = (60_000, 45_000, 30_000, 20_000, 10_000, 4_000, 0)  # 근거 자료(와 메모)에 쓰는 글자 수. 금액에 맞을 때까지 줄인다
 MIN_EXCERPT = 300        # 인용된 자료는 적어도 이만큼 보여 준다
 
 SYSTEM = """당신은 조사 메모와 근거 자료로 기업 보고서를 쓰는 편집자입니다. 읽는 사람은 투자자입니다.
@@ -43,14 +44,15 @@ def _data(value) -> str:
     return json.dumps(value, ensure_ascii=False).replace("<", "\\u003c")
 
 
-def select_material(evidence: list[Evidence], cited: set[str], limit: int = MATERIAL_CHARS) -> list[dict]:
-    """프롬프트에 넣을 자료. 메모가 인용한 것을 먼저 담고, 남은 글자 수를 나눠 본문을 자른다(잘리면 truncated)."""
+def select_material(evidence: list[Evidence], cited: set[str], limit: int) -> list[dict]:
+    """프롬프트에 넣을 자료. 메모가 인용한 것을 먼저 담고, 남은 글자 수를 나눠 본문을 자른다(잘리면 truncated).
+    인용된 자료가 많아도 전체는 limit 의 두 배쯤에서 멈춘다."""
     rows, left = [], limit
     ordered = sorted(evidence, key=lambda e: e.id not in cited)
     for i, e in enumerate(ordered):
         row = {"id": e.id, "kind": e.kind, "title": e.title, "date": e.date}
         left -= len(_data(row))
-        if left <= 0 and e.id not in cited:
+        if left <= (-limit if e.id in cited else 0):
             break
         room = max(MIN_EXCERPT, left // (len(ordered) - i))
         row["content"] = e.content[:room]
@@ -62,26 +64,36 @@ def select_material(evidence: list[Evidence], cited: set[str], limit: int = MATE
 
 
 def synthesize(run: Run, *, agent: str, question: str, company: Company, as_of: date, findings: list[Findings],
-               round: int = 1) -> Report:
-    """최종 보고서. 호출 실패·거절·형식 오류는 StageError("종합")."""
+               round: int = 1) -> tuple[Report, list[CheckFailure]]:
+    """근거 검사를 거친 최종 보고서와 검사에 걸린 문장. 호출 실패·거절·형식 오류는 StageError("종합")."""
     def report(status):
         run.progress(ProgressEvent(agent, STAGE, status, None, round))
 
     evidence = run.evidence.all()
     cited = {i for f in findings for i in re.findall(r"(?<![A-Za-z0-9])E\d+", f.text)}
-    prompt = "\n\n".join([
-        f"기업: {company.name} {company.stock_code}".strip(), f"기준일: {as_of.isoformat()}",
-        f"<질문>\n{question}\n</질문>",
-        "<조사 메모>\n" + _data([{"agent": f.agent, "memo": f.text or "(메모 없이 끝남)"} for f in findings])
-        + "\n</조사 메모>",
-        "<자료>\n" + _data(select_material(evidence, cited)) + "\n</자료>",
-    ])
+
+    def prompt(chars: int) -> str:
+        memo = chars // max(1, len(findings))
+        memos = [{"agent": f.agent, "memo": f.text[:memo] if f.text else "(메모 없이 끝남)",
+                  **({"truncated": True} if len(f.text) > memo else {})} for f in findings]
+        return "\n\n".join([
+            f"기업: {company.name} {company.stock_code}".strip(), f"기준일: {as_of.isoformat()}",
+            f"<질문>\n{question}\n</질문>", "<조사 메모>\n" + _data(memos) + "\n</조사 메모>",
+            "<자료>\n" + _data(select_material(evidence, cited, chars)) + "\n</자료>",
+        ])
+
     report("started")
     try:
-        msg = run.call(agent, STAGE, system=SYSTEM, messages=[{"role": "user", "content": prompt}],
-                       max_tokens=MAX_TOKENS,
-                       output_config={"effort": "medium",
-                                      "format": {"type": "json_schema", "schema": Report.model_json_schema()}})
+        for chars in MATERIAL_CHARS:
+            try:
+                msg = run.call(agent, STAGE, synthesis=True, system=SYSTEM,
+                               messages=[{"role": "user", "content": prompt(chars)}], max_tokens=MAX_TOKENS,
+                               output_config={"effort": "medium", "format": {
+                                   "type": "json_schema", "schema": Report.model_json_schema()}})
+                break
+            except BudgetExhausted:
+                if not chars:
+                    raise
         if msg.stop_reason == "max_tokens":
             raise StageError(STAGE, "보고서가 출력 한도에서 잘렸습니다")
         try:
@@ -92,4 +104,4 @@ def synthesize(run: Run, *, agent: str, question: str, company: Company, as_of: 
         report("failed")
         raise
     report("finished")
-    return out
+    return check_report(out, {e.id for e in evidence})

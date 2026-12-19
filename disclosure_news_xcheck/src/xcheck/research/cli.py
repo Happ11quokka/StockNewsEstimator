@@ -14,10 +14,13 @@ from xcheck import config
 from xcheck.timeutil import now_kst
 
 from .agent import MAX_CALLS, MAX_TOKENS, MAX_TOOL_CALLS, model
+from .budget import CAP_USD, SYNTHESIS_USD
 from .core import DEFAULT_QUESTION, MODES, Deps, research
 from .korea import KoreaToolset
 from .types import Company, ProgressEvent, ResearchResult
 
+STOP = {"completed": "조사 완료", "max_calls": "호출 횟수 상한", "max_tokens": "출력 길이 상한", "budget": "조사 비용 상한",
+        "failed": "실패"}
 STATUS = {"started": "시작", "finished": "끝", "failed": "실패"}
 
 
@@ -79,7 +82,8 @@ def render(r: ResearchResult) -> str:
     out += ["", "## 사용량"]
     out += [f"- {agent}: 호출 {u['calls']}회, 입력 {u['input_tokens']:,} · 출력 {u['output_tokens']:,} 토큰, "
             f"${u['cost_usd']:.4f}, {u['seconds']:.0f}초" for agent, u in r.usage_by_agent().items()]
-    out.append(f"- 전체 {r.seconds:.0f}초, ${r.cost_usd:.4f}, 종료 이유: {r.stop_reason}")
+    unsure = f" (청구 여부를 모르는 호출 최대 ${r.unconfirmed_usd:.4f} 별도)" if r.unconfirmed_usd else ""
+    out.append(f"- 전체 {r.seconds:.0f}초, ${r.cost_usd:.4f}{unsure}, 종료 이유: {STOP.get(r.stop_reason, r.stop_reason)}")
     return "\n".join(out)
 
 
@@ -92,7 +96,8 @@ def cmd(args: argparse.Namespace) -> int:
     if not args.send:
         print(f"dry-run: {args.company} · 질문 \"{args.question.strip() or DEFAULT_QUESTION}\" · 기준일 {as_of} · "
               f"{args.mode} · {model()}\n조사 호출 최대 {MAX_CALLS}회(호출당 출력 {MAX_TOKENS:,} 토큰), "
-              f"도구 최대 {MAX_TOOL_CALLS}회, 종합 1회. 금액 상한은 아직 없습니다. 보내려면 --send")
+              f"도구 최대 {MAX_TOOL_CALLS}회, 종합 1회. "
+              f"LLM 비용 상한 ${CAP_USD:.2f}(종합 몫 ${SYNTHESIS_USD:.2f} 포함). 보내려면 --send")
         return 0
     deps = make_deps()
     company = find_company(args.company, deps.toolset.dart)
