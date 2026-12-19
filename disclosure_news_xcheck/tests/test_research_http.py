@@ -289,6 +289,22 @@ def test_partial_and_failed_results_stay_readable_but_are_never_reused(site, scr
     assert site.wait(again)["saved"] and site.job(j["job_id"])["status"] == status
 
 
+def test_saved_result_is_not_promised_past_midnight(site, gate):
+    """저장 키에 기준일이 들어 있어 자정(KST)이 지나면 새로 실행한다. 다시 쓰는 시간도 그렇게 알린다."""
+    site.clock.now = datetime(2026, 10, 10, 22, 0, tzinfo=KST)
+    assert site.run()["saved"]["expires_at"].startswith("2026-10-11T00:00")
+    assert site.ask()["expires_at"].startswith("2026-10-11T00:00")
+    site.clock.now = datetime(2026, 10, 10, 23, 50, tzinfo=KST)
+    site.scripts = [gate.script]
+    a = site.ask("자정을 넘기는 질문")
+    assert gate.entered.wait(20)
+    site.clock.now = datetime(2026, 10, 11, 0, 5, tzinfo=KST)
+    gate.open.set()
+    j = site.wait(a)
+    assert j["status"] == "done" and j["saved"] is None  # 다시 쓸 수 없는 결과는 저장했다고 하지 않는다
+    assert "자정" in site.http.get("/").text.split('id="r-cost"')[1].split("</p>")[0]
+
+
 @pytest.mark.parametrize("name", ["XCHECK_MODEL_RESEARCH", "XCHECK_MODEL_EXTRACT"])
 def test_another_model_does_not_reuse_the_result(site, monkeypatch, name):
     before = research_jobs.version()

@@ -570,7 +570,7 @@ const kindTag = s => s.kind === "사실" ? `<span class="kind">사실</span>` : 
 function drawReport(res, key="r"){
   /* 보고서 본문: 한 줄 결론 → 세 영역 → 어긋나는 점 → 확인 못 한 점 → 출처. 저장된 예시에도 그대로 쓸 수 있다 */
   const book = sourceBook(res.evidence), p = res.report, gaps = new Set((res.missing||[]).map(m => m.area));
-  /* 확인 못 한 점에는 종류를 달지 않는다: 근거 검사에서 옮겨 온 문장도 원래 종류가 '사실'로 남아 있다 */
+  /* 확인 못 한 점에는 종류를 달지 않는다: 사실도 해석도 아니고, 근거 검사에서 옮겨 온 문장은 모두 '해석' 이라 구분에 뜻이 없다 */
   const row = (s, k, bare) => `<li ${bare ? 'class="bare"' : ""}>${bare ? "" : kindTag(s)}<div class="utext">${book.text(s.text, k)}${(s.evidence_ids||[]).length ? book.cites(s.evidence_ids, k) : bare ? "" : `<div class="cites">붙은 출처 없음</div>`}</div></li>`;
   const none = (k, name) => k === "conflicts" ? "보고서가 짚은 어긋나는 점이 없습니다." : k === "unknowns" ? "따로 적힌 것이 없습니다."
     : gaps.has(name) ? "조사가 중간에 멈춰 적힌 내용이 없습니다." : "적힌 내용이 없습니다.";
@@ -645,7 +645,7 @@ function mountResearch(){
     <form class="rform" id="r-form"><label for="r-q">질문 (비워 두면 “${RESEARCH_DEFAULT}”)</label>
       <textarea id="r-q" rows="2" maxlength="500" placeholder="${RESEARCH_DEFAULT}" aria-describedby="r-cost"></textarea>
       <div class="rrow"><button class="btn" id="r-go" type="submit"></button>
-      <p class="small" id="r-cost">한 번 실행에 최대 ${RESEARCH_CAP}이 들고, 길면 30분 넘게 걸릴 수 있습니다. 6시간 안에 같은 질문의 결과가 있으면 비용 없이 바로 보여 줍니다.</p></div></form>
+      <p class="small" id="r-cost">한 번 실행에 최대 ${RESEARCH_CAP}이 들고, 길면 30분 넘게 걸릴 수 있습니다. 6시간 안에 같은 질문의 결과가 있으면 비용 없이 바로 보여 줍니다. 자정(한국 시간)이 지나면 기준일이 바뀌어 새로 실행합니다.</p></div></form>
     <div id="r-note"></div><p class="rmeta" id="r-clock"></p><div id="r-board"></div><div id="r-body"></div>
     <div class="sr" id="r-live" role="status"></div></section>`;
   $("#r-q").value = r.q;

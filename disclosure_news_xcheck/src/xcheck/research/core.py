@@ -65,7 +65,7 @@ def research(question: str, company: Company, as_of: date, mode: str = "single",
     error: StageError | None = None
     review: Review | None = None
     stop = "failed"
-    task = _task(question, company, as_of)
+    task = task_text(question, company, as_of)
     tools = deps.toolset.build(ctx)
     if mode == "centralized":
         centralized.check_roles(deps.toolset.roles, tools)
@@ -78,7 +78,8 @@ def research(question: str, company: Company, as_of: date, mode: str = "single",
         if all(f.lost for f in findings):
             raise StageError("조사", " / ".join(dict.fromkeys(f.reason for f in findings)))
         report, failures = synthesize(run, agent=writer, question=question, company=company, as_of=as_of,
-                                      findings=findings, conflicts=review.conflicts if review else ())
+                                      findings=findings, scope_note=deps.toolset.scope_note,
+                                      conflicts=review.conflicts if review else ())
         stop = _stop_reason(findings)
     except StageError as e:
         error = e
@@ -119,6 +120,7 @@ def _missing(findings: list[Findings], review: Review | None) -> list[Missing]:
     return [Missing(area, "; ".join(why)) for area, why in reasons.items()]
 
 
-def _task(question: str, company: Company, as_of: date) -> str:
+def task_text(question: str, company: Company, as_of: date) -> str:
+    """모든 조사와 계획이 받는 과제 글. 연구의 설정 해시에도 들어간다."""
     code = f" (종목코드 {company.stock_code})" if company.stock_code else ""
     return f"기업: {company.name}{code}\n기준일: {as_of.isoformat()}\n\n<질문>\n{question}\n</질문>"

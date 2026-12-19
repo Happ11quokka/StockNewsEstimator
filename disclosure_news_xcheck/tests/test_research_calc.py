@@ -295,3 +295,31 @@ def test_consolidated_and_separate_values_are_never_mixed(operation):
         compute(operation, values("별도", "연결"), **years)
     compute(operation, values("연결", "연결"), **years)
     compute(operation, values("연결", ""), **years)  # 범위를 모르는 값은 막지 않는다
+
+
+# --- '확인 못 한 점' 의 문장 ---
+
+def check_unknowns(*rows):
+    from xcheck.research.check import check_report
+    from xcheck.research.types import Evidence, Report
+    report = Report.model_validate({**REPORT, "news_regulation": [], "filings_finance": [], "business_impact": [],
+                                    "conclusion": sentence("결론", "해석", ()), "unknowns": list(rows)})
+    out, failures = check_report(report, [Evidence("E1", "뉴스", "기사", "2026-01-01", "http://x", "영업이익 1,000억원")])
+    return [(s.text, s.kind, s.evidence_ids) for s in out.unknowns], failures
+
+
+@pytest.mark.parametrize("text, ids, kept", [
+    ("원가율은 확인하지 못했다", (), ("원가율은 확인하지 못했다", "해석", [])),
+    ("원가율은 확인하지 못했다 [E9]", ("E1", "E9"), ("원가율은 확인하지 못했다", "사실", ["E1"])),      # 없는 ID 만 뺀다
+    ("원가율은 기사[E1, E9]에 없다", ("E1",), ("원가율은 기사[E1]에 없다", "사실", ["E1"])),
+    ("매출이 9,999억원이라는 말은 확인되지 않았다", ("E1",), ("매출이 9,999억원이라는 말은 확인되지 않았다", "해석", ["E1"])),
+])
+def test_sentences_written_as_unknown_stay_as_they_are(text, ids, kept):
+    assert check_unknowns(sentence(text, "사실", ids)) == ([kept], [])  # 근거를 갖추지 못했으면 사실로 두지 않는다
+
+
+def test_invented_figure_stated_as_fact_under_unknowns_is_still_caught():
+    [(shown, kind, left)], failures = check_unknowns(sentence("매출은 9,999억원이다", "사실", ("E1",)))
+    assert (shown, kind, left) == ("확인 못 함: 매출은 9,999억원이다", "해석", []) and len(failures) == 1
+    [(shown, _, _)], _ = check_unknowns(sentence("확인 못 함: 매출은 9,999억원이다", "사실", ("E1",)))
+    assert shown == "확인 못 함: 매출은 9,999억원이다"

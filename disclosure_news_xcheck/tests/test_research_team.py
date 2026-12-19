@@ -169,6 +169,7 @@ class Declared:
     base: object
     roles: dict
     guide: str = ""
+    scope_note: str = ""
 
     def build(self, ctx):
         return self.base.build(ctx)

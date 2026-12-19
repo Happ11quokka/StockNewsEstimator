@@ -165,6 +165,6 @@ def describe_toolsets() -> dict[str, dict]:
     out = {}
     for name, (toolset, day) in toolsets.items():
         tools = toolset.build(ToolContext(Company("-"), day, EvidenceStore(), Budget(), lambda _: None))
-        out[name] = {"tools": [t.to_dict() for t in tools], "guide": toolset.guide,
+        out[name] = {"tools": [t.to_dict() for t in tools], "guide": toolset.guide, "scope_note": toolset.scope_note,
                      "roles": {k: [list(r.tools), r.guide] for k, r in toolset.roles.items()}}
     return out

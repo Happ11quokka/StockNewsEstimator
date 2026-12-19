@@ -34,7 +34,7 @@ SYSTEM = """당신은 조사 메모와 근거 자료로 기업 보고서를 쓰�
 
 보고서
 - conclusion: 질문에 직접 답하는 한 문장 결론. 질문이 답의 형식(정해진 줄, 단위, 줄바꿈 등)을 정했으면 한 문장이 아니어도 여기에 그 형식 그대로 쓰고, 다른 칸에 같은 줄을 되풀이하지 않습니다
-- news_regulation: 뉴스와 거기에 나온 규제. 기사는 제목과 요약만 봤으므로 그 범위를 넘지 않습니다
+- news_regulation: 뉴스와 거기에 나온 규제
 - filings_finance: 공시와 재무
 - business_impact: 사업에 미치는 영향
 - conflicts: 자료끼리 어긋나는 점. 양쪽 자료의 id 를 모두 붙입니다(둘 이상)
@@ -71,9 +71,9 @@ def select_material(evidence: list[Evidence], cited: set[str], limit: int) -> li
 
 
 def synthesize(run: Run, *, agent: str, question: str, company: Company, as_of: date, findings: list[Findings],
-               conflicts: tuple[str, ...] = ()) -> tuple[Report, list[CheckFailure]]:
+               scope_note: str, conflicts: tuple[str, ...] = ()) -> tuple[Report, list[CheckFailure]]:
     """근거 검사를 거친 최종 보고서와 검사에 걸린 문장. 호출 실패·거절·형식 오류는 StageError("종합").
-    conflicts 는 메인이 점검에서 찾은 어긋나는 점이다."""
+    scope_note 는 조사가 자료를 어디까지 읽었는지(Toolset.scope_note), conflicts 는 메인이 점검에서 찾은 어긋나는 점이다."""
     def report(status):
         run.report(ProgressEvent(agent, STAGE, status))
 
@@ -96,7 +96,7 @@ def synthesize(run: Run, *, agent: str, question: str, company: Company, as_of: 
     try:
         for chars in MATERIAL_CHARS:
             try:
-                msg = run.call(agent, STAGE, synthesis=True, system=SYSTEM,
+                msg = run.call(agent, STAGE, synthesis=True, system=f"{SYSTEM}\n\n자료의 범위\n{scope_note}",
                                messages=[{"role": "user", "content": prompt(chars)}], max_tokens=MAX_TOKENS,
                                output_config={"effort": "medium", "format": {
                                    "type": "json_schema", "schema": Report.model_json_schema()}})

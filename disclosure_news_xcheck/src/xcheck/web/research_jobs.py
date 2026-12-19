@@ -24,7 +24,7 @@ import unicodedata
 import uuid
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
@@ -99,7 +99,7 @@ def result_key(stock_code: str, question: str, as_of: str) -> str:
 
 
 class ResultCache:
-    """완전한 결과(공개용 JSON)를 RESULT_TTL 동안 둔다."""
+    """완전한 결과(공개용 JSON)를 RESULT_TTL 동안, 늦어도 기준일의 자정(KST)까지 둔다."""
 
     def __init__(self, path: Path, ttl: timedelta = RESULT_TTL):
         self.path, self.ttl = Path(path), ttl
@@ -112,27 +112,35 @@ class ResultCache:
     def _con(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=30)
 
-    def _times(self, saved_at: datetime) -> dict:
-        return {"saved_at": _iso(saved_at), "expires_at": _iso(saved_at + self.ttl)}
+    def _expires(self, saved_at: datetime, as_of: str) -> datetime:
+        """다시 쓰는 마지막 시각. 키에 기준일이 들어 있어, 기준일의 자정(KST)이 지나면 아무도 이 결과를 찾지 않는다."""
+        midnight = datetime.combine(date.fromisoformat(as_of) + timedelta(days=1), time.min, KST)
+        return min(saved_at + self.ttl, midnight)
 
     def get(self, key: str, now: datetime) -> dict | None:
         """{company, question, as_of, saved_at, expires_at, result} 또는 None."""
         with closing(self._con()) as con:
             row = con.execute("select saved_at, result from results where key=?", (key,)).fetchone()
-        if row is None or now.timestamp() - row[0] >= self.ttl.total_seconds():
+        if row is None:
             return None
-        result = json.loads(row[1])
+        result, saved_at = json.loads(row[1]), datetime.fromtimestamp(row[0], KST)
+        if now >= (expires := self._expires(saved_at, result["as_of"])):
+            return None
         return {**{k: result[k] for k in ("company", "question", "as_of")},
-                **self._times(datetime.fromtimestamp(row[0], KST)), "result": result}
+                "saved_at": _iso(saved_at), "expires_at": _iso(expires), "result": result}
 
-    def put(self, key: str, result: dict, now: datetime) -> dict:
-        """저장하고 {saved_at, expires_at} 를 돌려준다. 저장할 때 지난 것을 지운다."""
+    def put(self, key: str, result: dict, now: datetime) -> dict | None:
+        """저장하고 {saved_at, expires_at} 를 돌려준다. 이미 자정을 넘겨 다시 쓸 수 없으면 저장하지 않고 None.
+        저장할 때 지난 것을 지운다."""
+        expires = self._expires(now, result["as_of"])
+        if now >= expires:
+            return None
         with closing(self._con()) as con:
             con.execute("delete from results where saved_at<=?", (now.timestamp() - self.ttl.total_seconds(),))
             con.execute("insert or replace into results values (?,?,?)",
                         (key, now.timestamp(), json.dumps(result, ensure_ascii=False)))
             con.commit()
-        return self._times(now)
+        return {"saved_at": _iso(now), "expires_at": _iso(expires)}
 
 
 def _iso(t: datetime) -> str:
@@ -270,6 +278,10 @@ class _Watched:
     @property
     def guide(self) -> str:
         return self.base.guide
+
+    @property
+    def scope_note(self) -> str:
+        return self.base.scope_note
 
     @property
     def roles(self):

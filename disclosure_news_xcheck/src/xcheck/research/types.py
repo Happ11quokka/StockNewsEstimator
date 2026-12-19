@@ -292,6 +292,7 @@ class RoleTools:
 class Toolset(Protocol):
     """자료 도구 묶음. 한국판은 xcheck.research.korea.KoreaToolset."""
     guide: str  # 자료의 범위와 한계. 단일 에이전트의 조사 프롬프트에 붙는다
+    scope_note: str  # 자료를 어디까지 읽은 것인지(본문, 요약). 두 방식의 종합 프롬프트에 붙는다
     roles: Mapping[str, RoleTools]  # ROLES 의 키마다 하나. build() 의 모든 도구가 적어도 한 역할에 들어간다
 
     def build(self, ctx: ToolContext) -> list:

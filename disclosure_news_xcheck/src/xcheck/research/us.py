@@ -31,6 +31,8 @@ class USToolset:
     blocklist: Blocklist = field(default_factory=Blocklist)
     log: BlockLog = field(default_factory=BlockLog)
     guide: str = "\n".join((web_tools.GUIDE, sec_tools.GUIDE, sec_facts.GUIDE, calculator.GUIDE))
+    scope_note: str = (f"- 웹 문서와 SEC 공시 원문은 본문을 읽은 것입니다(길면 나눠 읽은 부분만). kind 가 \"{web_tools.SEARCH}\" 인 자료는 "
+                       f"제목과 발췌뿐이고 \"{sec_tools.LISTING}\" 은 목록의 정보뿐이므로 그 범위를 넘지 않습니다.")
 
     @property
     def roles(self) -> dict[str, RoleTools]:

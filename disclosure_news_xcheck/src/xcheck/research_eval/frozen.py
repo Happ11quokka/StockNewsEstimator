@@ -22,7 +22,7 @@ from typing import Iterator
 from xcheck import config
 from xcheck.fsutil import atomic_write_text
 from xcheck.llm import FALLBACK_BETA, FALLBACK_MODELS, PRICES, model_for
-from xcheck.research import CAP_USD, MODES, SYNTHESIS_USD, TIME_LIMIT_S, agent, centralized, synthesis, types
+from xcheck.research import CAP_USD, MODES, SYNTHESIS_USD, TIME_LIMIT_S, agent, centralized, core, synthesis, types
 
 from . import grading
 from .kits import US_LIMITS, describe_toolsets
@@ -31,11 +31,12 @@ from .schedule import ORDER_SEED, Task, schedule
 from .sets import Bench, sha256
 
 SRC = config.ROOT / "src" / "xcheck"
-# 조사 결과에 영향을 줄 수 있는 코드. 주석만 바꿔도 해시가 바뀐다(모르고 섞는 것보다 낫다)
-RUN_SOURCES = ("research/*.py", "verify/*.py", "dart_api/*.py", "llm.py", "news_api.py", "timeutil.py", "fsutil.py",
-               "research_eval/kits.py", "research_eval/runner.py", "research_eval/schedule.py")
+# 조사나 채점 결과를 바꿀 수 있는 코드. 주석만 바꿔도 해시가 바뀐다(모르고 섞는 것보다 낫다)
+# 실행이 닿는 모듈이 빠지면 tests/test_research_eval.py 의 시험이 깨진다
+RUN_SOURCES = ("research/*.py", "verify/*.py", "dart_api/*.py", "llm.py", "news_api.py", "timeutil.py", "fsutil.py", "config.py",
+               "krnum/data.py", "research_eval/kits.py", "research_eval/runner.py", "research_eval/schedule.py", "research_eval/sets.py")
 GRADE_SOURCES = ("research_eval/grading.py", "krnum/grade.py")
-NOT_USED = ("cli.py", "command.py")
+NOT_USED = ("cli.py",)  # 명령줄은 실행에 쓰이지 않는다
 
 
 class FrozenError(RuntimeError):
@@ -58,6 +59,8 @@ def compute(bench: Bench, db_sha256: str) -> dict:
         "questions": {**{k: v for k, v in bench.hashes.items() if k != "kr_gold"},
                       "pilot": digest(bench.pilot), "order": digest([vars(t) for t in schedule(bench.ids, bench.pilot)]),
                       "order_seed": ORDER_SEED,
+                      "tasks": digest({f"{s}/{i.id}": core.task_text(i.question, i.company, i.as_of)
+                                       for s, rows in bench.items.items() for i in rows}),
                       "as_of": {s: sorted({i.as_of.isoformat() for i in rows}) for s, rows in bench.items.items()}},
         "prompts": {k: digest(v) for k, v in {
             "조사": agent.INVESTIGATE, "마지막 호출": agent.LAST_CALL, "계획": centralized.PLAN_SYSTEM, "역할 범위": centralized.SCOPES,

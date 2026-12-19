@@ -87,6 +87,10 @@ class EngineToolset:
         return f"{self.base.guide}\n{GUIDE}"
 
     @property
+    def scope_note(self) -> str:
+        return self.base.scope_note
+
+    @property
     def roles(self) -> dict[str, RoleTools]:
         """대조 엔진은 뉴스·규제 담당만 쓴다(여러 담당이 같은 기사를 동시에 판정하면 비용이 두 번 든다)."""
         news = self.base.roles["news_regulation"]

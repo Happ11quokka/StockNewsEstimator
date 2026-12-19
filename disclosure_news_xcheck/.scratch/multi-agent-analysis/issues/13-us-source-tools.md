@@ -45,7 +45,7 @@
 - 차단 기록은 `toolset.log.rows` 와 `BlockLog(path)` 의 JSONL(명령줄은 `DATA_DIR/research/blocked.jsonl`): `at, tool, where(검색 결과 / 요청 주소 / 이동한 주소 / 본문 / 주소 검사), url, reason, company, as_of`. 기준일 뒤 자료와 내부망 주소도 같은 곳에 남는다. 문항 번호는 없으니 문항마다 `BlockLog` 를 새로 만들어야 이어진다. 막은 검색 결과를 모두 기록하려고 Tavily 의 `exclude_domains` 는 쓰지 않았다.
 - 문항에 기업이 정해져 있지 않으면 `Company("…")` 처럼 `stock_code` 를 비운다. 그러면 SEC 도구가 `company` 를 달라고 한다. 여러 기업도 조회할 수 있다.
 - Tavily 비용은 LLM 예산에 들어가지 않는다. basic 검색 1회가 1 크레딧이고 `TavilyClient.credits` 에 쌓인다.
-- 종합 프롬프트(`synthesis.SYSTEM`)는 한국어 문장을 쓰게 하고 "기사는 제목과 요약만 봤다"고 한다. 미국 쪽은 본문도 읽는다. 함께 쓰는 프롬프트라 바꾸지 않았다.
+- 종합 프롬프트(`synthesis.SYSTEM`)는 한국어 문장을 쓰게 한다. 자료를 어디까지 읽었는지는 도구 묶음이 `scope_note` 로 준다: 한국판은 "기사는 제목과 요약만", 미국판은 "웹 문서와 공시 원문은 본문, 검색 결과는 제목과 발췌만"(2026-12-19 리뷰 뒤).
 
 막는 범위 (`research/blocklist.py`)
 

@@ -34,7 +34,7 @@ uv run xcheck research-eval run --stage pilot            # dry-run: 실행 수, 
 uv run xcheck research-eval run --stage pilot --send --total-cap-usd <승인액>
 uv run xcheck research-eval cost                         # 비용, 시간, 실패, 상한 도달, 남은 예상. 정답 여부는 나오지 않는다
 uv run xcheck research-eval run --stage rest --send --total-cap-usd <승인액>
-uv run xcheck research-eval report [--json]              # 정답률, 차이, 신뢰구간, 문항별 결과
+uv run xcheck research-eval report [--json]              # 정답률, 차이, 신뢰구간, 문항별 표(정답 여부, 종료 이유, 비용. 정답과 채점 기준은 넣지 않음)
 ```
 
 - 필요한 설정: `ANTHROPIC_API_KEY`, `TAVILY_API_KEY`, `XCHECK_SEC_CONTACT`, `DART_API_KEY`, `NAVER_HUB_CLIENT_ID`, `NAVER_HUB_CLIENT_SECRET`, 그리고 `<데이터 폴더>/live/dart_2026.sqlite`(freeze 가 복사해 고정한다).
@@ -81,7 +81,7 @@ uv run xcheck research-eval report [--json]              # 정답률, 차이, �
 
 ### 주의
 
-- 해시는 조사 쪽 코드 파일 전체로 계산해 주석만 바꿔도 달라진다. 07 을 포함해 `research/`, `verify/`, `dart_api/` 를 건드리는 병합을 마친 뒤 freeze 한다.
+- 해시는 실행이 닿는 패키지 코드 파일 전체와, 문항마다 실제로 만들어지는 과제 글로 계산한다. 새 모듈을 쓰는데 해시에서 빠지면 테스트가 깨진다. 주석만 바꿔도 달라진다. 07 을 포함해 `research/`, `verify/`, `dart_api/` 를 건드리는 병합을 마친 뒤 freeze 한다.
 - 시범 뒤에 설정이 바뀌면 `freeze --new-config` 가 필요하고, 시범 문항은 본 결과에서 자동으로 빠져 따로 나온다. 채점 설정만 바꿔도 마찬가지다.
 - 채점하지 못한 실행(거절, 잘림)은 오답으로 세지 않고 "미완"으로 표시한다. 같은 명령을 다시 돌리면 채점만 다시 한다.
 - `calculate` 는 근거에 있는 값만 입력으로 받는다. "매년 10% 성장" 같은 질문 속 가정은 넣을 수 없어, 추정 문항(gross_projection 등)의 답은 모델이 직접 계산해야 하고 근거 검사에 걸리기 쉽다. 문항을 보고 도구를 고치지 않는다는 규칙이라 그대로 두었다. 두 방식에 똑같이 해당한다.

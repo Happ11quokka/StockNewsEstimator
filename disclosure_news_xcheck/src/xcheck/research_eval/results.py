@@ -193,8 +193,18 @@ def _block_lines(block: dict) -> list[str]:
             out += ["", f"기준별로 맞은 비율의 평균(참고): {single} {x['met_ratio'][single]}%, {team} {x['met_ratio'][team]}%"]
         if any(x["reasons"].values()):
             out += ["", "채점 사유: " + "; ".join(f"{m} " + ", ".join(f"{k} {v}" for k, v in sorted(c.items())) for m, c in x["reasons"].items())]
-        out += ["", *spending_lines(x["spending"])]
+        out += ["", *spending_lines(x["spending"]), "", "문항별(주 규칙)", "", *_question_lines(x["per_question"])]
     return out
+
+
+def _question_lines(rows: list[dict]) -> list[str]:
+    """문항마다 방식별 정답 여부, 종료 이유, 비용. 공개해도 되게 정답과 채점 기준의 글은 넣지 않는다."""
+    def mark(r: dict) -> str:
+        return "정답" if r["primary"] else "오답(내용은 맞음)" if r["correct_content"] else "오답"
+
+    return ["| 문항 | " + " | ".join(f"{m} 정답 여부 | {m} 종료 이유 | {m} 비용" for m in MODES) + " |", "|---|" + "---|---|---|" * len(MODES),
+            *(f"| {q['id']} | " + " | ".join(f"{mark(q[m])} | {q[m]['stop_reason']} | ${q[m]['cost_usd']:.3f}" for m in MODES) + " |"
+              for q in rows)]
 
 
 def report_text(t: dict) -> str:

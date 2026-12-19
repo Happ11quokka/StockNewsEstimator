@@ -147,6 +147,19 @@ def test_runs_grades_and_compares_both_modes(lab):
     assert lab.exp.ledger.used() == pytest.approx(spent)  # 조사와 채점이 모두 장부에 있다
 
 
+def test_text_report_lists_every_question_without_the_gold(lab):
+    def no_synthesis_for_b(kw):
+        if "tools" not in kw and "us-b" in kw["messages"][0]["content"] and "conclusion" in json.dumps(kw["output_config"]):
+            return status(400)
+    lab.go(Client(fail=no_synthesis_for_b))
+    text = results.report_text(lab.tables())
+    rows = {x.split("|")[1].strip(): [c.strip() for c in x.split("|")[2:-1]] for x in text.splitlines() if x.startswith(("| us-", "| kr-"))}
+    assert set(rows) == {"us-a", "us-b", "us-c", "kr-a", "kr-b"}
+    assert rows["us-a"][:2] == ["정답", "completed"] and rows["us-a"][2].startswith("$0.")
+    assert rows["us-b"][:2] == ["오답", "failed"] and len(rows["us-b"]) == 6
+    assert SECRET not in text and "672200000000" not in text and "6,722" not in text
+
+
 def test_progress_and_cost_do_not_reveal_correctness(lab):
     texts = []
     for met in ((True, True), (False, True)):
@@ -334,6 +347,55 @@ def test_changed_config_is_refused_and_a_new_one_leaves_the_pilot_out(lab, monke
     assert not t["main"]["pilot_included"]
     assert {q["id"] for s in t["main"]["sets"].values() for q in s["per_question"]} == {"us-b", "us-c", "kr-b"}
     assert [(b["run_id"], b["sets"]["us"]["questions"]) for b in t["pilot_separate"]] == [(old, 1)]
+
+
+def imported_modules(*roots):
+    """roots 가 (함수 안에서라도) import 하는 xcheck 모듈 전부. 코드를 실행하지 않고 글로 읽는다."""
+    import ast
+    from xcheck.research_eval.frozen import SRC
+
+    def name(path):
+        parts = path.relative_to(SRC.parent).with_suffix("").parts
+        return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+    files = {name(p): p for p in SRC.rglob("*.py")}
+    seen, queue = set(), list(roots)
+    while queue:
+        module = queue.pop()
+        if module in seen:
+            continue
+        seen.add(module)
+        package = module if files[module].name == "__init__.py" else module.rpartition(".")[0]
+        for node in ast.walk(ast.parse(files[module].read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                found = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                up = package.split(".")[:len(package.split(".")) - node.level + 1] if node.level else []
+                base = ".".join([*up, *([node.module] if node.module else [])])
+                found = [base, *(f"{base}.{a.name}" for a in node.names)]
+            else:
+                continue
+            queue += [x for x in found if x in files]
+    return {files[m].relative_to(SRC).as_posix() for m in seen}
+
+
+def test_every_module_a_run_can_reach_is_in_the_config_hash(lab):
+    """새 모듈을 조사나 채점이 쓰게 되면 해시에 넣거나, 결과와 상관없는 이유를 아래에 적는다."""
+    unrelated = {"research_eval/frozen.py": "해시를 만들고 파일을 두는 곳", "research_eval/ledger.py": "총액 장부",
+                 "__init__.py": "빈 파일", "research_eval/__init__.py": "설명글", "krnum/__init__.py": "이름만 다시 내보냄"}
+    frozen = lab.exp.frozen()
+    hashed = {*frozen["run"]["sources"], *frozen["grade"]["sources"]}
+    reached = imported_modules("xcheck.research_eval.runner")
+    assert {"research_eval/sets.py", "dart_api/command.py", "research/korea.py", "verify/engine.py"} <= reached
+    assert reached - hashed == set(unrelated)
+
+
+def test_changed_task_text_changes_the_config(lab, monkeypatch):
+    from xcheck.research import core
+    real = core.task_text
+    monkeypatch.setattr(core, "task_text", lambda *a: real(*a) + "\n덧붙임")
+    with pytest.raises(FrozenError, match="run.questions.tasks"):
+        lab.go(Client())
 
 
 def test_changed_grading_rule_also_changes_the_config(lab, monkeypatch):

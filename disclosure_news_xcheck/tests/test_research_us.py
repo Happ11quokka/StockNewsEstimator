@@ -155,6 +155,18 @@ def test_one_question_is_answered_with_sec_numbers_and_shared_calculator(ask):
     assert r.evidence[0].url.startswith("https://www.sec.gov/Archives/edgar/data/12345/000001234525000010/")
 
 
+def test_report_writer_is_told_what_was_really_read(tmp_path):
+    """한국판의 기사는 제목과 요약뿐이고, 미국판은 웹 문서와 공시의 본문을 읽는다."""
+    from test_research import World
+    seen = {}
+    for name, world in (("kr", World()), ("us", US())):
+        script = Script(say("메모"))
+        research("q", ACME, AS_OF, deps=Deps(LLM(tmp_path / name, tmp_path / "l", _client=script), world.toolset(), Clock()))
+        seen[name] = script.requests[-1]["system"]
+    assert "제목과 요약만" in seen["kr"] and "제목과 요약만" not in seen["us"]
+    assert "본문을 읽" in seen["us"] and "본문을 읽" not in seen["kr"]
+
+
 def test_as_of_cannot_pass_the_research_cutoff(ask):
     with pytest.raises(ValueError, match="2025-04-07"):
         ask(US(), as_of=date(2025, 4, 8))

@@ -61,6 +61,7 @@ class KoreaToolset:
     dart: DartClient
     naver: NaverHubNewsClient
     guide: str = "\n".join([DART_GUIDE, NEWS_GUIDE, financials.GUIDE, business_report.GUIDE, calculator.GUIDE])
+    scope_note: str = "- 기사는 제목과 요약만 봤으므로 그 범위를 넘지 않습니다."
 
     @property
     def roles(self) -> dict[str, RoleTools]:
